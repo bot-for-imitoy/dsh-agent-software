@@ -1,0 +1,71 @@
+/**
+ * agent-software-tools-talk — role-to-role conversation for the simulated
+ * company: `talk`, `talk_group`, and `list_roles`.
+ *
+ * Identity comes only from `agentSoftwareRoles.resolveCaller(agent)`; the
+ * inbox is written only through `agentSoftwareStore`; waking a recipient is
+ * best-effort and never fails a delivery.
+ *
+ * @module agent-software-tools-talk
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createTools } from './lib/tools.js'
+import { loadGroups } from './lib/talk.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-tools-talk'
+
+/** Required services: the tool registry. Everything else is optional. */
+export const inject = ['tools']
+
+/** Live plugin settings. */
+export const Config = z.object({
+  dedupeWindowMs: z.number().default(60_000)
+    .description('同一发送者向同一收件人重复投递相同内容的去重窗口（毫秒）。0 表示不去重。'),
+  wakeMaxChars: z.number().default(800)
+    .description('唤醒消息里引用的原文字数上限；完整正文始终在收件箱里。'),
+  defaultGroups: z.dict(z.object({
+    members: z.array(z.string()).default([]),
+    description: z.string().default(''),
+  })).default({})
+    .description('首次使用时写入 <root>/groups.json 的群组默认值；已存在该文件时不覆盖。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {{ dedupeWindowMs: number, wakeMaxChars: number, defaultGroups: Record<string, { members: string[], description: string }> }} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[tools-talk] ${message}`, error)
+    else if (level === 'error') console.error(`[tools-talk] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[tools-talk] ${message}`, error ?? '')
+  }
+
+  const getConfig = () => config
+  const state = { dedupe: new Map() }
+
+  // Seed groups.json from configuration when the data root already exists.
+  // Failure is non-fatal: talk_group falls back to the configured defaults.
+  const store = ctx.get('agentSoftwareStore')
+  if (store !== undefined && store !== null) {
+    try {
+      loadGroups(store, config, log)
+    } catch (error) {
+      log('warn', '初始化 groups.json 失败（群组仍按配置生效）', error)
+    }
+  } else {
+    log('warn', 'agentSoftwareStore 不可用：talk/talk_group 将返回 E_NO_STORE，list_roles 仍可用')
+  }
+
+  const tools = createTools({ ctx, getConfig, log, state })
+  for (const tool of tools) ctx.tools.register(tool)
+  log('info', `ready；${tools.length} 个工具，去重窗口 ${config.dedupeWindowMs}ms，群组 ${Object.keys(config.defaultGroups ?? {}).length} 个默认`)
+}

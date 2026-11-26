@@ -1,0 +1,7 @@
+- insert:
+    - id: agent-software-tools-talk
+      name: agent-software-tools-talk
+      config:
+        dedupeWindowMs: 60000
+        wakeMaxChars: 800
+        defaultGroups: {}

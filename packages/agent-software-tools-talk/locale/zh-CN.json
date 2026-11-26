@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "公司谈话工具",
+    "description": "给模拟公司里的角色互发消息：talk、talk_group、list_roles。消息写进对方收件箱（roles/<roleId>/inbox.jsonl）并唤醒对方；群组定义在 <root>/groups.json；短时间内重复内容会自动去重。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "talk": "给另一个角色发一条消息并唤醒它。",
+    "talk_group": "给群组里的每个成员各发一条消息。",
+    "list_roles": "列出角色的 id、名字、岗位和状态。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_NO_TARGET": "找不到这个角色。",
+    "E_NO_GROUP": "找不到这个群组。",
+    "E_SELF_TALK": "不能给自己发消息。"
+  }
+}

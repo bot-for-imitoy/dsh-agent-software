@@ -1,0 +1,454 @@
+/**
+ * talk.js — role-to-role messaging: identity, recipient resolution, inbox
+ * delivery, short-window deduplication, and group fan-out.
+ *
+ * This module is pure Node (no DSH imports) so the unit tests can run without a
+ * DSH host. Every handler reads its services from the injected `ctx.get`.
+ *
+ * Inbox records (`roles/<roleId>/inbox.jsonl`) have this shape:
+ * `{ id, ts, kind: 'talk'|'group', from, fromName, to, message, group? }`.
+ *
+ * Group definitions live in `<root>/groups.json`:
+ * `{ groups: { [name]: { members: string[], description?: string } } }`.
+ *
+ * @module agent-software-tools-talk/talk
+ */
+import { createHash, randomUUID } from 'node:crypto'
+
+/** @typedef {{ ok: true } & Record<string, any>} OkResult */
+/** @typedef {{ ok: false, code: string, error: string } & Record<string, any>} FailResult */
+
+/** Tool error codes used by this plugin. */
+export const CODES = Object.freeze({
+  NO_ROLE: 'E_NO_ROLE',
+  NO_STORE: 'E_NO_STORE',
+  NO_TARGET: 'E_NO_TARGET',
+  NO_GROUP: 'E_NO_GROUP',
+  BAD_ARGS: 'E_BAD_ARGS',
+  SELF_TALK: 'E_SELF_TALK',
+})
+
+/** Upper bound for one message body, in characters. */
+export const MAX_MESSAGE_CHARS = 8_000
+
+/**
+ * Build one failure result.
+ *
+ * @param {string} code stable error code
+ * @param {string} error human readable reason
+ * @param {Record<string, any>} [extra] additive fields
+ * @returns {FailResult} failure result
+ */
+export function fail(code, error, extra = {}) {
+  return { ok: false, code, error, ...extra }
+}
+
+/**
+ * Read the caller's role id. The only supported source is the roles service;
+ * session ids are never used to guess an identity.
+ *
+ * @param {any} roles `agentSoftwareRoles` service, or undefined
+ * @param {any} agent calling agent from the tool execution context
+ * @returns {string | undefined} role id, when resolvable
+ */
+export function callerRoleId(roles, agent) {
+  if (typeof roles?.resolveCaller !== 'function') return undefined
+  try {
+    const id = roles.resolveCaller(agent)
+    return typeof id === 'string' && id !== '' ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Short stable fingerprint of a message body, used for deduplication keys.
+ *
+ * @param {string} text message body
+ * @returns {string} 16 hex characters
+ */
+export function fingerprint(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
+}
+
+/**
+ * Trim and bound one text argument.
+ *
+ * @param {unknown} value raw argument
+ * @param {number} max maximum characters
+ * @returns {string} trimmed, bounded text
+ */
+export function cleanText(value, max = MAX_MESSAGE_CHARS) {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  return text.length <= max ? text : text.slice(0, max)
+}
+
+/**
+ * Pick a display name from a role object, tolerating shape differences.
+ *
+ * @param {any} role role record
+ * @returns {string} display name
+ */
+export function roleName(role) {
+  return String(role?.name ?? role?.profile?.name ?? role?.id ?? '')
+}
+
+/**
+ * Pick a job title from a role object, tolerating shape differences.
+ *
+ * @param {any} role role record
+ * @returns {string} job title
+ */
+export function roleTitle(role) {
+  return String(role?.title ?? role?.profile?.title ?? role?.templateId ?? role?.profile?.templateId ?? '')
+}
+
+/**
+ * Pick a lifecycle state from a role object, tolerating shape differences.
+ *
+ * @param {any} role role record
+ * @returns {string} one of idle/working/resting/offline, or 'unknown'
+ */
+export function roleState(role) {
+  const state = role?.state ?? role?.profile?.state
+  return typeof state === 'string' && state !== '' ? state : 'unknown'
+}
+
+/**
+ * Resolve a recipient by role id first, then by display name (unique match).
+ *
+ * @param {any} roles `agentSoftwareRoles` service
+ * @param {string} to role id or display name
+ * @returns {any | undefined} matching role
+ */
+export function findRole(roles, to) {
+  let list = []
+  try {
+    list = roles?.list?.() ?? []
+  } catch {
+    list = []
+  }
+  const exact = list.find(role => role?.id === to)
+  if (exact !== undefined) return exact
+  const byName = list.filter(role => roleName(role) === to)
+  return byName.length === 1 ? byName[0] : undefined
+}
+
+/**
+ * Normalize a parsed groups document. Both `{ groups: {...} }` and a bare
+ * `{ name: { members } }` map are accepted, so a hand-written file works.
+ *
+ * @param {any} parsed parsed JSON document
+ * @returns {Record<string, { members: string[], description: string }>} normalized groups
+ */
+export function normalizeGroups(parsed) {
+  const source = parsed?.groups !== null && typeof parsed?.groups === 'object' ? parsed.groups : parsed
+  if (source === null || typeof source !== 'object' || Array.isArray(source)) return {}
+  /** @type {Record<string, { members: string[], description: string }>} */
+  const groups = {}
+  for (const [name, raw] of Object.entries(source)) {
+    if (raw === null || typeof raw !== 'object') continue
+    const members = Array.isArray(raw.members) ? raw.members.filter(id => typeof id === 'string' && id !== '') : []
+    const description = typeof raw.description === 'string' ? raw.description : ''
+    groups[name] = { members: [...new Set(members)], description }
+  }
+  return groups
+}
+
+/**
+ * Load the group table, seeding `groups.json` from plugin defaults on first
+ * use. A broken or unreadable document degrades to the defaults.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {{ defaultGroups?: Record<string, { members?: string[] }> }} config plugin config
+ * @param {(level: string, message: string, error?: unknown) => void} [log] logger
+ * @returns {Record<string, { members: string[], description: string }>} groups
+ */
+export function loadGroups(store, config = {}, log = () => {}) {
+  let parsed
+  try {
+    parsed = store?.readJson?.('groups.json', undefined)
+  } catch (error) {
+    log('warn', 'groups.json 读取失败，回退到配置里的 defaultGroups', error)
+    parsed = undefined
+  }
+  if (parsed === undefined || parsed === null) {
+    const defaults = normalizeGroups({ groups: config.defaultGroups ?? {} })
+    if (Object.keys(defaults).length > 0) {
+      try {
+        writeGroups(store, defaults)
+      } catch (error) {
+        log('warn', 'groups.json 初始化失败（群组仍按配置生效）', error)
+      }
+    }
+    return defaults
+  }
+  return normalizeGroups(parsed)
+}
+
+/**
+ * Persist the group table.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {Record<string, { members: string[], description?: string }>} groups groups
+ * @returns {void}
+ */
+export function writeGroups(store, groups) {
+  store.writeJson('groups.json', { groups })
+}
+
+/**
+ * Whether the same sender already sent the same body to the same recipient
+ * inside the dedupe window — in memory, or in the recipient's recent inbox
+ * (which survives a Host restart).
+ *
+ * @param {Map<string, number>} seen in-memory fingerprints (key → epoch ms)
+ * @param {any} store `agentSoftwareStore` service
+ * @param {{ to: string, from: string, message: string }} delivery the candidate delivery
+ * @param {string} key dedupe key
+ * @param {number} windowMs dedupe window
+ * @param {number} nowMs current epoch ms
+ * @returns {boolean} true when this delivery is a duplicate
+ */
+export function isDuplicate(seen, store, delivery, key, windowMs, nowMs) {
+  const at = seen.get(key)
+  if (typeof at === 'number' && nowMs - at < windowMs) return true
+  if (typeof store?.readJsonl !== 'function') return false
+  let tail = []
+  try {
+    tail = store.readJsonl(`roles/${delivery.to}/inbox.jsonl`, { limit: 20 })
+  } catch {
+    return false
+  }
+  for (const record of tail) {
+    const stamp = Date.parse(record?.ts ?? '')
+    if (!Number.isFinite(stamp) || nowMs - stamp >= windowMs) continue
+    if (record?.kind !== 'talk' && record?.kind !== 'group') continue
+    if (record?.from !== delivery.from || record?.message !== delivery.message) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * Bound the in-memory dedupe map.
+ *
+ * @param {Map<string, number>} seen fingerprints
+ * @param {number} windowMs dedupe window
+ * @param {number} nowMs current epoch ms
+ * @returns {void}
+ */
+export function pruneSeen(seen, windowMs, nowMs) {
+  for (const [key, at] of seen) {
+    if (nowMs - at >= windowMs) seen.delete(key)
+  }
+  while (seen.size > 2_000) {
+    const oldest = seen.keys().next()
+    if (oldest.done === true) break
+    seen.delete(oldest.value)
+  }
+}
+
+/**
+ * Fire-and-forget wake of one role. A missing or throwing `wake` never fails
+ * the delivery: the message is already durable in the inbox.
+ *
+ * @param {any} roles `agentSoftwareRoles` service
+ * @param {string} roleId recipient
+ * @param {string} text wake summary
+ * @param {(level: string, message: string, error?: unknown) => void} log logger
+ * @returns {boolean} whether a wake call was issued
+ */
+export function wakeRole(roles, roleId, text, log) {
+  if (typeof roles?.wake !== 'function') return false
+  try {
+    const pending = roles.wake(roleId, text)
+    if (pending !== null && typeof pending?.then === 'function') {
+      pending.catch(error => log('warn', `唤醒角色 ${roleId} 失败（消息已写入收件箱）`, error))
+    }
+    return true
+  } catch (error) {
+    log('warn', `唤醒角色 ${roleId} 抛出异常（消息已写入收件箱）`, error)
+    return false
+  }
+}
+
+/**
+ * Compose the wake summary for one delivered message.
+ *
+ * @param {{ fromName: string, from: string, message: string }} record inbox record
+ * @param {number} maxChars bound for the message part
+ * @returns {string} wake text
+ */
+export function wakeText(record, maxChars) {
+  const body = record.message.length <= maxChars ? record.message : `${record.message.slice(0, maxChars)}…`
+  return `[公司消息] 来自 ${record.fromName}（${record.from}）：${body}`
+}
+
+/**
+ * `talk({ to, message })` — deliver one message and return immediately.
+ *
+ * @param {{ to?: unknown, message?: unknown }} args tool arguments
+ * @param {{ ctx: any, agent?: any, getConfig?: () => any, log?: any, state?: any }} env plugin environment
+ * @returns {Promise<OkResult | FailResult>} delivery result
+ */
+export async function talk(args, env) {
+  const config = env.getConfig?.() ?? {}
+  const log = env.log ?? (() => {})
+  const message = cleanText(args?.message)
+  const to = cleanText(args?.to, 200)
+  if (message === '') return fail(CODES.BAD_ARGS, 'message 不能为空')
+  if (to === '') return fail(CODES.BAD_ARGS, 'to 不能为空')
+
+  const store = env.ctx.get('agentSoftwareStore')
+  const roles = env.ctx.get('agentSoftwareRoles')
+  if (store === undefined || store === null) return fail(CODES.NO_STORE, 'agentSoftwareStore 服务不可用：无法写入收件箱')
+  if (roles === undefined || roles === null) return fail(CODES.NO_ROLE, 'agentSoftwareRoles 服务不可用：无法确定调用角色')
+
+  const from = callerRoleId(roles, env.agent)
+  if (from === undefined) return fail(CODES.NO_ROLE, '当前调用方没有对应的公司角色，无法以角色身份说话')
+
+  const target = findRole(roles, to)
+  if (target === undefined) {
+    let available = []
+    try {
+      available = (roles.list?.() ?? []).map(role => role?.id).filter(Boolean)
+    } catch {}
+    return fail(CODES.NO_TARGET, `找不到角色 "${to}"`, { available })
+  }
+  const toId = String(target.id)
+  if (toId === from) return fail(CODES.SELF_TALK, '不能给自己发消息；要记录请用 todo/note')
+
+  const state = env.state ?? { dedupe: new Map() }
+  const seen = state.dedupe ?? (state.dedupe = new Map())
+  const windowMs = Number(config.dedupeWindowMs ?? 60_000)
+  const now = Date.now()
+  pruneSeen(seen, windowMs, now)
+
+  const key = `${from}|${toId}|${message}`
+  if (isDuplicate(seen, store, { to: toId, from, message }, key, windowMs, now)) {
+    return { ok: true, duplicate: true, to: toId, toName: roleName(target) }
+  }
+
+  const record = {
+    id: `msg-${randomUUID()}`,
+    ts: new Date(now).toISOString(),
+    kind: 'talk',
+    from,
+    fromName: roleName((() => { try { return roles.get?.(from) } catch { return undefined } })()) || from,
+    to: toId,
+    message,
+  }
+  store.appendJsonl(`roles/${toId}/inbox.jsonl`, record)
+  seen.set(key, now)
+  const woken = wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 800)), log)
+  log('info', `${from} → ${toId} 已投递（${message.length} 字${woken ? '' : '，未唤醒'}）`)
+  return { ok: true, delivered: true, id: record.id, to: toId, toName: roleName(target), at: record.ts, woken }
+}
+
+/**
+ * `talk_group({ group, message })` — fan a message out to every member but the
+ * sender, deduplicating per recipient.
+ *
+ * @param {{ group?: unknown, message?: unknown }} args tool arguments
+ * @param {{ ctx: any, agent?: any, getConfig?: () => any, log?: any, state?: any }} env plugin environment
+ * @returns {OkResult | FailResult} fan-out result
+ */
+export function talkGroup(args, env) {
+  const config = env.getConfig?.() ?? {}
+  const log = env.log ?? (() => {})
+  const message = cleanText(args?.message)
+  const groupName = cleanText(args?.group, 200)
+  if (message === '') return fail(CODES.BAD_ARGS, 'message 不能为空')
+  if (groupName === '') return fail(CODES.BAD_ARGS, 'group 不能为空')
+
+  const store = env.ctx.get('agentSoftwareStore')
+  const roles = env.ctx.get('agentSoftwareRoles')
+  if (store === undefined || store === null) return fail(CODES.NO_STORE, 'agentSoftwareStore 服务不可用：无法写入收件箱')
+  if (roles === undefined || roles === null) return fail(CODES.NO_ROLE, 'agentSoftwareRoles 服务不可用：无法确定调用角色')
+
+  const from = callerRoleId(roles, env.agent)
+  if (from === undefined) return fail(CODES.NO_ROLE, '当前调用方没有对应的公司角色，无法以角色身份说话')
+
+  const groups = loadGroups(store, config, log)
+  const group = groups[groupName]
+  if (group === undefined) {
+    return fail(CODES.NO_GROUP, `群组 "${groupName}" 不存在`, { available: Object.keys(groups) })
+  }
+
+  const state = env.state ?? { dedupe: new Map() }
+  const seen = state.dedupe ?? (state.dedupe = new Map())
+  const windowMs = Number(config.dedupeWindowMs ?? 60_000)
+  const wakeMax = Number(config.wakeMaxChars ?? 800)
+  const now = Date.now()
+  pruneSeen(seen, windowMs, now)
+
+  const fromRole = (() => { try { return roles.get?.(from) } catch { return undefined } })()
+  const delivered = []
+  const duplicates = []
+  const missing = []
+  for (const memberId of group.members) {
+    if (memberId === from) continue
+    let member
+    try {
+      member = roles.get?.(memberId)
+    } catch {
+      member = undefined
+    }
+    if (member === undefined || member === null) {
+      missing.push(memberId)
+      continue
+    }
+    const key = `${from}|${memberId}|${message}`
+    if (isDuplicate(seen, store, { to: memberId, from, message }, key, windowMs, now)) {
+      duplicates.push(memberId)
+      continue
+    }
+    const record = {
+      id: `msg-${randomUUID()}`,
+      ts: new Date(now).toISOString(),
+      kind: 'group',
+      group: groupName,
+      from,
+      fromName: roleName(fromRole) || from,
+      to: memberId,
+      message,
+    }
+    store.appendJsonl(`roles/${memberId}/inbox.jsonl`, record)
+    seen.set(key, now)
+    wakeRole(roles, memberId, wakeText(record, wakeMax), log)
+    delivered.push(memberId)
+  }
+  log('info', `群组 ${groupName}：投递 ${delivered.length} 人，去重 ${duplicates.length}，缺失 ${missing.length}`)
+  return { ok: true, group: groupName, delivered, duplicates, missing, at: new Date(now).toISOString() }
+}
+
+/**
+ * `list_roles({})` — roster with the caller marked.
+ *
+ * @param {Record<string, never>} args tool arguments (unused)
+ * @param {{ ctx: any, agent?: any }} env plugin environment
+ * @returns {OkResult | FailResult} roster
+ */
+export function listRoles(args, env) {
+  const roles = env.ctx.get('agentSoftwareRoles')
+  if (roles === undefined || roles === null) return fail(CODES.NO_ROLE, 'agentSoftwareRoles 服务不可用：无法列出角色')
+  const me = callerRoleId(roles, env.agent)
+  if (me === undefined) return fail(CODES.NO_ROLE, '当前调用方没有对应的公司角色')
+  let list = []
+  try {
+    list = roles.list?.() ?? []
+  } catch (error) {
+    return fail(CODES.NO_ROLE, `列出角色失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+  const roster = list
+    .filter(role => role !== null && typeof role === 'object' && role.id !== undefined)
+    .map(role => ({
+      id: String(role.id),
+      name: roleName(role) || String(role.id),
+      title: roleTitle(role),
+      state: roleState(role),
+    }))
+  return { ok: true, me, roles: roster, count: roster.length }
+}

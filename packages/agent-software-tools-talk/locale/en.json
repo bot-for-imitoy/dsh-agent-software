@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "Company talk tools",
+    "description": "Role-to-role conversation for the simulated company: talk, talk_group and list_roles. Messages land in the recipient's inbox (roles/<roleId>/inbox.jsonl), the recipient is woken, groups come from <root>/groups.json, and a short dedupe window drops repeats.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "talk": "Send one message to another role and wake it.",
+    "talk_group": "Send one message to every member of a group.",
+    "list_roles": "List roles with id, name, title and state."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_NO_TARGET": "No such role.",
+    "E_NO_GROUP": "No such group.",
+    "E_SELF_TALK": "Cannot message yourself."
+  }
+}

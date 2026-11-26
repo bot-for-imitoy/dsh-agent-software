@@ -1,0 +1,258 @@
+/**
+ * talk.test.mjs — unit tests for inbox delivery, dedupe, groups and identity.
+ *
+ *   node --test test/*.test.mjs
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { createCtx, createFakeRoles, createFakeStore } from './helpers.mjs'
+import {
+  cleanText,
+  CODES,
+  findRole,
+  isDuplicate,
+  listRoles,
+  loadGroups,
+  normalizeGroups,
+  roleName,
+  roleState,
+  talk,
+  talkGroup,
+  wakeText,
+} from '../lib/talk.js'
+
+const roles = [
+  { id: 'role-a', name: '阿甲', title: '工程师', templateId: 'engineer' },
+  { id: 'role-b', name: '阿乙', title: '产品经理', templateId: 'pm', state: 'offline' },
+  { id: 'role-c', name: '阿丙', title: '设计师', templateId: 'designer' },
+]
+
+const config = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: {} })
+
+/**
+ * Build one handler environment.
+ *
+ * @param {object} [options]
+ * @param {any} [options.store] store double
+ * @param {any} [options.roles] roles double
+ * @param {any} [options.state] shared dedupe state
+ * @returns {any} environment
+ */
+function environment({ store = createFakeStore(), roles: rolesDouble = createFakeRoles({ roles }), state = { dedupe: new Map() } } = {}) {
+  const ctx = createCtx({ agentSoftwareStore: store, agentSoftwareRoles: rolesDouble })
+  return { ctx, store, roles: rolesDouble, state, agent: { id: 'session-1' }, getConfig: config, log: () => {} }
+}
+
+describe('talk', () => {
+  it('writes the inbox record and wakes the recipient once', async () => {
+    const env = environment()
+    const result = await talk({ to: 'role-b', message: '  进度如何？  ' }, env)
+
+    assert.equal(result.ok, true)
+    assert.equal(result.delivered, true)
+    assert.equal(result.to, 'role-b')
+    assert.equal(result.toName, '阿乙')
+
+    const inbox = env.store.readJsonl('roles/role-b/inbox.jsonl')
+    assert.equal(inbox.length, 1)
+    assert.equal(inbox[0].from, 'role-a')
+    assert.equal(inbox[0].to, 'role-b')
+    assert.equal(inbox[0].message, '进度如何？')
+    assert.equal(inbox[0].kind, 'talk')
+    assert.equal(env.roles.wakes.length, 1)
+    assert.equal(env.roles.wakes[0].id, 'role-b')
+    assert.match(env.roles.wakes[0].text, /进度如何？/)
+  })
+
+  it('accepts a unique display name as the recipient', async () => {
+    const env = environment()
+    const result = await talk({ to: '阿丙', message: '晚上好' }, env)
+    assert.equal(result.ok, true)
+    assert.equal(result.to, 'role-c')
+  })
+
+  it('deduplicates the same body from the same sender inside the window', async () => {
+    const env = environment()
+    const first = await talk({ to: 'role-b', message: '同样的话' }, env)
+    const second = await talk({ to: 'role-b', message: '同样的话' }, env)
+
+    assert.equal(first.ok, true)
+    assert.equal(second.ok, true)
+    assert.equal(second.duplicate, true)
+    assert.equal(env.store.readJsonl('roles/role-b/inbox.jsonl').length, 1)
+    assert.equal(env.roles.wakes.length, 1)
+  })
+
+  it('deduplicates across a Host restart by scanning the recent inbox tail', async () => {
+    const store = createFakeStore()
+    store.appendJsonl('roles/role-b/inbox.jsonl', {
+      id: 'msg-1',
+      ts: new Date().toISOString(),
+      kind: 'talk',
+      from: 'role-a',
+      to: 'role-b',
+      message: '重启前说过',
+    })
+    const env = environment({ store })
+    const result = await talk({ to: 'role-b', message: '重启前说过' }, env)
+    assert.equal(result.duplicate, true)
+    assert.equal(store.readJsonl('roles/role-b/inbox.jsonl').length, 1)
+  })
+
+  it('honours dedupeWindowMs = 0 by always delivering', async () => {
+    const env = environment()
+    env.getConfig = () => ({ dedupeWindowMs: 0, wakeMaxChars: 10, defaultGroups: {} })
+    await talk({ to: 'role-b', message: '再来一次' }, env)
+    const second = await talk({ to: 'role-b', message: '再来一次' }, env)
+    assert.equal(second.duplicate, undefined)
+    assert.equal(env.store.readJsonl('roles/role-b/inbox.jsonl').length, 2)
+  })
+
+  it('degrades with E_NO_STORE when the store is missing', async () => {
+    const ctx = createCtx({ agentSoftwareRoles: createFakeRoles({ roles }) })
+    const result = await talk({ to: 'role-b', message: 'hi' }, { ctx, agent: {}, getConfig: config, log: () => {} })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, CODES.NO_STORE)
+  })
+
+  it('degrades with E_NO_ROLE when the caller cannot be mapped', async () => {
+    const env = environment({ roles: createFakeRoles({ roles, resolveCaller: () => undefined }) })
+    const result = await talk({ to: 'role-b', message: 'hi' }, env)
+    assert.equal(result.ok, false)
+    assert.equal(result.code, CODES.NO_ROLE)
+  })
+
+  it('degrades with E_NO_ROLE when the roles service is missing', async () => {
+    const store = createFakeStore()
+    const result = await talk({ to: 'role-b', message: 'hi' }, {
+      ctx: createCtx({ agentSoftwareStore: store }), agent: {}, getConfig: config, log: () => {},
+    })
+    assert.equal(result.code, CODES.NO_ROLE)
+  })
+
+  it('rejects unknown recipients and self-talk', async () => {
+    const env = environment()
+    const missing = await talk({ to: 'nobody', message: 'hi' }, env)
+    assert.equal(missing.code, CODES.NO_TARGET)
+    assert.deepEqual(missing.available, ['role-a', 'role-b', 'role-c'])
+
+    const self = await talk({ to: 'role-a', message: 'hi' }, env)
+    assert.equal(self.code, CODES.SELF_TALK)
+  })
+
+  it('rejects empty arguments before touching services', async () => {
+    const result = await talk({ to: '', message: '   ' }, { ctx: createCtx({}), agent: {} })
+    assert.equal(result.code, CODES.BAD_ARGS)
+  })
+})
+
+describe('talk_group', () => {
+  it('seeds groups.json from config and fans out to every member but the sender', () => {
+    const env = environment()
+    env.getConfig = () => ({
+      dedupeWindowMs: 60_000,
+      wakeMaxChars: 800,
+      defaultGroups: { team: { members: ['role-a', 'role-b', 'role-c'], description: '全员' } },
+    })
+
+    const result = talkGroup({ group: 'team', message: '周会改到三点' }, env)
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.delivered, ['role-b', 'role-c'])
+    assert.deepEqual(result.duplicates, [])
+    assert.deepEqual(result.missing, [])
+    assert.equal(env.store.readJsonl('roles/role-a/inbox.jsonl').length, 0)
+    assert.equal(env.store.readJsonl('roles/role-b/inbox.jsonl').length, 1)
+    assert.equal(env.store.readJsonl('roles/role-c/inbox.jsonl').length, 1)
+
+    const groups = env.store.readJson('groups.json')
+    assert.deepEqual(groups.groups.team.members, ['role-a', 'role-b', 'role-c'])
+  })
+
+  it('reports unknown groups with the available names', () => {
+    const env = environment()
+    env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: [] } } })
+    const result = talkGroup({ group: 'nope', message: 'hi' }, env)
+    assert.equal(result.ok, false)
+    assert.equal(result.code, CODES.NO_GROUP)
+    assert.deepEqual(result.available, ['team'])
+  })
+
+  it('lists members that no longer exist and deduplicates repeats per member', () => {
+    const env = environment()
+    env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: ['role-b', 'ghost'] } } })
+    const first = talkGroup({ group: 'team', message: '同步一下' }, env)
+    assert.deepEqual(first.delivered, ['role-b'])
+    assert.deepEqual(first.missing, ['ghost'])
+
+    const second = talkGroup({ group: 'team', message: '同步一下' }, env)
+    assert.deepEqual(second.delivered, [])
+    assert.deepEqual(second.duplicates, ['role-b'])
+  })
+
+  it('keeps an existing groups.json untouched', () => {
+    const store = createFakeStore()
+    store.writeJson('groups.json', { groups: { custom: { members: ['role-c'], description: '手写' } } })
+    const env = environment({ store })
+    env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: ['role-a'] } } })
+
+    const result = talkGroup({ group: 'custom', message: 'hello' }, env)
+    assert.deepEqual(result.delivered, ['role-c'])
+    assert.deepEqual(store.readJson('groups.json').groups, { custom: { members: ['role-c'], description: '手写' } })
+  })
+})
+
+describe('list_roles', () => {
+  it('marks the caller and exposes title and state', () => {
+    const env = environment()
+    const result = listRoles({}, env)
+    assert.equal(result.ok, true)
+    assert.equal(result.me, 'role-a')
+    assert.equal(result.count, 3)
+    assert.deepEqual(result.roles[1], { id: 'role-b', name: '阿乙', title: '产品经理', state: 'offline' })
+  })
+
+  it('degrades with E_NO_ROLE without the roles service', () => {
+    const result = listRoles({}, { ctx: createCtx({}) })
+    assert.equal(result.code, CODES.NO_ROLE)
+  })
+})
+
+describe('helpers', () => {
+  it('normalizes both groups.json shapes', () => {
+    assert.deepEqual(normalizeGroups({ groups: { a: { members: ['x', 'x', 'y'] } } }).a.members, ['x', 'y'])
+    assert.deepEqual(normalizeGroups({ b: { members: ['z'] } }).b.members, ['z'])
+    assert.deepEqual(normalizeGroups(null), {})
+  })
+
+  it('finds roles by id first and only by a unique name', () => {
+    const rolesDouble = createFakeRoles({
+      roles: [...roles, { id: 'role-d', name: '阿甲' }],
+    })
+    assert.equal(findRole(rolesDouble, 'role-b')?.id, 'role-b')
+    assert.equal(findRole(rolesDouble, '阿丙')?.id, 'role-c')
+    assert.equal(findRole(rolesDouble, '阿甲'), undefined)
+  })
+
+  it('bounds text and wake summaries', () => {
+    assert.equal(cleanText('  a  '), 'a')
+    assert.equal(cleanText(42), '')
+    assert.equal(wakeText({ from: 'role-a', fromName: '阿甲', message: 'x'.repeat(10) }, 4), '[公司消息] 来自 阿甲（role-a）：xxxx…')
+  })
+
+  it('exposes tolerant role field helpers', () => {
+    assert.equal(roleName({ profile: { name: '小名' } }), '小名')
+    assert.equal(roleState({ profile: { state: 'resting' } }), 'resting')
+    assert.equal(roleState({}), 'unknown')
+  })
+
+  it('loadGroups degrades to defaults when readJson throws', () => {
+    const store = createFakeStore()
+    store.readJson = () => { throw new Error('boom') }
+    const groups = loadGroups(store, { defaultGroups: { fallback: { members: ['role-a'] } } })
+    assert.deepEqual(groups.fallback.members, ['role-a'])
+  })
+
+  it('isDuplicate tolerates a store without readJsonl', () => {
+    assert.equal(isDuplicate(new Map(), { readJson: () => undefined }, { to: 'role-a', from: 'role-b', message: 'x' }, 'k', 1000, Date.now()), false)
+  })
+})
