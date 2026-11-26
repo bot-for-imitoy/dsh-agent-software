@@ -1,0 +1,15 @@
+{
+  "name": "dsh-agent-software",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH plugin re-implementation of AgentSoftware: a simulated company of agent roles (core/clock/roles/tools/computers).",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "scripts": {
+    "test": "node --test packages/*/test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
