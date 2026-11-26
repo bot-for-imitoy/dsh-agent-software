@@ -1,0 +1,79 @@
+/**
+ * agent-software-tools-client — the human ("客户") channel of the simulated
+ * company: `talk_to_client` plus the `agentSoftwareClientInbox` read/reply
+ * service.
+ *
+ * The durable inbox is always written; DSH-session delivery and email are
+ * best-effort and reported per channel. Waiting for a reply polls the
+ * append-only `client/replies.jsonl`, so the human side can answer from a
+ * panel, a script, or the inbox service without keeping a socket open.
+ *
+ * @module agent-software-tools-client
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createTools } from './lib/tools.js'
+import { createClientInbox } from './lib/client.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-tools-client'
+
+/** Required services: the tool registry. Everything else is optional. */
+export const inject = ['tools']
+
+/** Live plugin settings. */
+export const Config = z.object({
+  deliverToSession: z.boolean().default(true)
+    .description('把客户消息同时投递进 DSH 会话（agents 服务不可用时自动跳过，只落盘）。'),
+  notifyEmail: z.string().default('')
+    .description('客户邮箱地址；留空表示不发邮件。装了 agent-software-tools-email 等提供 agentSoftwareEmail 服务的插件时才会真正发送。'),
+  defaultTimeoutMs: z.number().default(120_000)
+    .description('askReply=true 且未给 timeoutMs 时的等待上限（毫秒）。'),
+  minTimeoutMs: z.number().default(1_000)
+    .description('timeoutMs 下限（毫秒）。'),
+  maxTimeoutMs: z.number().default(600_000)
+    .description('timeoutMs 上限（毫秒）。'),
+  replyPollMs: z.number().default(1_000)
+    .description('轮询 client/replies.jsonl 的间隔（毫秒）。'),
+  maxMessageChars: z.number().default(8_000)
+    .description('单条客户消息的字数上限，超出截断。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {Record<string, any>} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[tools-client] ${message}`, error)
+    else if (level === 'error') console.error(`[tools-client] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[tools-client] ${message}`, error ?? '')
+  }
+
+  const getConfig = () => config
+  const store = ctx.get('agentSoftwareStore')
+  if (store === undefined || store === null) {
+    log('warn', 'agentSoftwareStore 不可用：talk_to_client 将返回 E_NO_STORE，客户收件箱服务也会降级')
+  }
+
+  const inbox = createClientInbox({ ctx, getConfig })
+  if (ctx.get('agentSoftwareClientInbox') !== undefined) {
+    log('warn', 'agentSoftwareClientInbox 已存在，跳过重复注册（另一个实例在用）')
+  } else {
+    try {
+      ctx.provide('agentSoftwareClientInbox', inbox)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareClientInbox 失败（面板/回复接口不可用，工具不受影响）', error)
+    }
+  }
+
+  const tools = createTools({ ctx, getConfig, log })
+  for (const tool of tools) ctx.tools.register(tool)
+  log('info', `ready；1 个工具，会话投递=${config.deliverToSession !== false}，邮件=${config.notifyEmail === '' ? '关闭' : config.notifyEmail}`)
+}

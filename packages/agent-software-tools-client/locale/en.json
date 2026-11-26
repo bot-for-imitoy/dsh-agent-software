@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "title": "Company client channel",
+    "description": "Report to or ask the human client: talk_to_client writes client/inbox.jsonl, best-effort delivers the message into the DSH session, optionally emails when an email plugin is mounted, and can wait for a reply. Also exposes agentSoftwareClientInbox (unread / list / markRead / reply / panel).",
+    "detail": "README.md"
+  },
+  "tools": {
+    "talk_to_client": "Send a report or question to the human client and optionally wait for the reply."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Missing or invalid arguments.",
+    "E_STORE": "The client inbox could not be read or written.",
+    "E_NO_EMAIL": "No email address configured or no email plugin mounted.",
+    "E_EMAIL": "The email plugin refused the message.",
+    "E_NO_SESSION": "No live DSH session to deliver into; the message is still in the inbox.",
+    "E_DISABLED": "Session delivery is disabled by configuration."
+  }
+}

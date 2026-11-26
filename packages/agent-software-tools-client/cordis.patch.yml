@@ -1,0 +1,11 @@
+- insert:
+    - id: agent-software-tools-client
+      name: agent-software-tools-client
+      config:
+        deliverToSession: true
+        notifyEmail: ''
+        defaultTimeoutMs: 120000
+        minTimeoutMs: 1000
+        maxTimeoutMs: 600000
+        replyPollMs: 1000
+        maxMessageChars: 8000

@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "title": "客户通道",
+    "description": "向真人客户汇报或提问：talk_to_client 把消息写进 client/inbox.jsonl，尽量同时投递进 DSH 会话，装了邮件插件时按配置发邮件，并可在 askReply=true 时等待回复。另提供 agentSoftwareClientInbox（未读 / 列表 / 标记已读 / 回复 / 面板快照）。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "talk_to_client": "向客户发一条汇报或问题，可选择等待回复。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数缺失或非法。",
+    "E_STORE": "客户收件箱读写失败。",
+    "E_NO_EMAIL": "未配置邮箱或没有装邮件插件。",
+    "E_EMAIL": "邮件插件拒收。",
+    "E_NO_SESSION": "没有可投递的 DSH 会话；消息仍在收件箱里。",
+    "E_DISABLED": "配置里关闭了会话投递。"
+  }
+}
