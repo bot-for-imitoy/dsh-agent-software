@@ -1,0 +1,11 @@
+- insert:
+    - id: agent-software-roles
+      name: 'agent-software-roles'
+      config:
+        subagentProvider: spawn
+        modelProvider: ''
+        model: ''
+        dailyBudgetUsd: 0
+        contextSummaryChars: 800
+        hireTimeoutMs: 60000
+        autoDailyWrap: true

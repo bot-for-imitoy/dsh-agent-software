@@ -1,0 +1,52 @@
+{
+  "meta": {
+    "title": "AgentSoftware 角色",
+    "description": "从模板库招聘角色实例，每个角色一个常驻子代理会话；唤醒时投递任务摘要且不阻塞调用方；每次唤醒运行时解析工具集（未安装的工具插件不会出现在子代理的工具里）；会话到角色的身份映射；下班时写日终期刊并压缩当天上下文。"
+  },
+  "settings": {
+    "title": "角色",
+    "subagentProvider": {
+      "label": "子代理 provider",
+      "description": "角色会话使用的 ctx.subagents provider，例如 spawn。"
+    },
+    "modelProvider": {
+      "label": "默认模型 provider",
+      "description": "角色会话的 provider id；与 model 成对设置，留空继承招聘方路由。"
+    },
+    "model": {
+      "label": "默认模型",
+      "description": "角色会话的模型 id；留空继承招聘方路由。"
+    },
+    "dailyBudgetUsd": {
+      "label": "每日预算（美元）",
+      "description": "只在面板记录。P1 不会因为预算拒绝唤醒。"
+    },
+    "contextSummaryChars": {
+      "label": "每日上下文长度",
+      "description": "写进角色 profile 的压缩上下文最大字符数。"
+    },
+    "hireTimeoutMs": {
+      "label": "招聘超时",
+      "description": "hire 等待常驻会话发布完成的最长时间。"
+    },
+    "autoDailyWrap": {
+      "label": "自动日终总结",
+      "description": "下班时为每个在岗角色写期刊并压缩当天消息。"
+    }
+  },
+  "panel": {
+    "title": "公司角色",
+    "roles": "角色",
+    "state": "状态",
+    "wake": "唤醒",
+    "suspend": "休息",
+    "resume": "恢复",
+    "retire": "退休",
+    "recentWakes": "最近唤醒",
+    "budget": "每日预算（只记录，不限制）",
+    "idle": "空闲",
+    "working": "工作中",
+    "resting": "休息中",
+    "offline": "不在岗"
+  }
+}

@@ -1,0 +1,69 @@
+/**
+ * agent-software-roles — role instances, state machine, and persistent sessions.
+ *
+ * Provides `agentSoftwareRoles`. Each role owns one directory and one
+ * persistent subagent session; `wake()` delivers a task summary to that session
+ * without blocking the caller. Tool availability is resolved from
+ * `ctx.get('tools')`/optional provider services on every wake, so an
+ * uninstalled tool plugin is never advertised to the role.
+ *
+ * @module agent-software-roles
+ */
+import { AgentSoftwareError, messageOf } from './lib/errors.js'
+import { Config, readConfig } from './lib/config.js'
+import { createRolesService } from './lib/roles.js'
+
+/** Cordis diagnostic name (must match the package name). */
+export const name = 'agent-software-roles'
+
+/** Required services: the core store owns role directories. */
+export const inject = ['agentSoftwareStore']
+
+export { Config }
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {Record<string, unknown>} config live plugin configuration
+ * @returns {void}
+ * @throws {AgentSoftwareError} `E_CONFIG`, `E_SERVICE_EXISTS`
+ */
+export function apply(ctx, config) {
+  const settings = readConfig(config)
+
+  if (ctx.get('agentSoftwareRoles') !== undefined) {
+    throw new AgentSoftwareError(
+      'E_SERVICE_EXISTS',
+      'agentSoftwareRoles 已被另一个插件注册；请只启用一个 agent-software-roles（或先卸载重复的插件）。',
+    )
+  }
+
+  const store = ctx.get('agentSoftwareStore')
+  if (store === undefined) {
+    throw new AgentSoftwareError(
+      'E_CONFIG',
+      'agent-software-roles 需要 agentSoftwareStore：请先加载 agent-software-core。',
+    )
+  }
+
+  const roles = createRolesService({ ctx, settings, store, logger: ctx.logger })
+  try {
+    ctx.provide('agentSoftwareRoles', roles)
+  } catch (error) {
+    void roles.dispose()
+    throw new AgentSoftwareError(
+      'E_SERVICE_EXISTS',
+      `注册 agentSoftwareRoles 失败（同名服务已存在）：${messageOf(error)}`,
+      { cause: error },
+    )
+  }
+
+  ctx.effect?.(() => () => { void roles.dispose() })
+
+  try {
+    ctx.logger?.info?.(
+      `[agent-software-roles] ready; provider=${settings.subagentProvider}, roles=${roles.list().length}, budget=$${settings.dailyBudgetUsd}/day（只记录）`,
+    )
+  } catch {}
+}

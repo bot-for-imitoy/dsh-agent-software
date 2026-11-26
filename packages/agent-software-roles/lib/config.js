@@ -1,0 +1,99 @@
+/**
+ * config.js — role settings and validation.
+ *
+ * `modelProvider`/`model` are the default route for role subagent sessions
+ * (empty means inherit the hiring agent's route). `dailyBudgetUsd` is recorded
+ * on the panel but never enforced in P1 — the panel shows the number and the
+ * day's wake count, and wakes are never refused because of it.
+ *
+ * @module agent-software-roles/config
+ */
+import { loadShipped } from './shipped.js'
+import { AgentSoftwareError } from './errors.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Bounds for the daily context summary length. */
+export const SUMMARY_MIN_CHARS = 200
+/** Upper bound for the daily context summary length. */
+export const SUMMARY_MAX_CHARS = 8000
+
+/** Live plugin settings. */
+export const Config = z.object({
+  subagentProvider: z.string().default('spawn')
+    .description('启动角色常驻子代理会话使用的 ctx.subagents provider（默认 spawn）。'),
+  modelProvider: z.string().default('')
+    .description('角色子代理默认使用的 LLM provider id；与 model 成对设置，留空继承招聘方模型。'),
+  model: z.string().default('')
+    .description('角色子代理默认模型 id；留空继承招聘方模型。'),
+  dailyBudgetUsd: z.number().default(0)
+    .description('每日预算（美元）。P1 只记录、不限制：达到或超过也不会拒绝唤醒。0 表示未设置。'),
+  contextSummaryChars: z.number().default(800)
+    .description(`日终上下文摘要的最大字符数（${SUMMARY_MIN_CHARS}–${SUMMARY_MAX_CHARS}）。`),
+  hireTimeoutMs: z.number().default(60_000)
+    .description('hire() 等待子代理会话发布完成的超时（毫秒）。'),
+  autoDailyWrap: z.boolean().default(true)
+    .description('收到 clock 的 shift-end 时，自动为在岗角色写日终总结并压缩上下文。'),
+})
+
+/**
+ * Read one config value, unwrapping reactive `.get()` wrappers.
+ *
+ * @param {unknown} value raw setting
+ * @returns {unknown} the plain value
+ */
+function setting(value) {
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') return value.get()
+  return value
+}
+
+/**
+ * Normalize and validate role configuration.
+ *
+ * @param {Record<string, unknown>} config raw plugin configuration
+ * @returns {{
+ *   subagentProvider: string, modelProvider: string, model: string,
+ *   dailyBudgetUsd: number, contextSummaryChars: number, hireTimeoutMs: number, autoDailyWrap: boolean,
+ * }} normalized settings
+ * @throws {AgentSoftwareError} `E_CONFIG` for invalid values
+ */
+export function readConfig(config = {}) {
+  const subagentProvider = String(setting(config.subagentProvider) ?? 'spawn').trim() || 'spawn'
+  const modelProvider = String(setting(config.modelProvider) ?? '').trim()
+  const model = String(setting(config.model) ?? '').trim()
+  if ((model === '') !== (modelProvider === '')) {
+    throw new AgentSoftwareError(
+      'E_CONFIG',
+      'model 与 modelProvider 必须成对设置为空或非空（角色子代理的模型路由）；留空表示继承招聘方模型。',
+    )
+  }
+
+  const dailyBudgetUsd = Number(setting(config.dailyBudgetUsd) ?? 0)
+  if (!Number.isFinite(dailyBudgetUsd) || dailyBudgetUsd < 0) {
+    throw new AgentSoftwareError('E_CONFIG', `dailyBudgetUsd 必须是非负数，收到 ${JSON.stringify(setting(config.dailyBudgetUsd))}。`)
+  }
+
+  const contextSummaryChars = Number(setting(config.contextSummaryChars) ?? 800)
+  if (!Number.isInteger(contextSummaryChars) || contextSummaryChars < SUMMARY_MIN_CHARS || contextSummaryChars > SUMMARY_MAX_CHARS) {
+    throw new AgentSoftwareError(
+      'E_CONFIG',
+      `contextSummaryChars 必须是 ${SUMMARY_MIN_CHARS}–${SUMMARY_MAX_CHARS} 的整数，收到 ${JSON.stringify(setting(config.contextSummaryChars))}。`,
+    )
+  }
+
+  const hireTimeoutMs = Number(setting(config.hireTimeoutMs) ?? 60_000)
+  if (!Number.isInteger(hireTimeoutMs) || hireTimeoutMs < 1000 || hireTimeoutMs > 600_000) {
+    throw new AgentSoftwareError('E_CONFIG', `hireTimeoutMs 必须是 1000–600000 的整数，收到 ${JSON.stringify(setting(config.hireTimeoutMs))}。`)
+  }
+
+  return {
+    subagentProvider,
+    modelProvider,
+    model,
+    dailyBudgetUsd,
+    contextSummaryChars,
+    hireTimeoutMs,
+    autoDailyWrap: setting(config.autoDailyWrap) !== false,
+  }
+}

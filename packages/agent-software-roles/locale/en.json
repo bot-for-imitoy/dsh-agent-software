@@ -1,0 +1,52 @@
+{
+  "meta": {
+    "title": "AgentSoftware roles",
+    "description": "Hires role instances from the template library, keeps one persistent subagent session per role, wakes a role with a task summary without blocking the caller, resolves tools at wake time (an uninstalled tool plugin is never advertised), maps sessions back to roles, and writes a daily journal plus a compressed context at shift end."
+  },
+  "settings": {
+    "title": "Roles",
+    "subagentProvider": {
+      "label": "Subagent provider",
+      "description": "ctx.subagents provider used for role sessions, for example spawn."
+    },
+    "modelProvider": {
+      "label": "Default model provider",
+      "description": "Provider id for role sessions. Set together with the model; empty inherits the hiring agent's route."
+    },
+    "model": {
+      "label": "Default model",
+      "description": "Model id for role sessions. Empty inherits the hiring agent's route."
+    },
+    "dailyBudgetUsd": {
+      "label": "Daily budget (USD)",
+      "description": "Recorded on the panel only. P1 never refuses a wake because of the budget."
+    },
+    "contextSummaryChars": {
+      "label": "Daily context length",
+      "description": "Maximum characters of the compressed daily context written into a role profile."
+    },
+    "hireTimeoutMs": {
+      "label": "Hire timeout",
+      "description": "How long hire waits for the persistent session to be published."
+    },
+    "autoDailyWrap": {
+      "label": "Automatic daily summary",
+      "description": "On shift end, write a journal entry and compress the day's messages for every on-duty role."
+    }
+  },
+  "panel": {
+    "title": "Company roles",
+    "roles": "Roles",
+    "state": "State",
+    "wake": "Wake",
+    "suspend": "Suspend",
+    "resume": "Resume",
+    "retire": "Retire",
+    "recentWakes": "Recent wakes",
+    "budget": "Daily budget (recorded, not enforced)",
+    "idle": "Idle",
+    "working": "Working",
+    "resting": "Resting",
+    "offline": "Offline"
+  }
+}

@@ -1,0 +1,904 @@
+/**
+ * roles.js — the `agentSoftwareRoles` implementation.
+ *
+ * One role is one directory (`roles/<id>/`) plus one persistent subagent
+ * session. The state machine is `idle → working → idle`, with `resting` for a
+ * manual suspend and `offline` for the end of the shift or retirement. Only the
+ * role's own session id maps back to the role (`resolveCaller`), so the main
+ * session cannot impersonate a role.
+ *
+ * At the end of the day (`companyClock` shift-end) every on-duty role gets a
+ * journal entry and its daily messages are compressed into `profile.context`.
+ * The summary is written by this plugin on the role's behalf — a wake would
+ * race the shift boundary and cannot be awaited by the clock.
+ *
+ * @module agent-software-roles/roles
+ */
+import { AgentSoftwareError, messageOf } from './errors.js'
+import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
+import { buildRolePrompt, buildWakePrompt } from './prompt.js'
+import { createDelivery } from './delivery.js'
+import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
+
+/** The four role states from SPEC-P1 §2.3. */
+export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
+
+/** Events emitted through `.on()`. */
+export const ROLE_EVENTS = ['role:created', 'role:woke', 'role:slept', 'role:retired']
+
+/**
+ * Create the roles service.
+ *
+ * @param {object} options service options
+ * @param {import('@deepseek-ai/cordis').Context} options.ctx plugin context
+ * @param {object} options.settings normalized settings
+ * @param {object} options.store `agentSoftwareStore`
+ * @param {{ info: Function, warn: Function, error: Function }} [options.logger] logger
+ * @returns {object} the `agentSoftwareRoles` service
+ */
+export function createRolesService(options) {
+  const ctx = options.ctx
+  const settings = options.settings
+  const store = options.store
+  const logger = options.logger ?? console
+  const language = store.panel?.().language ?? 'zh-CN'
+
+  /** @type {Map<string, string>} session id → role id */
+  const sessionToRole = new Map()
+  /** @type {Map<string, () => void>} role id → active tool restriction disposer */
+  const restrictions = new Map()
+  /** @type {Map<string, object>} role id → activation handle */
+  const activations = new Map()
+  /** @type {Map<string, Set<Function>>} */
+  const handlers = new Map()
+  const delivery = createDelivery({ ctx, settings, logger })
+
+  /**
+   * Relative paths for one role directory.
+   *
+   * @param {string} roleId role id
+   * @returns {object} relative paths
+   */
+  function pathsOf(roleId) {
+    const base = `roles/${roleId}`
+    return {
+      base,
+      profile: `${base}/profile.json`,
+      state: `${base}/state.json`,
+      tasks: `${base}/tasks.json`,
+      inbox: `${base}/inbox.jsonl`,
+      wakes: `${base}/wakes.jsonl`,
+    }
+  }
+
+  /**
+   * Local date string when the clock is unavailable.
+   *
+   * @returns {string} `YYYY-MM-DD`
+   */
+  function localDate() {
+    const now = new Date()
+    const pad = value => String(value).padStart(2, '0')
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+  }
+
+  /**
+   * Current simulated stamp, falling back to wall-clock time.
+   *
+   * @returns {{ date: string, time: string, at: string }} stamp
+   */
+  function stamp() {
+    let live
+    try {
+      live = ctx.get('companyClock')?.now?.()
+    } catch {
+      live = undefined
+    }
+    return {
+      date: typeof live?.date === 'string' ? live.date : localDate(),
+      time: typeof live?.time === 'string' ? live.time : new Date().toTimeString().slice(0, 5),
+      at: new Date().toISOString(),
+    }
+  }
+
+  /**
+   * Clock snapshot for the hire prompt.
+   *
+   * @returns {object | null} snapshot
+   */
+  function clockSnapshot() {
+    const clock = ctx.get('companyClock')
+    if (clock === undefined || typeof clock.now !== 'function') return null
+    const now = clock.now()
+    const panel = typeof clock.panel === 'function' ? clock.panel() : undefined
+    return {
+      ...now,
+      startHour: panel?.startHour ?? 8,
+      endHour: panel?.endHour ?? 18,
+      timezone: panel?.timezone ?? '',
+    }
+  }
+
+  /**
+   * Emit one role event.
+   *
+   * @param {string} event event name
+   * @param {object} payload event payload
+   * @returns {void}
+   */
+  function emit(event, payload) {
+    for (const handler of [...(handlers.get(event) ?? [])]) {
+      try {
+        handler(payload)
+      } catch (error) {
+        logger.error?.(`[agent-software-roles] ${event} 处理器抛错：${messageOf(error)}`, error)
+      }
+    }
+  }
+
+  /**
+   * Subscribe one handler.
+   *
+   * @param {string} event event name
+   * @param {(payload: object) => void} handler callback
+   * @returns {() => void} unsubscribe
+   */
+  function on(event, handler) {
+    if (!ROLE_EVENTS.includes(event)) {
+      throw new AgentSoftwareError('E_EVENT', `未知角色事件 ${JSON.stringify(event)}；可用：${ROLE_EVENTS.join(', ')}。`)
+    }
+    if (typeof handler !== 'function') {
+      throw new AgentSoftwareError('E_EVENT', `on(${JSON.stringify(event)}) 需要函数。`)
+    }
+    if (!handlers.has(event)) handlers.set(event, new Set())
+    handlers.get(event).add(handler)
+    return () => handlers.get(event)?.delete(handler)
+  }
+
+  /**
+   * Read the raw state object.
+   *
+   * @param {string} roleId role id
+   * @returns {object} state
+   */
+  function readState(roleId) {
+    return store.readJson(pathsOf(roleId).state, {}) ?? {}
+  }
+
+  /**
+   * Merge and persist one state patch.
+   *
+   * @param {string} roleId role id
+   * @param {object} patch fields
+   * @returns {object} new state
+   */
+  function patchState(roleId, patch) {
+    const next = { ...readState(roleId), ...patch, updatedAt: new Date().toISOString() }
+    store.writeJson(pathsOf(roleId).state, next)
+    return next
+  }
+
+  /**
+   * Merge one profile patch.
+   *
+   * @param {string} roleId role id
+   * @param {object} patch fields
+   * @returns {object} new profile
+   */
+  function patchProfile(roleId, patch) {
+    const profile = store.readJson(pathsOf(roleId).profile, null)
+    if (profile === null || typeof profile !== 'object') {
+      throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `角色 ${roleId} 的 profile.json 不存在。`)
+    }
+    const next = { ...profile, ...patch, updatedAt: new Date().toISOString() }
+    store.writeJson(pathsOf(roleId).profile, next)
+    return next
+  }
+
+  /**
+   * Read one role with its state.
+   *
+   * @param {string} roleId role id
+   * @returns {object | undefined} role, or undefined when unknown
+   */
+  function get(roleId) {
+    if (typeof roleId !== 'string' || !ROLE_ID_PATTERN.test(roleId)) return undefined
+    const profile = store.readJson(pathsOf(roleId).profile, null)
+    if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) return undefined
+    const state = readState(roleId)
+    return {
+      ...profile,
+      state: ROLE_STATES.includes(state.state) ? state.state : 'offline',
+      retired: state.retired === true,
+      sessionId: typeof state.sessionId === 'string' && state.sessionId !== '' ? state.sessionId : null,
+      wakeCount: Number.isInteger(state.wakeCount) ? state.wakeCount : 0,
+      lastWakeAt: typeof state.lastWakeAt === 'string' ? state.lastWakeAt : null,
+      currentTask: state.currentTask ?? null,
+      stateUpdatedAt: typeof state.updatedAt === 'string' ? state.updatedAt : null,
+    }
+  }
+
+  /**
+   * All roles, oldest first.
+   *
+   * @returns {object[]} roles
+   */
+  function list() {
+    const roles = []
+    for (const roleId of store.list('roles')) {
+      const role = get(roleId)
+      if (role !== undefined) roles.push(role)
+    }
+    return roles.sort((left, right) => {
+      const leftAt = String(left.createdAt ?? '')
+      const rightAt = String(right.createdAt ?? '')
+      if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1
+      return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+    })
+  }
+
+  /**
+   * Rebuild the session→role map from disk (survives restarts).
+   *
+   * @returns {void}
+   */
+  function refreshSessionMap() {
+    for (const roleId of store.list('roles')) {
+      try {
+        const role = get(roleId)
+        if (role?.sessionId !== null && role?.sessionId !== undefined) sessionToRole.set(role.sessionId, roleId)
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 读取角色 ${roleId} 失败：${messageOf(error)}`, error)
+      }
+    }
+  }
+
+  /**
+   * Recompute and apply a role's tool restriction, releasing the previous one.
+   *
+   * @param {object} role role
+   * @returns {{ applied: boolean, allow: string[], reason?: string }} outcome
+   */
+  function refreshRestriction(role, agent) {
+    const previous = restrictions.get(role.id)
+    if (previous !== undefined) {
+      try { previous() } catch {}
+      restrictions.delete(role.id)
+    }
+    const live = agent ?? (role.sessionId === null ? undefined : ctx.get('agents')?.get?.(role.sessionId))
+    if (live === undefined) return { applied: false, allow: [], reason: 'no-live-agent' }
+    const outcome = applyRoleToolRestriction(ctx, role, live)
+    if (outcome.release !== undefined) restrictions.set(role.id, outcome.release)
+    if (!outcome.applied) {
+      logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的工具限制未生效：${outcome.reason ?? 'unknown'}`)
+    }
+    return outcome
+  }
+
+  /**
+   * Resolve the parent agent for a new role session.
+   *
+   * @param {object | undefined} explicit explicit parent
+   * @returns {object | undefined} live agent
+   */
+  function resolveParent(explicit) {
+    if (explicit !== undefined && explicit !== null) return explicit
+    const agents = ctx.get('agents')
+    try {
+      return agents?.currentInitiator?.()
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Race one promise against the hire deadline.
+   *
+   * @param {Promise<any>} promise activation promise
+   * @param {number} timeoutMs deadline
+   * @param {string} label role id for the error
+   * @returns {Promise<any>} activation
+   */
+  async function withDeadline(promise, timeoutMs, label) {
+    let timer
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new AgentSoftwareError('E_SESSION_START', `角色 ${label} 的子代理会话在 ${timeoutMs}ms 内没有发布完成。`)),
+            timeoutMs,
+          )
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * Start the role's persistent subagent session.
+   *
+   * @param {object} input start input
+   * @param {object} input.role role profile
+   * @param {object} input.template template
+   * @param {object | undefined} input.parent parent agent
+   * @returns {Promise<{ sessionId: string, activation: object }>} session
+   * @throws {AgentSoftwareError} `E_NO_SUBAGENTS`, `E_NO_PARENT`, `E_SESSION_START`
+   */
+  async function startSession({ role, template, parent }) {
+    const subagents = ctx.get('subagents')
+    if (subagents === undefined || typeof subagents.startActivation !== 'function') {
+      throw new AgentSoftwareError(
+        'E_NO_SUBAGENTS',
+        '没有 subagents 服务：角色只能登记为 offline，无法创建常驻子代理会话。请先加载 DSH 子代理与一个 provider。',
+      )
+    }
+    const resolvedParent = resolveParent(parent)
+    if (resolvedParent === undefined) {
+      throw new AgentSoftwareError(
+        'E_NO_PARENT',
+        '无法确定招聘方 Agent：hire() 需要由工具调用（currentInitiator）或显式传入 parent。',
+      )
+    }
+
+    const resolution = resolveRoleTools(ctx, role)
+    const prompt = buildRolePrompt({
+      role,
+      template,
+      availableTools: resolution.available,
+      missingTools: resolution.missing,
+      clock: clockSnapshot(),
+    })
+    const spec = {
+      provider: settings.subagentProvider,
+      label: `role:${role.id}`,
+      prompt: [{ type: 'text', text: prompt }],
+      parent: resolvedParent,
+      signal: AbortSignal.timeout(settings.hireTimeoutMs),
+      maxDepth: 1,
+      delivery: 'caller',
+    }
+    if (settings.model !== '') {
+      spec.agentOptions = { provider: settings.modelProvider, model: settings.model }
+    }
+
+    let activation
+    try {
+      activation = await withDeadline(subagents.startActivation(spec), settings.hireTimeoutMs, role.id)
+    } catch (error) {
+      if (error instanceof AgentSoftwareError) throw error
+      throw new AgentSoftwareError('E_SESSION_START', `无法为角色 ${role.id} 创建子代理会话：${messageOf(error)}`, { cause: error })
+    }
+
+    activations.set(role.id, activation)
+    const parentId = typeof resolvedParent.id === 'string' ? resolvedParent.id : null
+    if (activation.result !== undefined && typeof activation.result.then === 'function') {
+      activation.result.then(
+        result => {
+          if (get(role.id)?.state === 'working') patchState(role.id, { state: 'idle', currentTask: null })
+          logger.info?.(`[agent-software-roles] 角色 ${role.id} 的激活结束：${result?.stopReason ?? 'unknown'}`)
+        },
+        error => logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的激活失败：${messageOf(error)}`, error),
+      )
+    }
+    return { sessionId: String(activation.childId), activation, parentId }
+  }
+
+  /**
+   * Normalize a wake payload.
+   *
+   * @param {unknown} message string or `{ title, body }`
+   * @returns {{ title: string, body: string }} normalized message
+   */
+  function normalizeMessage(message) {
+    if (typeof message === 'string') {
+      const body = message.trim()
+      if (body === '') throw new AgentSoftwareError('E_WAKE', 'wake() 的消息不能为空。')
+      const firstLine = body.split('\n')[0].trim()
+      return { title: firstLine.length > 80 ? `${firstLine.slice(0, 77)}…` : firstLine, body }
+    }
+    if (message !== null && typeof message === 'object') {
+      const title = String(message.title ?? '').trim() || '任务'
+      const body = String(message.body ?? message.text ?? '').trim()
+      if (body === '' && title === '任务') throw new AgentSoftwareError('E_WAKE', 'wake() 需要 title 或 body。')
+      return { title, body }
+    }
+    throw new AgentSoftwareError('E_WAKE', 'wake() 的消息必须是字符串或 { title, body }。')
+  }
+
+  /**
+   * Hire one role.
+   *
+   * @param {string} templateId template id
+   * @param {{ name?: string, model?: string, modelProvider?: string, parent?: object }} [hireOptions] hire options
+   * @returns {Promise<object>} the new role (may carry `warning` when the session could not start)
+   */
+  async function hire(templateId, hireOptions = {}) {
+    const template = store.template(templateId)
+    if (template === undefined) {
+      throw new AgentSoftwareError(
+        'E_TEMPLATE_NOT_FOUND',
+        `没有角色模板 ${JSON.stringify(templateId)}；可用模板见 agentSoftwareStore.templates()。`,
+      )
+    }
+
+    const taken = new Set(store.list('roles'))
+    const name = String(hireOptions.name ?? '').trim() || template.titleZh || template.title
+    const roleId = uniqueRoleId(template.id, name, taken)
+
+    const model = String(hireOptions.model ?? settings.model).trim()
+    const modelProvider = String(hireOptions.modelProvider ?? settings.modelProvider).trim()
+    if ((model === '') !== (modelProvider === '')) {
+      throw new AgentSoftwareError('E_CONFIG', 'hire() 的 model 与 modelProvider 必须成对设置。')
+    }
+
+    const createdAt = new Date().toISOString()
+    const profile = {
+      id: roleId,
+      name,
+      templateId: template.id,
+      title: template.title,
+      titleZh: template.titleZh ?? template.title,
+      group: template.group ?? '',
+      model: { provider: modelProvider, model },
+      skills: Array.isArray(template.skills) ? [...template.skills] : [],
+      defaultTools: Array.isArray(template.defaultTools) ? [...template.defaultTools] : [],
+      systemPromptExtra: typeof template.systemPromptExtra === 'string' ? template.systemPromptExtra : '',
+      hiringSessionId: null,
+      context: '',
+      contextUpdatedAt: null,
+      createdAt,
+      updatedAt: createdAt,
+    }
+    store.writeJson(pathsOf(roleId).profile, profile)
+    patchState(roleId, {
+      state: 'offline',
+      retired: false,
+      sessionId: null,
+      wakeCount: 0,
+      lastWakeAt: null,
+      currentTask: null,
+      createdAt,
+    })
+
+    let warning
+    try {
+      const { sessionId, parentId } = await startSession({
+        role: { ...profile, sessionId: null, defaultTools: profile.defaultTools },
+        template,
+        parent: hireOptions.parent,
+      })
+      patchProfile(roleId, { hiringSessionId: parentId })
+      patchState(roleId, { sessionId, state: 'idle' })
+      sessionToRole.set(sessionId, roleId)
+      const current = get(roleId)
+      if (current !== undefined) refreshRestriction(current)
+      logger.info?.(`[agent-software-roles] 已招聘 ${roleId}（${name}），会话 ${sessionId}`)
+    } catch (error) {
+      warning = messageOf(error)
+      patchState(roleId, { state: 'offline', sessionId: null })
+      logger.warn?.(`[agent-software-roles] 角色 ${roleId} 已登记但会话未建立：${warning}`, error)
+    }
+
+    const role = get(roleId)
+    emit('role:created', { role, warning })
+    return warning === undefined ? role : { ...role, warning }
+  }
+
+  /**
+   * Wake one role with a task summary; resolves after inbox acceptance.
+   *
+   * @param {string} roleId role id
+   * @param {string | { title?: string, body?: string }} message task summary
+   * @returns {Promise<void>} resolves after delivery (never waits for the turn)
+   */
+  async function wake(roleId, message) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能再唤醒。`)
+    if (role.state === 'resting') {
+      throw new AgentSoftwareError('E_ROLE_RESTING', `角色 ${roleId} 正在休息；先 resume(${JSON.stringify(roleId)}) 再唤醒。`)
+    }
+    if (role.state === 'offline') {
+      throw new AgentSoftwareError('E_ROLE_OFFLINE', `角色 ${roleId} 不在岗（下班/停用）；先 resume 或等下一个班次。`)
+    }
+    if (role.sessionId === null) {
+      throw new AgentSoftwareError('E_NO_SESSION', `角色 ${roleId} 没有常驻子代理会话，无法唤醒。`)
+    }
+    const { title, body } = normalizeMessage(message)
+
+    const restriction = refreshRestriction(role)
+    const resolution = resolveRoleTools(ctx, role)
+    const text = buildWakePrompt({
+      title,
+      body,
+      at: new Date().toISOString(),
+      availableTools: resolution.available,
+    })
+    const currentStamp = stamp()
+
+    patchState(roleId, {
+      state: 'working',
+      lastWakeAt: currentStamp.at,
+      wakeCount: role.wakeCount + 1,
+      currentTask: { title, at: currentStamp.at },
+    })
+    store.appendJsonl(pathsOf(roleId).inbox, {
+      at: currentStamp.at,
+      date: currentStamp.date,
+      time: currentStamp.time,
+      kind: 'task',
+      title,
+      body,
+    })
+
+    let via
+    try {
+      const outcome = await delivery.deliver(role, text)
+      via = outcome.via
+    } catch (error) {
+      patchState(roleId, { state: 'idle', currentTask: null })
+      throw error instanceof AgentSoftwareError
+        ? error
+        : new AgentSoftwareError('E_WAKE', `唤醒角色 ${roleId} 失败：${messageOf(error)}`, { cause: error })
+    }
+
+    store.appendJsonl(pathsOf(roleId).wakes, {
+      at: currentStamp.at,
+      date: currentStamp.date,
+      time: currentStamp.time,
+      title,
+      chars: text.length,
+      via,
+      tools: resolution.available,
+      missing: resolution.missing,
+    })
+    emit('role:woke', {
+      role,
+      at: currentStamp.at,
+      via,
+      title,
+      tools: resolution.available,
+      missing: resolution.missing,
+      restrictionApplied: restriction.applied,
+    })
+  }
+
+  /**
+   * Register a task and wake the role.
+   *
+   * @param {string} roleId role id
+   * @param {{ title: string, body?: string }} task task fields
+   * @returns {Promise<object>} the task
+   */
+  async function assign(roleId, task = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    const title = String(task.title ?? '').trim()
+    if (title === '') throw new AgentSoftwareError('E_TASK', 'assign() 需要非空的 title。')
+    const body = String(task.body ?? '').trim()
+    const record = {
+      id: taskId(),
+      roleId,
+      title,
+      body,
+      status: 'queued',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    const tasks = store.readJson(pathsOf(roleId).tasks, [])
+    const next = Array.isArray(tasks) ? tasks : []
+    next.push(record)
+    store.writeJson(pathsOf(roleId).tasks, next)
+    try {
+      await wake(roleId, { title, body: body === '' ? title : body })
+    } catch (error) {
+      record.status = 'failed'
+      record.error = messageOf(error)
+      record.updatedAt = new Date().toISOString()
+      store.writeJson(pathsOf(roleId).tasks, next)
+      throw error
+    }
+    return record
+  }
+
+  /**
+   * Suspend a role (state `resting`).
+   *
+   * @param {string} roleId role id
+   * @returns {object} updated role
+   */
+  function suspend(roleId) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休。`)
+    patchState(roleId, { state: 'resting', currentTask: null })
+    const updated = get(roleId)
+    emit('role:slept', { role: updated, reason: 'suspend' })
+    return updated
+  }
+
+  /**
+   * Resume a suspended or off-shift role.
+   *
+   * @param {string} roleId role id
+   * @returns {object} updated role
+   */
+  function resume(roleId) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休。`)
+    patchState(roleId, { state: 'idle', currentTask: null })
+    return get(roleId)
+  }
+
+  /**
+   * Retire a role: no more wakes, session released, mapping removed.
+   *
+   * @param {string} roleId role id
+   * @returns {object} updated role
+   */
+  function retire(roleId) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    const release = restrictions.get(roleId)
+    if (release !== undefined) {
+      try { release() } catch {}
+      restrictions.delete(roleId)
+    }
+    if (role.sessionId !== null) sessionToRole.delete(role.sessionId)
+    patchState(roleId, { state: 'offline', retired: true, currentTask: null })
+    const activation = activations.get(roleId)
+    activations.delete(roleId)
+    void Promise.resolve(activation?.dispose?.()).catch(error => {
+      logger.warn?.(`[agent-software-roles] 释放角色 ${roleId} 的激活失败：${messageOf(error)}`, error)
+    })
+    void delivery.disposeRole(roleId)
+    const updated = get(roleId)
+    emit('role:retired', { role: updated })
+    return updated
+  }
+
+  /**
+   * Map a caller (session/subagent) back to a role id.
+   *
+   * @param {unknown} agentContext agent, session id, or an object carrying one
+   * @returns {string | undefined} role id
+   */
+  function resolveCaller(agentContext) {
+    const candidates = new Set()
+    const add = value => {
+      if (typeof value === 'string' && value !== '') candidates.add(value)
+    }
+    if (typeof agentContext === 'string') {
+      add(agentContext)
+    } else if (agentContext !== null && typeof agentContext === 'object') {
+      add(agentContext.id)
+      add(agentContext.sessionId)
+      add(agentContext.agentId)
+      add(agentContext.session?.id)
+      add(agentContext.session?.header?.id)
+      add(agentContext.agent?.id)
+      add(agentContext.agent?.session?.header?.id)
+      add(agentContext.context?.agent?.id)
+      add(agentContext.exec?.agent?.id)
+    }
+    for (const candidate of candidates) {
+      const roleId = sessionToRole.get(candidate)
+      if (roleId !== undefined) {
+        const role = get(roleId)
+        if (role !== undefined && role.retired !== true) return roleId
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * Compress one day into a role's `profile.context` and journal.
+   *
+   * @param {string} roleId role id
+   * @param {{ date?: string, offline?: boolean }} [wrapOptions] date and whether to go offline
+   * @returns {object} wrap summary
+   */
+  function dailyWrap(roleId, wrapOptions = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    const date = wrapOptions.date ?? stamp().date
+    const inbox = store.readJsonl(pathsOf(roleId).inbox, { limit: 500 })
+      .filter(record => record?.date === date)
+    const wakes = store.readJsonl(pathsOf(roleId).wakes, { limit: 500 })
+      .filter(record => record?.date === date)
+
+    const lines = []
+    for (const record of inbox.slice(-30)) {
+      const title = typeof record.title === 'string' && record.title !== '' ? record.title : '消息'
+      const body = typeof record.body === 'string' ? record.body.replace(/\s+/g, ' ').trim() : ''
+      const excerpt = body.length > 120 ? `${body.slice(0, 117)}…` : body
+      lines.push(`- ${record.time ?? ''} ${title}${excerpt === '' ? '' : `：${excerpt}`}`)
+    }
+    const heading = `【${date}】收到 ${inbox.length} 条任务/消息，唤醒 ${wakes.length} 次。`
+    const summary = lines.length > 0 ? `${heading}\n${lines.join('\n')}` : `${heading}\n- 今天没有收到任务。`
+    const context = summary.length > settings.contextSummaryChars
+      ? `${summary.slice(0, settings.contextSummaryChars - 1)}…`
+      : summary
+
+    patchProfile(roleId, { context, contextUpdatedAt: new Date().toISOString() })
+    const title = language === 'en' ? 'Daily summary' : '日终总结'
+    const note = language === 'en'
+      ? 'Generated by agent-software-roles from the day\'s inbox.'
+      : '由 agent-software-roles 根据当天收件箱自动整理。'
+    store.journal(roleId, {
+      title,
+      body: `${context}\n\n${note}`,
+      tags: ['daily', 'auto'],
+    })
+
+    if (wrapOptions.offline !== false && (role.state === 'idle' || role.state === 'working')) {
+      patchState(roleId, { state: 'offline', currentTask: null })
+      emit('role:slept', { role: get(roleId), reason: 'shift-end', date })
+    }
+    return { roleId, date, messages: inbox.length, wakes: wakes.length, context }
+  }
+
+  /**
+   * Shift-end handler: wrap every on-duty role.
+   *
+   * @param {object | undefined} payload clock event payload
+   * @returns {Promise<void>} resolves when every role was processed
+   */
+  async function handleShiftEnd(payload) {
+    if (!settings.autoDailyWrap) return
+    const date = typeof payload?.date === 'string' ? payload.date : undefined
+    let roles
+    try {
+      roles = list()
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] shift-end 读取角色列表失败：${messageOf(error)}`, error)
+      return
+    }
+    for (const role of roles) {
+      if (role.retired) continue
+      if (role.state !== 'idle' && role.state !== 'working') continue
+      try {
+        dailyWrap(role.id, { date })
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的日终总结失败：${messageOf(error)}`, error)
+      }
+    }
+  }
+
+  /**
+   * Shift-start handler: put off-shift roles with a session back on duty.
+   *
+   * @returns {void}
+   */
+  function handleShiftStart() {
+    for (const role of list()) {
+      if (role.retired || role.state !== 'offline' || role.sessionId === null) continue
+      try {
+        patchState(role.id, { state: 'idle', currentTask: null })
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] shift-start 恢复角色 ${role.id} 失败：${messageOf(error)}`, error)
+      }
+    }
+  }
+
+  /**
+   * Panel snapshot: roles, states, recent wakes, and the recorded budget.
+   *
+   * @returns {object} panel data
+   */
+  function panel() {
+    const today = stamp().date
+    const roles = list()
+    let wakesToday = 0
+    const recent = []
+    for (const role of roles) {
+      const wakes = store.readJsonl(pathsOf(role.id).wakes, { limit: 200 })
+      for (const record of wakes) {
+        if (record?.date === today) wakesToday += 1
+        recent.push({ roleId: role.id, ...record })
+      }
+    }
+    recent.sort((left, right) => String(right.at).localeCompare(String(left.at)))
+    return {
+      roles: roles.map(role => ({
+        id: role.id,
+        name: role.name,
+        title: role.titleZh ?? role.title,
+        state: role.state,
+        retired: role.retired,
+        sessionId: role.sessionId,
+        model: role.model,
+        wakeCount: role.wakeCount,
+        lastWakeAt: role.lastWakeAt,
+        currentTask: role.currentTask,
+      })),
+      count: roles.length,
+      recentWakes: recent.slice(0, 20),
+      budget: {
+        dailyLimitUsd: settings.dailyBudgetUsd,
+        wakesToday,
+        enforced: false,
+        note: 'P1 只记录每日预算与唤醒次数，不限制唤醒。',
+      },
+      clock: (() => {
+        try {
+          return ctx.get('companyClock')?.now?.() ?? null
+        } catch {
+          return null
+        }
+      })(),
+    }
+  }
+
+  /**
+   * Release every registration owned by the service.
+   *
+   * @returns {Promise<void>} resolves after cleanup
+   */
+  async function dispose() {
+    for (const release of restrictions.values()) {
+      try { release() } catch {}
+    }
+    restrictions.clear()
+    sessionToRole.clear()
+    handlers.clear()
+    await delivery.dispose()
+  }
+
+  // Rebuild the identity map before other plugins can ask resolveCaller().
+  refreshSessionMap()
+
+  // Re-apply tool restrictions when a role session is resumed/recreated, and
+  // return a working role to idle when its run ends outside our own path.
+  const offCreated = ctx.on?.('agent/created', payload => {
+    const roleId = sessionToRole.get(payload?.agent?.id)
+    if (roleId === undefined) return
+    const role = get(roleId)
+    if (role !== undefined) refreshRestriction(role, payload?.agent)
+  })
+  const offEnd = ctx.on?.('subagent/end', payload => {
+    const roleId = sessionToRole.get(payload?.id)
+    if (roleId === undefined) return
+    const role = get(roleId)
+    if (role?.state === 'working') patchState(roleId, { state: 'idle', currentTask: null })
+  })
+  if (typeof offCreated === 'function') ctx.effect?.(() => offCreated)
+  if (typeof offEnd === 'function') ctx.effect?.(() => offEnd)
+
+  // Bind the clock, now or when it appears.
+  const bindClock = clock => {
+    const offEndShift = clock.on('shift-end', payload => { void handleShiftEnd(payload) })
+    const offStartShift = clock.on('shift-start', () => handleShiftStart())
+    return () => {
+      offEndShift?.()
+      offStartShift?.()
+    }
+  }
+  const existingClock = ctx.get('companyClock')
+  if (existingClock !== undefined) {
+    const off = bindClock(existingClock)
+    ctx.effect?.(() => off)
+  } else {
+    ctx.inject?.(['companyClock'], injected => bindClock(injected.companyClock))
+  }
+
+  return {
+    list,
+    get,
+    hire,
+    wake,
+    assign,
+    suspend,
+    resume,
+    retire,
+    on,
+    resolveCaller,
+    // Appended optional helpers (SPEC allows optional additions at the end).
+    panel,
+    dailyWrap,
+    dispose,
+  }
+}
