@@ -252,26 +252,28 @@ export function pruneSeen(seen, windowMs, nowMs) {
 }
 
 /**
- * Fire-and-forget wake of one role. A missing or throwing `wake` never fails
- * the delivery: the message is already durable in the inbox.
+ * Wake one role. The message is already durable in the inbox, so a missing,
+ * throwing, or rejecting `wake` never fails the delivery: it is reported in
+ * the tool result instead. `roles.wake()` resolves after inbox acceptance, not
+ * after the role's turn, so this stays a short call.
  *
  * @param {any} roles `agentSoftwareRoles` service
  * @param {string} roleId recipient
  * @param {string | { title: string, body: string }} payload wake summary
  * @param {(level: string, message: string, error?: unknown) => void} log logger
- * @returns {boolean} whether a wake call was issued
+ * @returns {Promise<{ woken: boolean, error?: { code: string, error: string } }>} wake outcome
  */
-export function wakeRole(roles, roleId, payload, log) {
-  if (typeof roles?.wake !== 'function') return false
+export async function wakeRole(roles, roleId, payload, log) {
+  if (typeof roles?.wake !== 'function') {
+    return { woken: false, error: { code: 'E_NO_WAKE', error: 'agentSoftwareRoles.wake() 不可用' } }
+  }
   try {
-    const pending = roles.wake(roleId, payload)
-    if (pending !== null && typeof pending?.then === 'function') {
-      pending.catch(error => log('warn', `唤醒角色 ${roleId} 失败（消息已写入收件箱）`, error))
-    }
-    return true
+    await roles.wake(roleId, payload)
+    return { woken: true }
   } catch (error) {
-    log('warn', `唤醒角色 ${roleId} 抛出异常（消息已写入收件箱）`, error)
-    return false
+    const message = error instanceof Error ? error.message : String(error)
+    log('warn', `唤醒角色 ${roleId} 失败（消息已写入收件箱）：${message}`, error)
+    return { woken: false, error: { code: String(error?.code ?? 'E_WAKE'), error: message } }
   }
 }
 
@@ -372,9 +374,18 @@ export async function talk(args, env) {
   }
   store.appendJsonl(`roles/${toId}/inbox.jsonl`, record)
   seen.set(key, now)
-  const woken = wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 2_000)), log)
-  log('info', `${from} → ${toId} 已投递（${message.length} 字${woken ? '' : '，未唤醒'}）`)
-  return { ok: true, delivered: true, id: record.id, to: toId, toName: roleName(target), at: record.ts, woken }
+  const wake = await wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 2_000)), log)
+  log('info', `${from} → ${toId} 已投递（${message.length} 字${wake.woken ? '' : '，未唤醒'}）`)
+  return {
+    ok: true,
+    delivered: true,
+    id: record.id,
+    to: toId,
+    toName: roleName(target),
+    at: record.ts,
+    woken: wake.woken,
+    ...(wake.error === undefined ? {} : { wakeError: wake.error }),
+  }
 }
 
 /**
@@ -385,7 +396,7 @@ export async function talk(args, env) {
  * @param {{ ctx: any, agent?: any, getConfig?: () => any, log?: any, state?: any }} env plugin environment
  * @returns {OkResult | FailResult} fan-out result
  */
-export function talkGroup(args, env) {
+export async function talkGroup(args, env) {
   const config = env.getConfig?.() ?? {}
   const log = env.log ?? (() => {})
   const message = cleanText(args?.message)
@@ -420,6 +431,7 @@ export function talkGroup(args, env) {
   const delivered = []
   const duplicates = []
   const missing = []
+  const wakeErrors = []
   for (const memberId of group.members) {
     if (memberId === from) continue
     let member
@@ -454,11 +466,20 @@ export function talkGroup(args, env) {
     }
     store.appendJsonl(`roles/${memberId}/inbox.jsonl`, record)
     seen.set(key, now)
-    wakeRole(roles, memberId, wakeText(record, wakeMax), log)
+    const wake = await wakeRole(roles, memberId, wakeText(record, wakeMax), log)
+    if (wake.woken !== true) wakeErrors.push({ roleId: memberId, ...wake.error })
     delivered.push(memberId)
   }
   log('info', `群组 ${groupName}：投递 ${delivered.length} 人，去重 ${duplicates.length}，缺失 ${missing.length}`)
-  return { ok: true, group: groupName, delivered, duplicates, missing, at: new Date(now).toISOString() }
+  return {
+    ok: true,
+    group: groupName,
+    delivered,
+    duplicates,
+    missing,
+    at: new Date(now).toISOString(),
+    ...(wakeErrors.length === 0 ? {} : { wakeErrors }),
+  }
 }
 
 /**

@@ -59,10 +59,15 @@ export function createTools(env) {
         if (value.duplicate === true) {
           return [{ type: 'text', text: `↷ 已去重：同样的内容刚发给 ${value.to}（${value.toName ?? value.to}），本次未重复投递。` }]
         }
-        return [{
-          type: 'text',
-          text: `✓ 已投递 ${value.to}（${value.toName ?? value.to}）\n  id: ${value.id}\n  时间: ${value.at}${value.woken === false ? '\n  注意：对方未被唤醒（roles.wake 不可用）' : ''}`,
-        }]
+        const lines = [
+          `✓ 已投递 ${value.to}（${value.toName ?? value.to}）`,
+          `  id: ${value.id}`,
+          `  时间: ${value.at}`,
+        ]
+        if (value.woken !== true) {
+          lines.push(`  ⚠ 已落盘但唤醒失败：${value.wakeError?.code ?? 'E_WAKE'} ${value.wakeError?.error ?? ''}`.trimEnd())
+        }
+        return [{ type: 'text', text: lines.join('\n') }]
       } },
       timeoutMs: 30_000,
       async execute(args, exec) {
@@ -90,6 +95,9 @@ export function createTools(env) {
         if (value.delivered.length > 0) lines.push(`  已投递：${value.delivered.join(', ')}`)
         if (value.duplicates.length > 0) lines.push(`  去重：${value.duplicates.join(', ')}`)
         if (value.missing.length > 0) lines.push(`  不存在/已离职：${value.missing.join(', ')}`)
+        for (const failure of value.wakeErrors ?? []) {
+          lines.push(`  ⚠ ${failure.roleId} 已落盘但唤醒失败：${failure.code} ${failure.error}`)
+        }
         return [{ type: 'text', text: lines.join('\n') }]
       } },
       timeoutMs: 60_000,

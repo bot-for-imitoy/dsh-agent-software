@@ -116,6 +116,19 @@ describe('talk', () => {
     assert.equal(result.code, CODES.NO_STORE)
   })
 
+  it('reports a refused wake without failing the delivery', async () => {
+    const roleService = createFakeRoles({ roles, resolveCaller: () => 'role-a' })
+    roleService.wake = () => Promise.reject(Object.assign(new Error('角色在休息'), { code: 'E_ROLE_RESTING' }))
+    const env = environment({ roles: roleService })
+    const result = await talk({ to: 'role-b', message: '醒醒' }, env)
+
+    assert.equal(result.ok, true)
+    assert.equal(result.woken, false)
+    assert.equal(result.wakeError.code, 'E_ROLE_RESTING')
+    assert.match(result.wakeError.error, /休息/)
+    assert.equal(env.store.readJsonl('roles/role-b/inbox.jsonl').length, 1)
+  })
+
   it('degrades with E_NO_ROLE when the caller cannot be mapped', async () => {
     const env = environment({ roles: createFakeRoles({ roles, resolveCaller: () => undefined }) })
     const result = await talk({ to: 'role-b', message: 'hi' }, env)
@@ -148,7 +161,7 @@ describe('talk', () => {
 })
 
 describe('talk_group', () => {
-  it('seeds groups.json from config and fans out to every member but the sender', () => {
+  it('seeds groups.json from config and fans out to every member but the sender', async () => {
     const env = environment()
     env.getConfig = () => ({
       dedupeWindowMs: 60_000,
@@ -156,7 +169,7 @@ describe('talk_group', () => {
       defaultGroups: { team: { members: ['role-a', 'role-b', 'role-c'], description: '全员' } },
     })
 
-    const result = talkGroup({ group: 'team', message: '周会改到三点' }, env)
+    const result = await talkGroup({ group: 'team', message: '周会改到三点' }, env)
     assert.equal(result.ok, true)
     assert.deepEqual(result.delivered, ['role-b', 'role-c'])
     assert.deepEqual(result.duplicates, [])
@@ -169,34 +182,34 @@ describe('talk_group', () => {
     assert.deepEqual(groups.groups.team.members, ['role-a', 'role-b', 'role-c'])
   })
 
-  it('reports unknown groups with the available names', () => {
+  it('reports unknown groups with the available names', async () => {
     const env = environment()
     env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: [] } } })
-    const result = talkGroup({ group: 'nope', message: 'hi' }, env)
+    const result = await talkGroup({ group: 'nope', message: 'hi' }, env)
     assert.equal(result.ok, false)
     assert.equal(result.code, CODES.NO_GROUP)
     assert.deepEqual(result.available, ['team'])
   })
 
-  it('lists members that no longer exist and deduplicates repeats per member', () => {
+  it('lists members that no longer exist and deduplicates repeats per member', async () => {
     const env = environment()
     env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: ['role-b', 'ghost'] } } })
-    const first = talkGroup({ group: 'team', message: '同步一下' }, env)
+    const first = await talkGroup({ group: 'team', message: '同步一下' }, env)
     assert.deepEqual(first.delivered, ['role-b'])
     assert.deepEqual(first.missing, ['ghost'])
 
-    const second = talkGroup({ group: 'team', message: '同步一下' }, env)
+    const second = await talkGroup({ group: 'team', message: '同步一下' }, env)
     assert.deepEqual(second.delivered, [])
     assert.deepEqual(second.duplicates, ['role-b'])
   })
 
-  it('keeps an existing groups.json untouched', () => {
+  it('keeps an existing groups.json untouched', async () => {
     const store = createFakeStore()
     store.writeJson('groups.json', { groups: { custom: { members: ['role-c'], description: '手写' } } })
     const env = environment({ store })
     env.getConfig = () => ({ dedupeWindowMs: 60_000, wakeMaxChars: 800, defaultGroups: { team: { members: ['role-a'] } } })
 
-    const result = talkGroup({ group: 'custom', message: 'hello' }, env)
+    const result = await talkGroup({ group: 'custom', message: 'hello' }, env)
     assert.deepEqual(result.delivered, ['role-c'])
     assert.deepEqual(store.readJson('groups.json').groups, { custom: { members: ['role-c'], description: '手写' } })
   })

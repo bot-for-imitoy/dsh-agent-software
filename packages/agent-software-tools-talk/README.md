@@ -14,6 +14,8 @@
 
 返回值统一 `{ ok, ... }`；失败时是 `{ ok:false, code, error }`。
 
+投递与唤醒是两件事：消息先落盘，再 `await roles.wake()`（它只等到收件箱受理，不等角色跑完）。唤醒失败不会让投递失败，返回 `woken:false` + `wakeError:{ code, error }`（`talk_group` 是 `wakeErrors:[...]`），常见码 `E_ROLE_RESTING` / `E_ROLE_OFFLINE` / `E_NO_SESSION` / `E_NO_WAKE`。
+
 ## 数据
 
 | 路径 | 内容 |
