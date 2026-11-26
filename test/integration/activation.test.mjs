@@ -1,0 +1,275 @@
+/**
+ * activation.test.mjs — cross-package integration smoke test.
+ *
+ * Loads every P1 plugin in one process on a real Cordis context (the same
+ * container DSH uses), with only the host services they expect faked:
+ * `tools` (registry), `agents`/`subagents` (session delivery). It then asserts
+ * that the services appear, the tools are registered, and the model-facing
+ * tools answer with the documented error codes when no role is attached.
+ *
+ * It exists because the packages were written by two parallel sessions against
+ * one spec: unit tests pass on both sides even when the two halves disagree.
+ *
+ * @module dsh-agent-software/integration
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, '..', '..')
+
+/** DSH installation root, used to reach the Cordis runtime the plugins ship against. */
+const DSH_ROOT = process.env.DSH_INSTALL_ROOT ?? '/usr/lib/node_modules/@deepseek-ai/dsh'
+
+/** Package directories of the P1 plugins, in the order the spec loads them. */
+const PACKAGES = [
+  'agent-software-core',
+  'agent-software-clock',
+  'agent-software-roles',
+  'agent-software-computers',
+  'agent-software-tools-talk',
+  'agent-software-tools-client',
+  'agent-software-tools-todo',
+  'agent-software-tools-note',
+  'agent-software-tools-time',
+  'agent-software-app',
+]
+
+/** Tools the P1 packages must register, by owning package. */
+const EXPECTED_TOOLS = {
+  'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
+  'agent-software-tools-client': ['talk_to_client'],
+  'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
+  'agent-software-tools-note': ['note_write', 'note_read', 'note_list', 'note_search'],
+  'agent-software-tools-time': ['get_time', 'take_rest', 'set_reminder'],
+}
+
+/**
+ * Import the Cordis runtime the DSH installation ships.
+ *
+ * @returns {Promise<typeof import('@deepseek-ai/cordis')>} cordis module
+ */
+async function loadCordis() {
+  const require = createRequire(path.join(DSH_ROOT, 'noop.cjs'))
+  const entry = require.resolve('@deepseek-ai/cordis')
+  return import(pathToFileURL(entry).href)
+}
+
+/**
+ * Load every plugin module concurrently, the way a profile does.
+ *
+ * Concurrent imports are deliberate: `@deepseek-ai/schemastery` is dual
+ * CJS/ESM, and importing its CJS build while another plugin's ESM graph is in
+ * flight fails with `ERR_REQUIRE_ESM_RACE_CONDITION`. Unit tests import one
+ * package at a time and never see it.
+ *
+ * @returns {Promise<Record<string, any>[]>} plugin modules in P1 order
+ */
+async function loadPlugins() {
+  return Promise.all(
+    PACKAGES.map(name => import(pathToFileURL(path.join(repo, 'packages', name, 'index.js')).href)),
+  )
+}
+
+/**
+ * Build the host services the plugins expect, recording what they register.
+ *
+ * @param {string} dataDir temporary data root
+ * @returns {{ services: Record<string, any>, tools: Map<string, any>, calls: object[] }} fake host
+ */
+function makeHost(dataDir) {
+  const tools = new Map()
+  const calls = []
+  const services = {
+    tools: {
+      register(tool) {
+        if (typeof tool?.name !== 'string') throw new TypeError('工具缺少 name')
+        if (tools.has(tool.name)) throw new Error(`工具重名：${tool.name}`)
+        tools.set(tool.name, tool)
+        return () => tools.delete(tool.name)
+      },
+      list() {
+        return [...tools.keys()]
+      },
+    },
+    agents: {
+      async deliver(target, message) {
+        calls.push({ kind: 'agents.deliver', target, message })
+        return { ok: true }
+      },
+    },
+    subagents: {
+      async startActivation(options) {
+        calls.push({ kind: 'subagents.startActivation', options })
+        return { agent: { id: `fake-${calls.length}` }, dispose() {} }
+      },
+    },
+  }
+  return { services, tools, calls, dataDir }
+}
+
+/**
+ * Create a Cordis context with the fake host services provided.
+ *
+ * @param {Record<string, any>} services fake services
+ * @returns {Promise<any>} ready context
+ */
+async function makeContext(services) {
+  const cordis = await loadCordis()
+  const ctx = new cordis.Context()
+  for (const [name, value] of Object.entries(services)) ctx.provide(name, value)
+  return ctx
+}
+
+/**
+ * Run the whole P1 family on one context.
+ *
+ * @returns {Promise<{ ctx: any, mods: Record<string, any>[], host: ReturnType<typeof makeHost>, dataDir: string }>} fixture
+ */
+async function activateAll() {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'agent-software-'))
+  const host = makeHost(dataDir)
+  const ctx = await makeContext(host.services)
+  const mods = await loadPlugins()
+  const configs = {
+    'agent-software-core': { dataDir },
+    'agent-software-clock': { autoStart: false, tickMs: 60_000 },
+    'agent-software-roles': { subagentProvider: 'spawn' },
+  }
+  mods.forEach((mod, index) => {
+    ctx.plugin(mod, configs[mod.name] ?? {})
+  })
+  await settle(ctx)
+  return { ctx, mods, host, dataDir }
+}
+
+/**
+ * Wait for Cordis lifecycle work to finish.
+ *
+ * @param {any} ctx context
+ * @returns {Promise<void>} resolves once every fiber is idle or failed
+ */
+async function settle(ctx) {
+  for (let round = 0; round < 20; round += 1) {
+    await new Promise(resolve => setTimeout(resolve, 25))
+    const pending = typeof ctx.fiber?.runtime === 'object' && ctx.fiber.runtime?.[Symbol.for('cordis.pending')]
+    if (!pending) return
+  }
+}
+
+test('every P1 plugin activates together on one Cordis context', async t => {
+  const { ctx, mods, host, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  assert.equal(mods.length, PACKAGES.length)
+  for (const [index, name] of PACKAGES.entries()) {
+    assert.equal(mods[index].name, name, `第 ${index} 个包的 name 应与包名一致`)
+    assert.equal(typeof mods[index].apply, 'function', `${name} 缺少 apply`)
+  }
+
+  assert.notEqual(ctx.get('agentSoftwareStore'), undefined, 'agentSoftwareStore 未注册')
+  assert.notEqual(ctx.get('companyClock'), undefined, 'companyClock 未注册')
+  assert.notEqual(ctx.get('agentSoftwareRoles'), undefined, 'agentSoftwareRoles 未注册')
+  assert.notEqual(ctx.get('computerManager'), undefined, 'computerManager 未注册')
+
+  for (const [pkg, names] of Object.entries(EXPECTED_TOOLS)) {
+    for (const tool of names) {
+      assert.ok(host.tools.has(tool), `${pkg} 未注册工具 ${tool}`)
+    }
+  }
+  assert.equal(host.tools.size, Object.values(EXPECTED_TOOLS).flat().length, '工具数量与契约不符')
+})
+
+test('the store writes into the configured data root', async t => {
+  const { ctx, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const store = ctx.get('agentSoftwareStore')
+  store.writeJson('probe.json', { ok: true })
+  assert.deepEqual(store.readJson('probe.json', null), { ok: true })
+  assert.ok(store.path('probe.json').startsWith(dataDir))
+  assert.equal(store.templates().length, 55, '角色模板应为 55 条')
+})
+
+test('the clock reports a simulated time and can be skipped by hand', async t => {
+  const { ctx, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const clock = ctx.get('companyClock')
+  const before = clock.now()
+  assert.match(before.date, /^\d{4}-\d{2}-\d{2}$/)
+  assert.match(before.time, /^\d{2}:\d{2}$/)
+  assert.ok(['working', 'off', 'paused'].includes(before.phase))
+
+  const skipped = clock.skipToShiftEnd()
+  assert.ok(skipped, 'skipToShiftEnd 应返回结果或 throw 之外的落点')
+  const after = clock.now()
+  assert.ok(after.iso >= before.iso, '手动跳班不能把模拟时间往回拨')
+})
+
+test('tools refuse calls without a role identity', async t => {
+  const { host, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const call = async (name, args = {}) => {
+    const tool = host.tools.get(name)
+    assert.ok(tool, `工具 ${name} 未注册`)
+    return tool.execute(args, { agent: { id: 'unmapped-agent' } })
+  }
+
+  const talk = await call('talk', { to: 'CEO', message: 'hi' })
+  assert.equal(talk.ok, false)
+  assert.equal(talk.code, 'E_NO_ROLE')
+
+  const note = await call('note_write', { title: 't', content: 'c' })
+  assert.equal(note.ok, false)
+  assert.equal(note.code, 'E_NO_ROLE')
+
+  const todo = await call('todo_add', { title: 't' })
+  assert.equal(todo.ok, false)
+  assert.equal(todo.code, 'E_NO_ROLE')
+
+  // get_time only depends on the clock, so it answers without a role.
+  const time = await call('get_time')
+  assert.equal(time.ok, true)
+  assert.ok(time.now)
+})
+
+test('a minimal profile without core still activates the tool plugins', async t => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'agent-software-bare-'))
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const host = makeHost(dataDir)
+  const ctx = await makeContext(host.services)
+  const mods = await loadPlugins()
+  // Only the tool packages: no store, no clock, no roles.
+  for (const mod of mods.filter(m => m.name.startsWith('agent-software-tools-'))) ctx.plugin(mod, {})
+  await settle(ctx)
+
+  assert.equal(host.tools.size, Object.values(EXPECTED_TOOLS)
+    .filter((_, index) => Object.keys(EXPECTED_TOOLS)[index].startsWith('agent-software-tools-'))
+    .flat().length)
+
+  const talk = await host.tools.get('talk').execute({ to: 'CEO', message: 'hi' }, { agent: { id: 'x' } })
+  assert.equal(talk.ok, false)
+  assert.ok(['E_NO_ROLE', 'E_NO_STORE'].includes(talk.code), `降级应给出明确错误码，实际 ${talk.code}`)
+
+  const time = await host.tools.get('get_time').execute({}, { agent: { id: 'x' } })
+  assert.equal(time.ok, false)
+  assert.equal(time.code, 'E_NO_CLOCK')
+})

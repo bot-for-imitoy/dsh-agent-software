@@ -1,10 +1,16 @@
 /**
  * shipped.js — resolve a package that ships with the DSH installation.
  *
- * A bundle must not declare dependencies on packages DSH already ships, and a
- * locally linked bundle resolves bare imports from its own directory (not from
- * the profile). This mirrors the same helper in `dsh-ui-nl`: first try the
- * normal resolver, then resolve from the DSH installation directory.
+ * A DSH bundle must not declare dependencies on packages dsh already ships, and
+ * a locally linked bundle resolves bare imports from its own directory (not from
+ * the profile). This helper first tries the normal resolver (profile hoisting /
+ * bundled host) and then resolves from the DSH installation directory, so the
+ * plugin works both as a linked workspace package and inside a profile.
+ *
+ * Packages that are dual CJS/ESM (`schemastery`) are imported through their ESM
+ * entry: importing the CJS build can race with another plugin's in-flight ESM
+ * graph (`ERR_REQUIRE_ESM_RACE_CONDITION`), which would make a plugin fail to
+ * activate depending on load order.
  *
  * @module agent-software-core/shipped
  */
@@ -13,19 +19,16 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/** Resolved module namespaces, keyed by bare specifier. */
 const cache = new Map()
 
-/**
- * Serialize resolutions: a CJS package that requires an ES module fails with
- * `ERR_REQUIRE_ESM_RACE_CONDITION` when two dynamic imports load it
- * concurrently. One queue keeps every shim resolution sequential.
- */
-let queue = Promise.resolve()
+/** Resolver races worth retrying after the other module graph settles. */
+const RETRYABLE = new Set(['ERR_REQUIRE_ESM_RACE_CONDITION', 'ERR_MODULE_NOT_FOUND'])
 
 /**
  * Candidate DSH installation directories.
  *
- * @returns {string[]} absolute directories, most specific first
+ * @returns {string[]} absolute candidate directories, most specific first
  */
 function installDirs() {
   const dirs = []
@@ -54,32 +57,59 @@ function installDirs() {
 }
 
 /**
+ * Prefer an ESM sibling over a CJS entry, so `import()` never has to `require()`
+ * a module that another plugin is still evaluating.
+ *
+ * @param {string} resolved path from `require.resolve`
+ * @returns {string} URL to import
+ */
+function esmEntryUrl(resolved) {
+  if (resolved.endsWith('.cjs')) {
+    const sibling = `${resolved.slice(0, -'.cjs'.length)}.mjs`
+    if (existsSync(sibling)) return pathToFileURL(sibling).href
+  }
+  return pathToFileURL(resolved).href
+}
+
+/**
  * Import one package from the DSH installation.
  *
  * @param {string} name bare package specifier
  * @returns {Promise<any>} module namespace
  */
-export function loadShipped(name) {
+export async function loadShipped(name) {
   const cached = cache.get(name)
   if (cached !== undefined) return cached
-  const pending = queue.then(async () => {
-    try {
-      return await import(name)
-    } catch (error) {
-      if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'MODULE_NOT_FOUND') throw error
-    }
-    for (const dir of installDirs()) {
+  const pending = (async () => {
+    let lastError
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
-        const require = createRequire(path.join(dir, 'package.json'))
-        const resolved = require.resolve(name)
-        return await import(pathToFileURL(resolved).href)
-      } catch {}
+        return await import(name)
+      } catch (error) {
+        lastError = error
+        if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'MODULE_NOT_FOUND') throw error
+      }
+      for (const dir of installDirs()) {
+        try {
+          const require = createRequire(path.join(dir, 'package.json'))
+          const resolved = require.resolve(name)
+          return await import(esmEntryUrl(resolved))
+        } catch (error) {
+          lastError = error
+          if (error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'MODULE_NOT_FOUND') continue
+          if (RETRYABLE.has(error?.code)) break
+          throw error
+        }
+      }
+      // A concurrent plugin import may still be evaluating a dependency; give it
+      // a turn before retrying the whole chain.
+      await new Promise(resolve => setTimeout(resolve, 10 * (attempt + 1)))
     }
     throw new Error(
-      `无法解析 dsh 内置包 ${name}：既不在当前 profile，也不在 DSH 安装目录（${installDirs().join(', ') || '未找到'}）。`,
+      `无法解析 dsh 内置包 ${name}：既不在当前 profile，也不在 DSH 安装目录（${installDirs().join(', ') || '未找到'}）。`
+      + (lastError === undefined ? '' : ` 最后一次错误：${lastError?.code ?? ''} ${lastError?.message ?? lastError}`),
     )
-  })
-  queue = pending.then(() => {}, () => {})
+  })()
   cache.set(name, pending)
   return pending
 }

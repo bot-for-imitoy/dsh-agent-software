@@ -7,7 +7,9 @@
   "license": "MIT",
   "author": "bot-for-imitoy",
   "scripts": {
-    "test": "node --test packages/*/test/*.test.mjs"
+    "test": "node --test packages/*/test/*.test.mjs",
+    "test:integration": "node --test test/integration/*.test.mjs",
+    "test:all": "node --test packages/*/test/*.test.mjs test/integration/*.test.mjs"
   },
   "engines": {
     "node": ">=22"

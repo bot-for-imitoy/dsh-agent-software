@@ -141,7 +141,15 @@ roles/<roleId>/tasks.json        roles.assign() 登记的任务
 roles/<roleId>/wakes.jsonl       roles 唤醒记录（面板“最近唤醒”）
 journals/<YYYY-MM-DD>/<roleId>.md 期刊
 events/<YYYY-MM-DD>.jsonl        时钟事件时间线
+groups.json                      tools-talk 的群组定义
+computers.json                   computers 的后端选择与实例记录
+client/inbox.jsonl               向真人客户发出的消息
+client/replies.jsonl             真人回复（面板或脚本 append）
+roles/<roleId>/reminders.json    tools-time 的提醒
+roles/<roleId>/rest.json         tools-time 的休息记录（最近 50 条）
 ```
+
+写入方与读取方一一对应：`groups.json` 归 tools-talk，`computers.json` 归 computers，`client/*` 归 tools-client，`reminders.json`/`rest.json` 归 tools-time；其它插件只读不写。
 
 ## 4. P1 工具清单
 
