@@ -173,6 +173,12 @@ export function createComputerManager(options) {
    * @returns {{ id: string, available: boolean, detail: string, async: boolean }} description
    */
   function describe(backend) {
+    if (backend.id === 'local') {
+      const store = getStore?.()
+      if (store === undefined || store === null || typeof store.path !== 'function') {
+        return { id: 'local', available: false, detail: 'agentSoftwareStore 不可用：local 没有数据根目录', async: false }
+      }
+    }
     let value
     try {
       value = typeof backend.available === 'function' ? backend.available() : backend.available
@@ -248,6 +254,19 @@ export function createComputerManager(options) {
       if (description.available) return { backend, detail: description.detail, fallback: false }
     }
     throw new ComputerError(CODES.BACKEND_UNAVAILABLE, '没有可用后端（local 也不可用：数据目录缺失）')
+  }
+
+  /**
+   * Return the existing instance or provision the default backend.
+   *
+   * @param {any} store store
+   * @param {string} roleId role id
+   * @returns {Promise<{ backend: string, detail: string }>} instance
+   */
+  async function instanceOf(store, roleId) {
+    const instance = readInstances(store)[roleId]
+    if (instance !== undefined) return instance
+    return await service.provision(roleId)
   }
 
   const service = {
@@ -456,7 +475,7 @@ export function createComputerManager(options) {
     async copyIn(roleId, hostPath, remotePath) {
       const store = storeOrThrow()
       const id = requireRoleId(roleId)
-      const instance = await ensureInstance(service, store, id)
+      const instance = await instanceOf(store, id)
       const backend = registry.get(instance.backend) ?? local
       const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
       await backend.copyIn(ctx, hostPath, remotePath)
@@ -473,7 +492,7 @@ export function createComputerManager(options) {
     async copyOut(roleId, remotePath, hostPath) {
       const store = storeOrThrow()
       const id = requireRoleId(roleId)
-      const instance = await ensureInstance(service, store, id)
+      const instance = await instanceOf(store, id)
       const backend = registry.get(instance.backend) ?? local
       const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
       await backend.copyOut(ctx, remotePath, hostPath)
@@ -506,18 +525,4 @@ export function createComputerManager(options) {
   }
 
   return service
-}
-
-/**
- * Return the existing instance or provision the default backend.
- *
- * @param {any} service manager
- * @param {any} store store
- * @param {string} roleId role id
- * @returns {Promise<{ backend: string, detail: string }>} instance
- */
-async function ensureInstance(service, store, roleId) {
-  const instance = store.readJson(INSTANCES_FILE, { instances: {} })?.instances?.[roleId]
-  if (instance !== undefined) return instance
-  return await service.provision(roleId)
 }

@@ -87,7 +87,7 @@ computerManager.register({
 manager.panel() // { ok, backends, priority, instances: [{ roleId, backend, detail, provisionedAt }] }
 ```
 
-store 缺失时 `panel()` 返回 `{ ok:false, code:'E_NO_STORE', backends, instances: [] }`，不抛错。P1 不做 Web 交互面板（见 `docs/ARCH.md` 的 P3）。
+store 缺失时 local 在 `backends()` 里标为 `available:false`（detail 说明没有数据根目录），`panel()` 返回 `{ ok:false, code:'E_NO_STORE', backends, instances: [] }`，不抛错；`provision/exec/status/destroy/copy*` 统一抛 `E_NO_STORE`。P1 不做 Web 交互面板（见 `docs/ARCH.md` 的 P3）。
 
 ## 配置
 

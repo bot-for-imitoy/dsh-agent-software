@@ -327,6 +327,8 @@ describe('panel', () => {
     assert.equal(panel.ok, false)
     assert.equal(panel.code, CODES.NO_STORE)
     assert.equal(panel.backends.length, 1)
+    assert.equal(panel.backends[0].available, false)
+    assert.match(panel.backends[0].detail, /E_NO_STORE|agentSoftwareStore/)
     assert.deepEqual(panel.instances, [])
   })
 })
