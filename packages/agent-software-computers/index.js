@@ -1,0 +1,78 @@
+/**
+ * agent-software-computers — backend registry and `local` fallback for role
+ * computers.
+ *
+ * Provides `computerManager` (SPEC-P1 §2.4) plus `register({ id, ... })` for
+ * backend plugins such as docker/podman/qemu/lxc. The `local` backend executes
+ * commands in `<root>/roles/<roleId>/computer` with a timeout and output cap.
+ *
+ * `agentSoftwareStore` is optional at activation: without it the manager still
+ * lists backends and reports `E_NO_STORE` from the instance methods instead of
+ * crashing the Host.
+ *
+ * @module agent-software-computers
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createComputerManager } from './lib/manager.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-computers'
+
+/** Required services: none. `agentSoftwareStore` is optional (degraded). */
+export const inject = []
+
+/** Live plugin settings. */
+export const Config = z.object({
+  backendPriority: z.array(z.string()).default(['local'])
+    .description('后端优先级；排在前面的先用，都不可用时降级到 local。'),
+  localTimeoutMs: z.number().default(30_000)
+    .description('local 后端单条命令的超时（毫秒），超时 SIGKILL 并返回 124。'),
+  maxOutputBytes: z.number().default(65_536)
+    .description('local 后端 stdout/stderr 各自的字节上限；超出截断并标记 truncated。'),
+  maxCommandChars: z.number().default(4_000)
+    .description('单条命令的字符上限，超出直接拒绝（E_BAD_ARGS）。'),
+  allowFallback: z.boolean().default(true)
+    .description('首选后端不可用或启动/执行失败时是否降级到 local；关闭则直接报错。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {Record<string, any>} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[computers] ${message}`, error)
+    else if (level === 'error') console.error(`[computers] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[computers] ${message}`, error ?? '')
+  }
+
+  if (ctx.get('computerManager') !== undefined) {
+    log('error', 'computerManager 已被另一个插件注册；跳过本次注册（请只启用一个 computers 插件）')
+    return
+  }
+
+  const manager = createComputerManager({
+    getStore: () => ctx.get('agentSoftwareStore'),
+    getSettings: () => config,
+    logger: ctx.logger,
+  })
+
+  try {
+    ctx.provide('computerManager', manager)
+  } catch (error) {
+    log('error', '注册 computerManager 失败（同名服务已存在）', error)
+    return
+  }
+
+  if (ctx.get('agentSoftwareStore') === undefined) {
+    log('warn', 'agentSoftwareStore 不可用：provision/exec/status/destroy 将返回 E_NO_STORE，backends() 仍可用')
+  }
+  log('info', `ready；后端 ${manager.backends().map(backend => `${backend.id}${backend.available ? '' : '（不可用）'}`).join(', ')}，优先级 ${JSON.stringify(config.backendPriority)}`)
+}

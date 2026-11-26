@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "title": "角色电脑",
+    "description": "角色电脑的后端注册表与内置 local 后端。提供 computerManager（backends / provision / exec / status / destroy / copyIn / copyOut）和供 docker/podman/qemu/lxc 后端插件使用的 register()；命令在 <root>/roles/<roleId>/computer 里执行，带超时与输出上限，首选后端不可用时告警并降级到 local。"
+  },
+  "panel": {
+    "backends": "后端与可用性",
+    "instances": "已创建的角色电脑"
+  },
+  "errors": {
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ROLE_ID": "角色 id 非法。",
+    "E_BAD_ARGS": "参数缺失或非法。",
+    "E_NO_BACKEND": "没有注册这个后端。",
+    "E_BACKEND_EXISTS": "这个后端 id 已经注册过。",
+    "E_BACKEND_UNAVAILABLE": "后端不可用且关闭了降级。",
+    "E_NOT_READY": "角色电脑还没就绪。",
+    "E_SPAWN": "命令无法启动。",
+    "E_PATH": "路径越出了角色电脑目录。",
+    "E_UNSUPPORTED": "该后端不支持这个操作。",
+    "E_STORE": "computers.json 状态文件读写失败。"
+  }
+}

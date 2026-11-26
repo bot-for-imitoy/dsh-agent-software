@@ -1,0 +1,35 @@
+{
+  "name": "agent-software-computers",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: role computers — computerManager backend registry (backends/provision/exec/status/destroy/copyIn/copyOut), a built-in local backend that runs commands inside <root>/roles/<roleId>/computer with timeout and output caps, and priority fallback to local.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "computers",
+    "sandbox",
+    "local-backend"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

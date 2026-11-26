@@ -1,0 +1,10 @@
+- insert:
+    - id: agent-software-computers
+      name: agent-software-computers
+      config:
+        backendPriority:
+          - local
+        localTimeoutMs: 30000
+        maxOutputBytes: 65536
+        maxCommandChars: 4000
+        allowFallback: true
