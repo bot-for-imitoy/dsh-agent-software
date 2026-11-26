@@ -1,0 +1,9 @@
+- insert:
+    - id: agent-software-core
+      name: 'agent-software-core'
+      config:
+        dataDir: ''
+        language: zh-CN
+        templateDir: ''
+        backupDir: ''
+        backupFormat: tar.gz

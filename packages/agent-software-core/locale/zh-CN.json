@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "title": "AgentSoftware 核心",
+    "description": "AgentSoftware 插件族的数据主脊：一个数据目录、原子 JSON/JSONL 读写、期刊、公司状态、55 个角色模板，以及不引依赖的 tar/tar.gz 导出。提供 agentSoftwareStore 服务，不注册任何面向模型的工具。"
+  },
+  "settings": {
+    "title": "AgentSoftware 数据",
+    "dataDir": {
+      "label": "数据目录",
+      "description": "company.json、roles/、journals/、events/ 所在的位置。留空表示 ~/.dsh/agent-software。"
+    },
+    "language": {
+      "label": "语言",
+      "description": "面向用户的文本（如期刊标签）使用的语言。"
+    },
+    "templateDir": {
+      "label": "模板目录",
+      "description": "角色模板所在目录。留空表示自带的 55 个模板。"
+    },
+    "backupDir": {
+      "label": "默认导出目录",
+      "description": "导出未指定目标路径时使用。留空表示必须显式给出目标路径。"
+    },
+    "backupFormat": {
+      "label": "导出格式",
+      "description": "tar.gz 用 gzip 压缩；tar 不压缩。"
+    }
+  },
+  "panel": {
+    "title": "数据概览",
+    "dataDir": "数据目录",
+    "language": "语言",
+    "templates": "模板",
+    "roles": "角色",
+    "journalDays": "期刊天数",
+    "eventFiles": "事件文件",
+    "backup": "导出数据"
+  },
+  "errors": {
+    "corruptJson": "该文件不是合法 JSON；原文件已保留为 {backup}。",
+    "serviceExists": "agentSoftwareStore 已被另一个插件提供。",
+    "badTemplate": "角色模板 {source} 字段非法：{problems}"
+  }
+}

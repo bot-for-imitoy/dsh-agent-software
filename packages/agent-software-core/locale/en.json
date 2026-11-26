@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "title": "AgentSoftware core",
+    "description": "Data spine for the AgentSoftware plugin family: one data directory with atomic JSON/JSONL IO, journals, company state, 55 role templates, and a dependency-free tar/tar.gz export. Provides the agentSoftwareStore service and no model-facing tools."
+  },
+  "settings": {
+    "title": "AgentSoftware data",
+    "dataDir": {
+      "label": "Data directory",
+      "description": "Where company.json, roles/, journals/ and events/ live. Empty means ~/.dsh/agent-software."
+    },
+    "language": {
+      "label": "Language",
+      "description": "Language of user-facing text such as journal labels."
+    },
+    "templateDir": {
+      "label": "Template directory",
+      "description": "Directory of role templates. Empty means the 55 bundled templates."
+    },
+    "backupDir": {
+      "label": "Default export directory",
+      "description": "Used when an export does not name a destination. Empty means the destination is required."
+    },
+    "backupFormat": {
+      "label": "Export format",
+      "description": "tar.gz compresses with gzip; tar writes the archive uncompressed."
+    }
+  },
+  "panel": {
+    "title": "Data overview",
+    "dataDir": "Data directory",
+    "language": "Language",
+    "templates": "Templates",
+    "roles": "Roles",
+    "journalDays": "Journal days",
+    "eventFiles": "Event files",
+    "backup": "Export data"
+  },
+  "errors": {
+    "corruptJson": "The file is not valid JSON; the original was kept as {backup}.",
+    "serviceExists": "agentSoftwareStore is already provided by another plugin.",
+    "badTemplate": "Role template {source} is invalid: {problems}"
+  }
+}
