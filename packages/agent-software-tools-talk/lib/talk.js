@@ -225,7 +225,8 @@ export function isDuplicate(seen, store, delivery, key, windowMs, nowMs) {
     const stamp = Date.parse(record?.ts ?? '')
     if (!Number.isFinite(stamp) || nowMs - stamp >= windowMs) continue
     if (record?.kind !== 'talk' && record?.kind !== 'group') continue
-    if (record?.from !== delivery.from || record?.message !== delivery.message) continue
+    if (record?.from !== delivery.from) continue
+    if (record?.message !== delivery.message && record?.body !== delivery.message) continue
     return true
   }
   return false
@@ -256,14 +257,14 @@ export function pruneSeen(seen, windowMs, nowMs) {
  *
  * @param {any} roles `agentSoftwareRoles` service
  * @param {string} roleId recipient
- * @param {string} text wake summary
+ * @param {string | { title: string, body: string }} payload wake summary
  * @param {(level: string, message: string, error?: unknown) => void} log logger
  * @returns {boolean} whether a wake call was issued
  */
-export function wakeRole(roles, roleId, text, log) {
+export function wakeRole(roles, roleId, payload, log) {
   if (typeof roles?.wake !== 'function') return false
   try {
-    const pending = roles.wake(roleId, text)
+    const pending = roles.wake(roleId, payload)
     if (pending !== null && typeof pending?.then === 'function') {
       pending.catch(error => log('warn', `唤醒角色 ${roleId} 失败（消息已写入收件箱）`, error))
     }
@@ -275,15 +276,37 @@ export function wakeRole(roles, roleId, text, log) {
 }
 
 /**
- * Compose the wake summary for one delivered message.
+ * Compose the wake payload for one delivered message. `agentSoftwareRoles`
+ * accepts `{ title, body }`, so the recipient's prompt is labelled and the
+ * message stays readable; the full body is always in the inbox.
  *
  * @param {{ fromName: string, from: string, message: string }} record inbox record
- * @param {number} maxChars bound for the message part
- * @returns {string} wake text
+ * @param {number} maxChars bound for the body sent to the wake prompt
+ * @returns {{ title: string, body: string }} wake payload
  */
 export function wakeText(record, maxChars) {
-  const body = record.message.length <= maxChars ? record.message : `${record.message.slice(0, maxChars)}…`
-  return `[公司消息] 来自 ${record.fromName}（${record.from}）：${body}`
+  const body = record.message.length <= maxChars
+    ? record.message
+    : `${record.message.slice(0, maxChars)}…（完整内容见收件箱）`
+  return { title: `来自 ${record.fromName} 的消息`, body }
+}
+
+/**
+ * Read the company clock's date/time when available, else the Host clock.
+ *
+ * @param {any} ctx plugin context
+ * @returns {{ at: string, date: string, time: string }} timestamp fields
+ */
+export function stampOf(ctx) {
+  try {
+    const now = ctx.get('companyClock')?.now?.()
+    if (now !== null && typeof now === 'object' && typeof now.date === 'string' && typeof now.time === 'string') {
+      const at = typeof now.iso === 'string' ? now.iso : new Date().toISOString()
+      return { at, date: now.date, time: now.time }
+    }
+  } catch {}
+  const iso = new Date().toISOString()
+  return { at: iso, date: iso.slice(0, 10), time: iso.slice(11, 16) }
 }
 
 /**
@@ -331,18 +354,25 @@ export async function talk(args, env) {
     return { ok: true, duplicate: true, to: toId, toName: roleName(target) }
   }
 
+  const stamp = stampOf(env.ctx)
+  const fromName = roleName((() => { try { return roles.get?.(from) } catch { return undefined } })()) || from
   const record = {
     id: `msg-${randomUUID()}`,
-    ts: new Date(now).toISOString(),
+    ts: stamp.at,
+    at: stamp.at,
+    date: stamp.date,
+    time: stamp.time,
     kind: 'talk',
     from,
-    fromName: roleName((() => { try { return roles.get?.(from) } catch { return undefined } })()) || from,
+    fromName,
     to: toId,
+    title: `来自 ${fromName} 的消息`,
+    body: message,
     message,
   }
   store.appendJsonl(`roles/${toId}/inbox.jsonl`, record)
   seen.set(key, now)
-  const woken = wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 800)), log)
+  const woken = wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 2_000)), log)
   log('info', `${from} → ${toId} 已投递（${message.length} 字${woken ? '' : '，未唤醒'}）`)
   return { ok: true, delivered: true, id: record.id, to: toId, toName: roleName(target), at: record.ts, woken }
 }
@@ -380,11 +410,13 @@ export function talkGroup(args, env) {
   const state = env.state ?? { dedupe: new Map() }
   const seen = state.dedupe ?? (state.dedupe = new Map())
   const windowMs = Number(config.dedupeWindowMs ?? 60_000)
-  const wakeMax = Number(config.wakeMaxChars ?? 800)
+  const wakeMax = Number(config.wakeMaxChars ?? 2_000)
   const now = Date.now()
   pruneSeen(seen, windowMs, now)
 
+  const stamp = stampOf(env.ctx)
   const fromRole = (() => { try { return roles.get?.(from) } catch { return undefined } })()
+  const fromName = roleName(fromRole) || from
   const delivered = []
   const duplicates = []
   const missing = []
@@ -407,12 +439,17 @@ export function talkGroup(args, env) {
     }
     const record = {
       id: `msg-${randomUUID()}`,
-      ts: new Date(now).toISOString(),
+      ts: stamp.at,
+      at: stamp.at,
+      date: stamp.date,
+      time: stamp.time,
       kind: 'group',
       group: groupName,
       from,
-      fromName: roleName(fromRole) || from,
+      fromName,
       to: memberId,
+      title: `群组 ${groupName}：来自 ${fromName} 的消息`,
+      body: message,
       message,
     }
     store.appendJsonl(`roles/${memberId}/inbox.jsonl`, record)

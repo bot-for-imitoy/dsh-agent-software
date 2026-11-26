@@ -9,6 +9,7 @@ import { createCtx, createFakeRoles, createFakeStore } from './helpers.mjs'
 import {
   cleanText,
   CODES,
+  stampOf,
   findRole,
   isDuplicate,
   listRoles,
@@ -61,7 +62,7 @@ describe('talk', () => {
     assert.equal(inbox[0].kind, 'talk')
     assert.equal(env.roles.wakes.length, 1)
     assert.equal(env.roles.wakes[0].id, 'role-b')
-    assert.match(env.roles.wakes[0].text, /进度如何？/)
+    assert.deepEqual(env.roles.wakes[0].text, { title: '来自 阿甲 的消息', body: '进度如何？' })
   })
 
   it('accepts a unique display name as the recipient', async () => {
@@ -236,7 +237,14 @@ describe('helpers', () => {
   it('bounds text and wake summaries', () => {
     assert.equal(cleanText('  a  '), 'a')
     assert.equal(cleanText(42), '')
-    assert.equal(wakeText({ from: 'role-a', fromName: '阿甲', message: 'x'.repeat(10) }, 4), '[公司消息] 来自 阿甲（role-a）：xxxx…')
+    assert.deepEqual(wakeText({ from: 'role-a', fromName: '阿甲', message: 'x'.repeat(10) }, 4), {
+      title: '来自 阿甲 的消息',
+      body: 'xxxx…（完整内容见收件箱）',
+    })
+    assert.deepEqual(wakeText({ from: 'role-a', fromName: '阿甲', message: '短' }, 10), {
+      title: '来自 阿甲 的消息',
+      body: '短',
+    })
   })
 
   it('exposes tolerant role field helpers', () => {
@@ -250,6 +258,15 @@ describe('helpers', () => {
     store.readJson = () => { throw new Error('boom') }
     const groups = loadGroups(store, { defaultGroups: { fallback: { members: ['role-a'] } } })
     assert.deepEqual(groups.fallback.members, ['role-a'])
+  })
+
+  it('stampOf prefers the company clock', () => {
+    const clock = { now: () => ({ date: '2026-01-02', time: '03:04', iso: '2026-01-02T03:04:00.000Z' }) }
+    const stamped = stampOf(createCtx({ companyClock: clock }))
+    assert.deepEqual(stamped, { at: '2026-01-02T03:04:00.000Z', date: '2026-01-02', time: '03:04' })
+    const real = stampOf(createCtx({}))
+    assert.match(real.date, /^\d{4}-\d{2}-\d{2}$/)
+    assert.match(real.time, /^\d{2}:\d{2}$/)
   })
 
   it('isDuplicate tolerates a store without readJsonl', () => {

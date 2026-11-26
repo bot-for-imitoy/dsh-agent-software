@@ -25,7 +25,7 @@ export const inject = ['tools']
 export const Config = z.object({
   dedupeWindowMs: z.number().default(60_000)
     .description('同一发送者向同一收件人重复投递相同内容的去重窗口（毫秒）。0 表示不去重。'),
-  wakeMaxChars: z.number().default(800)
+  wakeMaxChars: z.number().default(2_000)
     .description('唤醒消息里引用的原文字数上限；完整正文始终在收件箱里。'),
   defaultGroups: z.dict(z.object({
     members: z.array(z.string()).default([]),
@@ -63,6 +63,44 @@ export function apply(ctx, config) {
     }
   } else {
     log('warn', 'agentSoftwareStore 不可用：talk/talk_group 将返回 E_NO_STORE，list_roles 仍可用')
+  }
+
+  // Optional provider service: `agentSoftwareRoles` uses it (together with a
+  // registered tool) to decide whether this plugin is installed. Panel data
+  // lives here too, so a future company UI has one entry point.
+  const provider = {
+    plugin: name,
+    tools: ['talk', 'talk_group', 'list_roles'],
+    panel() {
+      const currentStore = ctx.get('agentSoftwareStore')
+      if (currentStore === undefined || currentStore === null) {
+        return { ok: false, code: 'E_NO_STORE', error: 'agentSoftwareStore 不可用', groups: [] }
+      }
+      try {
+        const groups = loadGroups(currentStore, config, log)
+        return {
+          ok: true,
+          dedupeWindowMs: config.dedupeWindowMs,
+          wakeMaxChars: config.wakeMaxChars,
+          groups: Object.entries(groups).map(([groupName, value]) => ({
+            name: groupName,
+            members: value.members,
+            description: value.description,
+          })),
+        }
+      } catch (error) {
+        return { ok: false, code: 'E_STORE', error: error instanceof Error ? error.message : String(error), groups: [] }
+      }
+    },
+  }
+  if (ctx.get('agentSoftwareTalk') !== undefined) {
+    log('warn', 'agentSoftwareTalk 已存在，跳过重复注册')
+  } else {
+    try {
+      ctx.provide('agentSoftwareTalk', provider)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareTalk 失败（工具不受影响）', error)
+    }
   }
 
   const tools = createTools({ ctx, getConfig, log, state })
