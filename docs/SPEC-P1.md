@@ -97,7 +97,11 @@ ctx.agentSoftwareRoles
 
 `Role.state` 取值：`idle`（在岗空闲）、`working`（有任务在跑）、`resting`（休息）、`offline`（下班/停用）。
 
-角色的工具集在**运行时**解析：每次唤醒前查 `ctx.get(...)` 看哪些工具插件在，不在就不给，不缓存。
+`Role` 的字段（工具插件读取用）：`id`、`name`、`templateId`、`title`、`titleZh`、`group`、`state`、`retired`、`sessionId`、`hiringSessionId`、`model: { provider, model }`、`skills`、`defaultTools`、`wakeCount`、`lastWakeAt`、`currentTask`、`context`、`createdAt`。
+
+角色的工具集在**运行时**解析：每次唤醒前查 `ctx.get(...)` 看哪些工具插件在，不在就不给，不缓存。实现同时接受两种可用信号：工具已注册在 `ctx.tools`，或工具插件提供了同名可选服务（如 `agentSoftwareTalk`）；两种任一成立即视为已安装。
+
+`wake()` 的失败语义（工具插件应转成 `{ ok:false, code }`）：`E_ROLE_NOT_FOUND`、`E_ROLE_RETIRED`、`E_ROLE_RESTING`、`E_ROLE_OFFLINE`、`E_NO_SESSION`、`E_WAKE`。投递失败会把状态回滚为 `idle` 再抛出。
 
 ### 2.4 `computerManager`（computers 提供，必需服务）
 
@@ -113,6 +117,15 @@ ctx.computerManager
 
 `local` 后端永远可用，命令在角色目录里执行（`cwd = <root>/roles/<roleId>/computer`）。后端插件通过 `computerManager.register({ id, ... })` 注册自己。
 
+### 2.5 主脊追加的可选方法与服务（P1 实现，向后兼容）
+
+以下成员都加在各服务末尾；调用方不调用也不影响 P1 契约：
+
+- `agentSoftwareStore.backup({ destPath, format, overwrite })` → `{ path, bytes, files, format }`。`format` 为 `tar.gz`（默认）或 `tar`；默认拒绝覆盖已存在文件（`overwrite: true` 才覆盖）。另有 `panel()` 返回数据目录、语言、模板数等。
+- `companyClock.tick()`（按真实流逝推进一次，测试/宿主驱动用）、`panel()`（当前时间/班次/定时器/下个边界）、`dispose()`。
+- `agentSoftwareRoles.panel()`（角色列表、最近唤醒、每日预算记录）、`dailyWrap(roleId, { date, offline })`（手动触发日终总结）、`dispose()`。
+- 可选服务 `agentSoftwareApp`（`agent-software-app` 提供，元包自检）：`check()` / `summary()` / `companions`。
+
 ## 3. 数据布局（`<root>` 默认 `~/.dsh/agent-software`）
 
 ```
@@ -123,7 +136,9 @@ roles/<roleId>/computer/         local 后端的工作目录
 roles/<roleId>/notes/*.md        笔记
 roles/<roleId>/todos.json        待办
 roles/<roleId>/memory.jsonl      记忆
-roles/<roleId>/inbox.jsonl       收到的消息
+roles/<roleId>/inbox.jsonl       收到的消息（roles 唤醒的任务摘要也写这里）
+roles/<roleId>/tasks.json        roles.assign() 登记的任务
+roles/<roleId>/wakes.jsonl       roles 唤醒记录（面板“最近唤醒”）
 journals/<YYYY-MM-DD>/<roleId>.md 期刊
 events/<YYYY-MM-DD>.jsonl        时钟事件时间线
 ```
