@@ -7,6 +7,11 @@
  * bundled host) and then resolves from the DSH installation directory, so the
  * plugin works both as a linked workspace package and inside a profile.
  *
+ * Packages that are dual CJS/ESM (`schemastery`) are imported through their ESM
+ * entry: importing the CJS build can race with another plugin's in-flight ESM
+ * graph (`ERR_REQUIRE_ESM_RACE_CONDITION`), which would make a plugin fail to
+ * activate depending on load order.
+ *
  * @module agent-software-tools-time/shipped
  */
 import { createRequire } from 'node:module'
@@ -16,6 +21,9 @@ import { pathToFileURL } from 'node:url'
 
 /** Resolved module namespaces, keyed by bare specifier. */
 const cache = new Map()
+
+/** Resolver races worth retrying after the other module graph settles. */
+const RETRYABLE = new Set(['ERR_REQUIRE_ESM_RACE_CONDITION', 'ERR_MODULE_NOT_FOUND'])
 
 /**
  * Candidate DSH installation directories.
@@ -49,6 +57,21 @@ function installDirs() {
 }
 
 /**
+ * Prefer an ESM sibling over a CJS entry, so `import()` never has to `require()`
+ * a module that another plugin is still evaluating.
+ *
+ * @param {string} resolved path from `require.resolve`
+ * @returns {string} URL to import
+ */
+function esmEntryUrl(resolved) {
+  if (resolved.endsWith('.cjs')) {
+    const sibling = `${resolved.slice(0, -'.cjs'.length)}.mjs`
+    if (existsSync(sibling)) return pathToFileURL(sibling).href
+  }
+  return pathToFileURL(resolved).href
+}
+
+/**
  * Import one package from the DSH installation.
  *
  * @param {string} name bare package specifier
@@ -58,20 +81,33 @@ export async function loadShipped(name) {
   const cached = cache.get(name)
   if (cached !== undefined) return cached
   const pending = (async () => {
-    try {
-      return await import(name)
-    } catch (error) {
-      if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'MODULE_NOT_FOUND') throw error
-    }
-    for (const dir of installDirs()) {
+    let lastError
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
-        const require = createRequire(path.join(dir, 'package.json'))
-        const resolved = require.resolve(name)
-        return await import(pathToFileURL(resolved).href)
-      } catch {}
+        return await import(name)
+      } catch (error) {
+        lastError = error
+        if (error?.code !== 'ERR_MODULE_NOT_FOUND' && error?.code !== 'MODULE_NOT_FOUND') throw error
+      }
+      for (const dir of installDirs()) {
+        try {
+          const require = createRequire(path.join(dir, 'package.json'))
+          const resolved = require.resolve(name)
+          return await import(esmEntryUrl(resolved))
+        } catch (error) {
+          lastError = error
+          if (error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'MODULE_NOT_FOUND') continue
+          if (RETRYABLE.has(error?.code)) break
+          throw error
+        }
+      }
+      // A concurrent plugin import may still be evaluating a dependency; give it
+      // a turn before retrying the whole chain.
+      await new Promise(resolve => setTimeout(resolve, 10 * (attempt + 1)))
     }
     throw new Error(
-      `无法解析 dsh 内置包 ${name}：既不在当前 profile，也不在 DSH 安装目录（${installDirs().join(', ') || '未找到'}）。`,
+      `无法解析 dsh 内置包 ${name}：既不在当前 profile，也不在 DSH 安装目录（${installDirs().join(', ') || '未找到'}）。`
+      + (lastError === undefined ? '' : ` 最后一次错误：${lastError?.code ?? ''} ${lastError?.message ?? lastError}`),
     )
   })()
   cache.set(name, pending)
