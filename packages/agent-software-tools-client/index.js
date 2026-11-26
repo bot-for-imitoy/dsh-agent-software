@@ -63,13 +63,19 @@ export function apply(ctx, config) {
   }
 
   const inbox = createClientInbox({ ctx, getConfig })
-  if (ctx.get('agentSoftwareClientInbox') !== undefined) {
-    log('warn', 'agentSoftwareClientInbox 已存在，跳过重复注册（另一个实例在用）')
-  } else {
+  // `agentSoftwareClient` is the name the roles plugin probes when it resolves
+  // a role's tool set; the longer name is the documented inbox API.
+  inbox.plugin = name
+  inbox.tools = ['talk_to_client']
+  for (const serviceName of ['agentSoftwareClientInbox', 'agentSoftwareClient']) {
+    if (ctx.get(serviceName) !== undefined) {
+      log('warn', `${serviceName} 已存在，跳过重复注册（另一个实例在用）`)
+      continue
+    }
     try {
-      ctx.provide('agentSoftwareClientInbox', inbox)
+      ctx.provide(serviceName, inbox)
     } catch (error) {
-      log('warn', '注册 agentSoftwareClientInbox 失败（面板/回复接口不可用，工具不受影响）', error)
+      log('warn', `注册 ${serviceName} 失败（面板/回复接口不可用，工具不受影响）`, error)
     }
   }
 

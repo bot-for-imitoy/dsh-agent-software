@@ -34,6 +34,8 @@ inbox.panel()                           // { ok, total, unread, awaitingReply, r
 
 store 不可用时每个方法都返回 `{ ok:false, code:'E_NO_STORE' }`，不抛错。
 
+同一个对象还以 `agentSoftwareClient` 名字注册（roles 插件解析角色工具集时探测这个名字），并带 `plugin` / `tools` 字段作标记；两个名字指向同一实例，不要分别修改。
+
 ## 通道与降级
 
 | 通道 | 何时投递 | 缺失时 |
