@@ -1,0 +1,34 @@
+{
+  "name": "agent-software-clock",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AgentSoftware simulated clock: 1:1 time, configurable shift window and time zone, boundary events, manual shift skips, timers, persisted event timeline, and the companyClock service.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "simulation",
+    "clock"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+- insert:
+    - id: agent-software-clock
+      name: 'agent-software-clock'
+      config:
+        tickMs: 1000
+        startHour: 8
+        endHour: 18
+        timezone: ''
+        autoStart: true

@@ -1,0 +1,42 @@
+{
+  "meta": {
+    "title": "AgentSoftware clock",
+    "description": "A simulated company clock: time runs 1:1 with real time, the shift window and IANA time zone are configurable, and shift-start, shift-end, hour, day-change, and timer events are written to a replayable timeline. Includes manual skip-to-shift-end and skip-to-next-shift actions."
+  },
+  "settings": {
+    "title": "Company clock",
+    "tickMs": {
+      "label": "Tick interval",
+      "description": "How often the simulation samples real time, in milliseconds. Time itself is not accelerated."
+    },
+    "startHour": {
+      "label": "Shift start",
+      "description": "Hour the working shift starts (0-23, in the configured time zone)."
+    },
+    "endHour": {
+      "label": "Shift end",
+      "description": "Hour the working shift ends (1-24, must be after the start; 24 means midnight)."
+    },
+    "timezone": {
+      "label": "Time zone",
+      "description": "IANA zone for the shift window, for example Asia/Shanghai. Empty means the host zone."
+    },
+    "autoStart": {
+      "label": "Start automatically",
+      "description": "Start ticking when the plugin loads."
+    }
+  },
+  "panel": {
+    "title": "Clock",
+    "now": "Simulated time",
+    "shift": "Shift",
+    "running": "Running",
+    "paused": "Paused",
+    "pause": "Pause",
+    "resume": "Resume",
+    "skipToShiftEnd": "Skip to shift end",
+    "skipToNextShift": "Skip to next shift",
+    "timeline": "Timeline",
+    "timers": "Timers"
+  }
+}

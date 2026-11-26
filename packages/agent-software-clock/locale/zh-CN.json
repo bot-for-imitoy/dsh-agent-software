@@ -1,0 +1,42 @@
+{
+  "meta": {
+    "title": "AgentSoftware 时钟",
+    "description": "模拟公司时钟：时间按真实时间 1:1 流逝，班次窗口与 IANA 时区可配；上班/下班/整点/跨日/定时器事件写入可回放的时间线。提供手动“跳到下班”“跳到下一个上班”操作。"
+  },
+  "settings": {
+    "title": "公司时钟",
+    "tickMs": {
+      "label": "tick 间隔",
+      "description": "模拟时钟采样真实时间的间隔（毫秒）；时间本身不加速。"
+    },
+    "startHour": {
+      "label": "上班时刻",
+      "description": "班次开始的小时（0–23，按配置的时区）。"
+    },
+    "endHour": {
+      "label": "下班时刻",
+      "description": "班次结束的小时（1–24，必须晚于上班时刻；24 表示当天 24:00）。"
+    },
+    "timezone": {
+      "label": "时区",
+      "description": "班次使用的 IANA 时区，如 Asia/Shanghai；留空表示宿主时区。"
+    },
+    "autoStart": {
+      "label": "自动开始",
+      "description": "插件加载后立即开始计时。"
+    }
+  },
+  "panel": {
+    "title": "时钟",
+    "now": "模拟时间",
+    "shift": "班次",
+    "running": "运行中",
+    "paused": "已暂停",
+    "pause": "暂停",
+    "resume": "继续",
+    "skipToShiftEnd": "跳到下班",
+    "skipToNextShift": "跳到下一个上班",
+    "timeline": "时间线",
+    "timers": "定时器"
+  }
+}
