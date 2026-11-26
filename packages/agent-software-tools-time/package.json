@@ -1,0 +1,36 @@
+{
+  "name": "agent-software-tools-time",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: time and rest for the simulated company — get_time, take_rest, set_reminder, with reminders.json, inbox delivery, wake-up and simulated-clock jumps.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "company",
+    "time",
+    "reminder",
+    "rest"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

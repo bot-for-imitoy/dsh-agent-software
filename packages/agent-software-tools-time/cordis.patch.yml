@@ -1,0 +1,7 @@
+- insert:
+    - id: agent-software-tools-time
+      name: agent-software-tools-time
+      config:
+        maxReminders: 100
+        maxTextChars: 500
+        maxRestMinutes: 480

@@ -1,0 +1,127 @@
+/**
+ * agent-software-tools-time — time, rest, and reminders for the simulated
+ * company: `get_time`, `take_rest`, and `set_reminder`.
+ *
+ * `companyClock` is the only hard service at call time; `agentSoftwareStore`
+ * and `agentSoftwareRoles` are optional and degrade to stable error codes or
+ * empty reminder lists. Timers registered by this plugin are tracked in
+ * `state.timers` and cancelled when the plugin unloads.
+ *
+ * @module agent-software-tools-time
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createTools } from './lib/tools.js'
+import { pendingReminders, readReminderDoc, shiftOf } from './lib/time.js'
+import { limitsOf, serviceOf } from './lib/time.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-tools-time'
+
+/** Required services: the tool registry. Everything else is optional. */
+export const inject = ['tools']
+
+/** Live plugin settings. */
+export const Config = z.object({
+  maxReminders: z.number().default(100)
+    .description('每个角色未触发提醒的上限；超过时 set_reminder 返回 E_REMINDER_LIMIT。已触发的旧记录会先被清理。'),
+  maxTextChars: z.number().default(500)
+    .description('单条提醒正文的长度上限（字符）；超长时 set_reminder 返回 E_BAD_ARGS。'),
+  maxRestMinutes: z.number().default(480)
+    .description('take_rest 允许的最长休息分钟数；超出时返回 E_BAD_ARGS。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {{ maxReminders: number, maxTextChars: number, maxRestMinutes: number }} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[tools-time] ${message}`, error)
+    else if (level === 'error') console.error(`[tools-time] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[tools-time] ${message}`, error ?? '')
+  }
+
+  const getConfig = () => config
+  const state = { timers: new Set() }
+  const limits = limitsOf(config)
+
+  const store = serviceOf(ctx, 'agentSoftwareStore')
+  if (store === undefined || store === null) {
+    log('warn', 'agentSoftwareStore 不可用：take_rest/set_reminder 将返回 E_NO_STORE，get_time 仍可用（reminders 为空）')
+  }
+  const clock = serviceOf(ctx, 'companyClock')
+  if (clock === undefined || clock === null) {
+    log('warn', 'companyClock 不可用：三个工具都会返回 E_NO_CLOCK')
+  }
+
+  // Cancel every timer this plugin registered. The clock may already be gone
+  // during unload, in which case its own dispose() clears the timers anyway.
+  ctx.effect?.(() => () => {
+    const live = serviceOf(ctx, 'companyClock')
+    for (const id of [...state.timers]) {
+      try {
+        live?.cancelTimer?.(id)
+      } catch (error) {
+        log('warn', `取消提醒定时器 ${id} 失败`, error)
+      }
+      state.timers.delete(id)
+    }
+  })
+
+  // Optional provider service: the roles plugin probes `agentSoftwareTime`
+  // when it resolves a role's tool set; panel() is the time/reminder snapshot.
+  const provider = {
+    plugin: name,
+    tools: ['get_time', 'take_rest', 'set_reminder'],
+    panel(roleId) {
+      const clock = ctx.get('companyClock')
+      const usable = clock !== undefined && clock !== null && typeof clock.now === 'function'
+      let now = null
+      if (usable) {
+        try {
+          now = clock.now()
+        } catch {
+          now = null
+        }
+      }
+      let reminders = []
+      let remindersError
+      const store = ctx.get('agentSoftwareStore')
+      if (typeof roleId === 'string' && roleId !== '' && store !== undefined && store !== null) {
+        const read = readReminderDoc(store, roleId)
+        if (read.ok) reminders = pendingReminders(read.doc.items, now?.iso ?? new Date().toISOString())
+        else remindersError = { code: read.code, error: read.error }
+      }
+      const result = {
+        ok: usable,
+        now,
+        shift: usable ? shiftOf(clock, log) : null,
+        reminders,
+      }
+      if (!usable) result.error = 'companyClock 不可用'
+      if (!usable) result.code = 'E_NO_CLOCK'
+      if (remindersError !== undefined) result.remindersError = remindersError
+      return result
+    },
+  }
+  if (ctx.get('agentSoftwareTime') !== undefined) {
+    log('warn', 'agentSoftwareTime 已存在，跳过重复注册')
+  } else {
+    try {
+      ctx.provide('agentSoftwareTime', provider)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareTime 失败（工具不受影响）', error)
+    }
+  }
+
+  const tools = createTools({ ctx, getConfig, log, state })
+  for (const tool of tools) ctx.tools.register(tool)
+  log('info', `ready；${tools.length} 个工具，提醒上限 ${limits.maxReminders} 条/角色，正文上限 ${limits.maxTextChars} 字，休息上限 ${limits.maxRestMinutes} 分钟`)
+}

@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "title": "公司时间工具",
+    "description": "模拟公司的时间、休息与提醒：get_time、take_rest、set_reminder。时间来自 companyClock；提醒存在 roles/<roleId>/reminders.json，到点写入收件箱并唤醒角色。get_time 不要求角色身份：没有角色时仍返回时间，只是 reminders 为空。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "get_time": "查看模拟日期、时间、班次阶段与待触发提醒；不要求角色身份。",
+    "take_rest": "休息 N 分钟：角色置为 resting，模拟时钟直接跳到休息结束，结束后恢复原状态。",
+    "set_reminder": "设置一条到点提醒，触发时写入收件箱并唤醒角色。"
+  },
+  "errors": {
+    "E_NO_CLOCK": "公司时钟服务不可用。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_BAD_ARGS": "参数不合法（时间格式、正文长度、休息分钟数等）。",
+    "E_STORE": "提醒或休息记录读写失败。",
+    "E_REMINDER_LIMIT": "未触发的提醒数量已达上限。"
+  }
+}

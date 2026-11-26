@@ -1,0 +1,20 @@
+{
+  "meta": {
+    "title": "Company time tools",
+    "description": "Time, rest and reminders for the simulated company: get_time, take_rest and set_reminder. Time comes from companyClock; reminders live in roles/<roleId>/reminders.json and are delivered to the inbox and woken at the target instant. get_time does not require a role: without one it still returns the time and simply reports an empty reminders list.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "get_time": "Show the simulated date, time, shift phase and pending reminders; no role required.",
+    "take_rest": "Rest for N minutes: set the role to resting, jump the simulated clock to the end of the rest, then restore the previous state.",
+    "set_reminder": "Set a timed reminder that writes to the inbox and wakes the role when it fires."
+  },
+  "errors": {
+    "E_NO_CLOCK": "The company clock is unavailable.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_BAD_ARGS": "Invalid arguments (time format, text length, rest minutes, ...).",
+    "E_STORE": "Reading or writing reminders/rest records failed.",
+    "E_REMINDER_LIMIT": "The pending reminder limit has been reached."
+  }
+}
