@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "title": "公司待办工具",
+    "description": "给模拟公司里的每个角色一份待办：todo_add、todo_list、todo_update、todo_delete。数据在 roles/<roleId>/todos.json；截止时间可通过公司时钟注册提醒，提醒触发时写进角色收件箱并唤醒角色。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "todo_add": "新增一条待办，可指定截止时间和提前提醒。",
+    "todo_list": "列出自己的待办，可按状态和截止时间过滤，并返回数量统计。",
+    "todo_update": "修改待办的标题、说明、截止时间、提醒、标签或完成状态。",
+    "todo_delete": "删除一条待办并取消它的提醒。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_NO_TODO": "找不到这条待办。",
+    "E_BAD_ARGS": "工具参数不合法。",
+    "E_TODO_LIMIT": "该角色的待办数量已达上限。",
+    "E_STORE": "待办文件读不出来或写不进去。",
+    "E_NO_CLOCK": "公司时钟不可用，提醒没有注册（待办仍然已保存）。",
+    "E_CLOCK": "公司时钟拒绝了提醒注册（待办仍然已保存）。"
+  }
+}

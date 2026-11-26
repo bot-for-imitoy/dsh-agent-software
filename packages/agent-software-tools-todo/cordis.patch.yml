@@ -1,0 +1,7 @@
+- insert:
+    - id: agent-software-tools-todo
+      name: agent-software-tools-todo
+      config:
+        defaultRemindMinutes: 15
+        maxItems: 500
+        wakeMaxChars: 500

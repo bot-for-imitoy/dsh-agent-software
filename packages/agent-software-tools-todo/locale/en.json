@@ -1,0 +1,23 @@
+{
+  "meta": {
+    "title": "Company todo tools",
+    "description": "Per-role todo list for the simulated company: todo_add, todo_list, todo_update and todo_delete. Items live in roles/<roleId>/todos.json; due dates can be reminded through the company clock, and a fired reminder is written to the role's inbox and wakes it.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "todo_add": "Add a todo with an optional due date and reminder.",
+    "todo_list": "List your todos with status and due-date filters and counts.",
+    "todo_update": "Change a todo's title, body, due date, reminder, tags or done state.",
+    "todo_delete": "Delete a todo and cancel its reminder."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_NO_TODO": "No such todo.",
+    "E_BAD_ARGS": "Invalid tool arguments.",
+    "E_TODO_LIMIT": "The per-role todo limit has been reached.",
+    "E_STORE": "The todo file could not be read or written.",
+    "E_NO_CLOCK": "The company clock is unavailable, so a reminder was not registered (the todo was still saved).",
+    "E_CLOCK": "The company clock rejected the reminder registration (the todo was still saved)."
+  }
+}

@@ -1,0 +1,107 @@
+/**
+ * agent-software-tools-todo — a per-role todo list for the simulated company:
+ * `todo_add`, `todo_list`, `todo_update`, and `todo_delete`.
+ *
+ * Identity comes only from `agentSoftwareRoles.resolveCaller(agent)`; todos are
+ * stored only through `agentSoftwareStore`; reminders go through
+ * `companyClock.scheduleTimer`. All three services are optional at the Cordis
+ * level — a missing one degrades the tool with a stable error code instead of
+ * crashing the Host. Reminders are best-effort: an item is always saved, even
+ * when no clock is available.
+ *
+ * @module agent-software-tools-todo
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createTools } from './lib/tools.js'
+import { panel } from './lib/panel.js'
+import { DEFAULT_MAX_ITEMS, DEFAULT_REMIND_MINUTES, DEFAULT_WAKE_MAX_CHARS } from './lib/todo.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-tools-todo'
+
+/** Required services: the tool registry. Everything else is optional. */
+export const inject = ['tools']
+
+/** Live plugin settings. */
+export const Config = z.object({
+  defaultRemindMinutes: z.number().default(DEFAULT_REMIND_MINUTES)
+    .description('新增待办时默认提前多少分钟提醒（0–10080）。待办自己的 remindMinutes 优先。'),
+  maxItems: z.number().default(DEFAULT_MAX_ITEMS)
+    .description('每个角色最多保留多少条待办；达到上限后 todo_add 返回 E_TODO_LIMIT。'),
+  wakeMaxChars: z.number().default(DEFAULT_WAKE_MAX_CHARS)
+    .description('提醒唤醒消息里引用待办正文的字符上限；完整提醒始终写入收件箱。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {{ defaultRemindMinutes: number, maxItems: number, wakeMaxChars: number }} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[tools-todo] ${message}`, error)
+    else if (level === 'error') console.error(`[tools-todo] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[tools-todo] ${message}`, error ?? '')
+  }
+
+  /** Item id → clock timer id, so unload can cancel every pending reminder. */
+  const state = { timers: new Map() }
+
+  const store = ctx.get('agentSoftwareStore')
+  if (store === undefined || store === null) {
+    log('warn', 'agentSoftwareStore 不可用：todo_* 将返回 E_NO_STORE')
+  }
+  const roles = ctx.get('agentSoftwareRoles')
+  if (roles === undefined || roles === null) {
+    log('warn', 'agentSoftwareRoles 不可用：todo_* 将返回 E_NO_ROLE')
+  }
+  const clock = ctx.get('companyClock')
+  if (clock === undefined || clock === null) {
+    log('warn', 'companyClock 不可用：待办仍可保存，但提醒不会注册（reminder.code = E_NO_CLOCK）')
+  }
+
+  // Optional provider service: the roles plugin probes `agentSoftwareTodo`
+  // when it resolves a role's tool set, and a future panel can read one role's
+  // todos without duplicating the storage rules.
+  const provider = {
+    plugin: name,
+    tools: ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
+    panel(roleId) {
+      return panel({ store: ctx.get('agentSoftwareStore'), roleId, clock: ctx.get('companyClock') })
+    },
+  }
+  if (ctx.get('agentSoftwareTodo') !== undefined) {
+    log('warn', 'agentSoftwareTodo 已存在，跳过重复注册')
+  } else {
+    try {
+      ctx.provide('agentSoftwareTodo', provider)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareTodo 失败（工具不受影响）', error)
+    }
+  }
+
+  const tools = createTools({ ctx, getConfig: () => config, log, state })
+  for (const tool of tools) ctx.tools.register(tool)
+
+  // Cancel pending timers when the plugin unloads. The clock may disappear
+  // between registrations, so every lookup and call is guarded.
+  ctx.effect?.(() => () => {
+    for (const timerId of [...state.timers.values()]) {
+      try {
+        const current = ctx.get('companyClock')
+        if (typeof current?.cancelTimer === 'function') current.cancelTimer(timerId)
+      } catch (error) {
+        log('warn', `卸载时取消定时器 ${timerId} 失败`, error)
+      }
+    }
+    state.timers.clear()
+  })
+
+  log('info', `ready；${tools.length} 个工具，默认提前 ${config.defaultRemindMinutes} 分钟提醒，上限 ${config.maxItems} 条`)
+}
