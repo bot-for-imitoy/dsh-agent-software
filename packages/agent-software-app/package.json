@@ -1,0 +1,68 @@
+{
+  "name": "agent-software-app",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "AgentSoftware meta bundle: declares the P1 core combination (core, clock, roles, talk, client, todo, note, time, computers) and self-checks which packages are missing and what that disables.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "meta-bundle"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "agent-software-core": "*",
+    "agent-software-clock": "*",
+    "agent-software-roles": "*",
+    "agent-software-tools-talk": "*",
+    "agent-software-tools-client": "*",
+    "agent-software-tools-todo": "*",
+    "agent-software-tools-note": "*",
+    "agent-software-tools-time": "*",
+    "agent-software-computers": "*"
+  },
+  "peerDependenciesMeta": {
+    "agent-software-core": { "optional": true },
+    "agent-software-clock": { "optional": true },
+    "agent-software-roles": { "optional": true },
+    "agent-software-tools-talk": { "optional": true },
+    "agent-software-tools-client": { "optional": true },
+    "agent-software-tools-todo": { "optional": true },
+    "agent-software-tools-note": { "optional": true },
+    "agent-software-tools-time": { "optional": true },
+    "agent-software-computers": { "optional": true }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "agentSoftware": {
+      "companions": [
+        "agent-software-core",
+        "agent-software-clock",
+        "agent-software-roles",
+        "agent-software-tools-talk",
+        "agent-software-tools-client",
+        "agent-software-tools-todo",
+        "agent-software-tools-note",
+        "agent-software-tools-time",
+        "agent-software-computers"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "title": "AgentSoftware",
+    "description": "Meta bundle for the P1 AgentSoftware company: declares the core combination and reports which packages are missing and what each absence disables. Contains no tools, data, or behaviour of its own."
+  },
+  "settings": {
+    "title": "AgentSoftware composition",
+    "language": {
+      "label": "Report language",
+      "description": "Language of the self-check report."
+    },
+    "strict": {
+      "label": "Strict composition",
+      "description": "Refuse to activate when a required companion is missing. Off by default: report a warning instead."
+    }
+  },
+  "panel": {
+    "title": "AgentSoftware composition",
+    "installed": "Installed",
+    "missing": "Missing",
+    "impact": "What stops working",
+    "required": "Required",
+    "optional": "Optional",
+    "check": "Check again"
+  }
+}

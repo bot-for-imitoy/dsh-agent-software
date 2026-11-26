@@ -1,0 +1,6 @@
+- insert:
+    - id: agent-software-app
+      name: 'agent-software-app'
+      config:
+        language: zh-CN
+        strict: false

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "title": "AgentSoftware 总装",
+    "description": "P1 AgentSoftware 公司的元包：声明核心组合，并在安装时报告缺哪些包、每缺一个会失去什么能力。本身不含工具、数据或行为。"
+  },
+  "settings": {
+    "title": "AgentSoftware 组合",
+    "language": {
+      "label": "报告语言",
+      "description": "自检报告使用的语言。"
+    },
+    "strict": {
+      "label": "严格组合",
+      "description": "缺少必需包时拒绝激活。默认关闭：只记录警告。"
+    }
+  },
+  "panel": {
+    "title": "AgentSoftware 组合",
+    "installed": "已安装",
+    "missing": "缺失",
+    "impact": "失去的能力",
+    "required": "必需",
+    "optional": "可选",
+    "check": "重新检查"
+  }
+}
