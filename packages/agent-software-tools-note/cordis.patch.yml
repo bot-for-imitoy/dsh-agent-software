@@ -1,0 +1,7 @@
+- insert:
+    - id: agent-software-tools-note
+      name: agent-software-tools-note
+      config:
+        maxNoteBytes: 65536
+        maxNotes: 200
+        searchSnippetRadius: 60

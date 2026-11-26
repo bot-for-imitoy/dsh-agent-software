@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "title": "Company note tools",
+    "description": "Role-scoped Markdown notes for the simulated company: note_write, note_read, note_list and note_search. Notes live in roles/<roleId>/notes/*.md with YAML frontmatter (title, created, updated, tags); titles become file names and full-text search covers title and body.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "note_write": "Write one Markdown note for the current role.",
+    "note_read": "Read one note by file name or unique title.",
+    "note_list": "List the current role's notes, newest first.",
+    "note_search": "Search note titles and bodies, case-insensitively."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_TOO_LARGE": "The note body exceeds maxNoteBytes.",
+    "E_NOTE_LIMIT": "The role has reached maxNotes.",
+    "E_NO_NOTE": "No such note.",
+    "E_AMBIGUOUS": "More than one note has that title.",
+    "E_STORE": "The note could not be read or written.",
+    "E_PATH": "The note name is not a safe single file name."
+  }
+}

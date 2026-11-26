@@ -1,0 +1,35 @@
+{
+  "name": "agent-software-tools-note",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: role-scoped Markdown notes for the simulated company — note_write, note_read, note_list and note_search under roles/<roleId>/notes/*.md, with title slugs, frontmatter, full-text search and configurable limits.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "company",
+    "note",
+    "markdown"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

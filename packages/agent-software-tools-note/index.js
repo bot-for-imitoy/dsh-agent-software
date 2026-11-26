@@ -1,0 +1,95 @@
+/**
+ * agent-software-tools-note — role-scoped Markdown notes for the simulated
+ * company: `note_write`, `note_read`, `note_list`, and `note_search`.
+ *
+ * Identity comes only from `agentSoftwareRoles.resolveCaller(agent)`; notes
+ * live under `roles/<roleId>/notes/*.md` and are reached through
+ * `agentSoftwareStore` for the data root (see `lib/note.js` for why Markdown
+ * uses `node:fs`).
+ *
+ * @module agent-software-tools-note
+ */
+import { loadShipped } from './lib/shipped.js'
+import { createTools } from './lib/tools.js'
+import { listNoteNames } from './lib/note.js'
+
+const schemastery = await loadShipped('@deepseek-ai/schemastery')
+const z = schemastery.default ?? schemastery
+
+/** Cordis diagnostic name. */
+export const name = 'agent-software-tools-note'
+
+/** Required services: the tool registry. Everything else is optional. */
+export const inject = ['tools']
+
+/** Live plugin settings. */
+export const Config = z.object({
+  maxNoteBytes: z.number().default(65_536)
+    .description('单条笔记正文的 UTF-8 字节上限；超出返回 E_TOO_LARGE。'),
+  maxNotes: z.number().default(200)
+    .description('每个角色最多保留的笔记条数；写满后返回 E_NOTE_LIMIT。'),
+  searchSnippetRadius: z.number().default(60).min(20).max(200)
+    .description('note_search 摘要里命中位置前后保留的字符数（20–200）。'),
+})
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {{ maxNoteBytes: number, maxNotes: number, searchSnippetRadius: number }} config live plugin configuration
+ * @returns {void}
+ */
+export function apply(ctx, config) {
+  const log = (level, message, error) => {
+    const sink = ctx.logger?.[level]
+    if (typeof sink === 'function') sink.call(ctx.logger, `[tools-note] ${message}`, error)
+    else if (level === 'error') console.error(`[tools-note] ${message}`, error ?? '')
+    else if (level === 'warn') console.warn(`[tools-note] ${message}`, error ?? '')
+  }
+
+  const getConfig = () => config
+
+  // The tools resolve both optional services per call, so a missing service
+  // degrades to a stable error code instead of breaking plugin activation.
+  if (ctx.get('agentSoftwareStore') === undefined || ctx.get('agentSoftwareStore') === null) {
+    log('warn', 'agentSoftwareStore 不可用：笔记工具将返回 E_NO_STORE')
+  }
+  if (ctx.get('agentSoftwareRoles') === undefined || ctx.get('agentSoftwareRoles') === null) {
+    log('warn', 'agentSoftwareRoles 不可用：笔记工具将返回 E_NO_ROLE')
+  }
+
+  // Optional provider service: the roles plugin probes `agentSoftwareNote`
+  // when it resolves a role's tool set; panel() lists one role's note names.
+  const provider = {
+    plugin: name,
+    tools: ['note_write', 'note_read', 'note_list', 'note_search'],
+    panel(roleId) {
+      if (typeof roleId !== 'string' || roleId === '') {
+        return { ok: false, code: 'E_BAD_ARGS', error: 'roleId 不能为空', notes: [] }
+      }
+      const store = ctx.get('agentSoftwareStore')
+      if (store === undefined || store === null) {
+        return { ok: false, code: 'E_NO_STORE', error: 'agentSoftwareStore 不可用', notes: [] }
+      }
+      try {
+        const notes = listNoteNames(store, roleId)
+        return { ok: true, count: notes.length, notes }
+      } catch (error) {
+        return { ok: false, code: 'E_STORE', error: error instanceof Error ? error.message : String(error), notes: [] }
+      }
+    },
+  }
+  if (ctx.get('agentSoftwareNote') !== undefined) {
+    log('warn', 'agentSoftwareNote 已存在，跳过重复注册')
+  } else {
+    try {
+      ctx.provide('agentSoftwareNote', provider)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareNote 失败（工具不受影响）', error)
+    }
+  }
+
+  const tools = createTools({ ctx, getConfig, log })
+  for (const tool of tools) ctx.tools.register(tool)
+  log('info', `ready；${tools.length} 个工具，单条上限 ${config?.maxNoteBytes ?? 65_536} 字节，每角色 ${config?.maxNotes ?? 200} 条`)
+}

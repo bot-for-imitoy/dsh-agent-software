@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "title": "公司笔记工具",
+    "description": "给模拟公司里的角色记 Markdown 笔记：note_write、note_read、note_list、note_search。笔记保存在 roles/<roleId>/notes/*.md，带 title/created/updated/tags frontmatter；标题生成文件名，搜索覆盖标题与正文。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "note_write": "为当前角色写一条 Markdown 笔记。",
+    "note_read": "按文件名或唯一标题读取一条笔记。",
+    "note_list": "按更新时间倒序列出当前角色的笔记。",
+    "note_search": "不区分大小写地搜索笔记标题和正文。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_TOO_LARGE": "正文超过 maxNoteBytes 上限。",
+    "E_NOTE_LIMIT": "该角色的笔记数量已达 maxNotes 上限。",
+    "E_NO_NOTE": "找不到这条笔记。",
+    "E_AMBIGUOUS": "有多条笔记使用同一标题。",
+    "E_STORE": "笔记读写失败。",
+    "E_PATH": "笔记名不是安全的单个文件名。"
+  }
+}
