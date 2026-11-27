@@ -286,7 +286,7 @@ test('the human session can hire the first role and the role cannot self-hire', 
   assert.equal(roles.resolveCaller(hire.session.id), 'ada', 'the new session must map to the new role')
 
   const denied = await host.tools.get('hire_role').execute(
-    { templateId: 'tester', name: 'Eve' },
+    { templateId: 'qa_engineer', name: 'Eve' },
     { agent: { id: hire.session.id } },
   )
   assert.equal(denied.ok, false)
@@ -319,4 +319,62 @@ test('a minimal profile without core still activates the tool plugins', async t 
   const time = await host.tools.get('get_time').execute({}, { agent: { id: 'x' } })
   assert.equal(time.ok, false)
   assert.equal(time.code, 'E_NO_CLOCK')
+})
+
+test('a hired role can use the whole P1 tool set end to end', async t => {
+  const { host, ctx, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const run = async (name, args, agentId) => {
+    const tool = host.tools.get(name)
+    assert.ok(tool, `工具 ${name} 未注册`)
+    return tool.execute(args, { agent: { id: agentId } })
+  }
+
+  const human = 'human-root'
+  const ada = await run('hire_role', { templateId: 'architect', name: 'Ada' }, human)
+  assert.equal(ada.ok, true, JSON.stringify(ada))
+  const eve = await run('hire_role', { templateId: 'qa_engineer', name: 'Eve' }, human)
+  assert.equal(eve.ok, true, JSON.stringify(eve))
+
+  const adaSession = ada.session.id
+  const eveSession = eve.session.id
+
+  // The role identity reaches every tool through resolveCaller.
+  const time = await run('get_time', {}, adaSession)
+  assert.equal(time.ok, true, JSON.stringify(time))
+  assert.equal(time.roleId, 'ada')
+
+  const todo = await run('todo_add', { title: '写系统设计文档' }, adaSession)
+  assert.equal(todo.ok, true, JSON.stringify(todo))
+  const todos = await run('todo_list', {}, adaSession)
+  assert.equal(todos.ok, true)
+  const todoText = JSON.stringify(todos)
+  assert.match(todoText, /写系统设计文档/, '待办应能被同一角色读回')
+
+  const note = await run('note_write', { title: '架构笔记', content: '# 结论\n纯 JS 插件。' }, adaSession)
+  assert.equal(note.ok, true, JSON.stringify(note))
+  const notes = await run('note_list', {}, adaSession)
+  assert.equal(notes.ok, true)
+  assert.match(JSON.stringify(notes), /架构笔记/)
+
+  // Role-to-role delivery lands in the recipient's inbox.
+  const talk = await run('talk', { to: 'Eve', message: '设计评审下午三点' }, adaSession)
+  assert.equal(talk.ok, true, JSON.stringify(talk))
+  const store = ctx.get('agentSoftwareStore')
+  const inbox = store.readJsonl('roles/eve/inbox.jsonl', {}).map(record => JSON.stringify(record)).join('\n')
+  assert.match(inbox, /设计评审下午三点/, '消息应写入收件人 inbox.jsonl')
+
+  // list_roles is a role-scoped tool: the human session gets E_NO_ROLE (P1
+  // limitation, see SPEC §4), so the roster is read from a role session.
+  const denied = await run('list_roles', {}, human)
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'E_NO_ROLE')
+
+  const roster = await run('list_roles', {}, adaSession)
+  assert.equal(roster.ok, true)
+  assert.equal(JSON.stringify(roster).match(/ada/g)?.length >= 1, true)
+  assert.equal(JSON.stringify(roster).match(/eve/g)?.length >= 1, true)
 })
