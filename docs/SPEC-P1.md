@@ -169,6 +169,8 @@ roles/<roleId>/rest.json         tools-time 的休息记录（最近 50 条）
 
 调用身份：除 roles 的 `hire_role` / `list_templates` 外，工具的 `ctx` 里带角色身份（roles 注入），工具必须拒绝“没有角色身份”的调用（返回 `{ ok:false, code:'E_NO_ROLE' }`），避免主会话误用。`hire_role` 是 P1 的起步入口，允许人类主会话调用；若 `resolveCaller` 能映射到角色则返回 `E_ROLE_CALLER`（角色不能自我扩编），失败时按 `E_UNKNOWN_TEMPLATE` / `E_CONFIG` / `E_HIRE_TIMEOUT` / `E_NO_SUBAGENTS` / `E_NO_PARENT` / `E_SESSION_START` / `E_HIRE` 返回。P2 的 `agent-software-tools-hr` 接管招聘流程时复用同一个 `hire()`。
 
+其它工具（包括只读的 `list_roles`）一律要求角色身份，人类主会话调用会拿到 `E_NO_ROLE`——这是 P1 的已知限制，给主会话的"公司级只读视图"（花名册、任务看板）由 P2 的 `agent-software-tools-taskview` 提供。
+
 ## 5. 验收（每个包都要过）
 
 1. `node --test packages/<包>/test/*.test.mjs` 全绿。
