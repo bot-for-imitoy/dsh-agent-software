@@ -7,11 +7,16 @@
  * `ctx.get('tools')`/optional provider services on every wake, so an
  * uninstalled tool plugin is never advertised to the role.
  *
+ * It also registers the P1 bootstrap tools `hire_role` and `list_templates`:
+ * without them a fresh installation has no model-facing way to create the first
+ * role (P2's HR plugin will take over the recruitment flow).
+ *
  * @module agent-software-roles
  */
 import { AgentSoftwareError, messageOf } from './lib/errors.js'
 import { Config, readConfig } from './lib/config.js'
 import { createRolesService } from './lib/roles.js'
+import { registerRoleTools } from './lib/tools.js'
 
 /** Cordis diagnostic name (must match the package name). */
 export const name = 'agent-software-roles'
@@ -61,9 +66,22 @@ export function apply(ctx, config) {
 
   ctx.effect?.(() => () => { void roles.dispose() })
 
+  let toolsRegistration = { registered: [], reason: 'skipped' }
+  try {
+    toolsRegistration = registerRoleTools({
+      ctx,
+      service: roles,
+      store,
+      logger: ctx.logger,
+      hireTimeoutMs: settings.hireTimeoutMs,
+    })
+  } catch (error) {
+    ctx.logger?.warn?.(`[agent-software-roles] 工具注册失败，服务继续提供：${messageOf(error)}`, error)
+  }
+
   try {
     ctx.logger?.info?.(
-      `[agent-software-roles] ready; provider=${settings.subagentProvider}, roles=${roles.list().length}, budget=$${settings.dailyBudgetUsd}/day（只记录）`,
+      `[agent-software-roles] ready; provider=${settings.subagentProvider}, roles=${roles.list().length}, tools=${toolsRegistration.registered.join(', ') || 'none'}, budget=$${settings.dailyBudgetUsd}/day（只记录）`,
     )
   } catch {}
 }

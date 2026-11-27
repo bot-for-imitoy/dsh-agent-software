@@ -13,7 +13,8 @@ AgentSoftware 插件族的**角色实例层**，提供 Cordis 服务 `agentSoftw
 - 事件：`role:created` / `role:woke` / `role:slept` / `role:retired`；
 - **每天下班**（`companyClock` 的 `shift-end`）：给每个在岗角色写一条日终总结进期刊，并把当天消息压缩成一段写进 `profile.context`；
 - **角色工具集运行时解析**：每次唤醒前重新查 `ctx.get('tools')` 与可选的 `agentSoftware*` 服务，未安装的插件对应的工具不会进入子代理的 allow 列表，且不缓存；
-- 面板数据：角色列表、状态、最近唤醒、每日预算（只记录不限制）。
+- 面板数据：角色列表、状态、最近唤醒、每日预算（只记录不限制）；
+- **P1 起步工具**：`hire_role` / `list_templates`，让人类主会话在没有 HR 插件的 P1 也能创建第一个角色。
 
 ## 服务契约（SPEC-P1 §2.3）
 
@@ -36,6 +37,27 @@ ctx.agentSoftwareRoles
 - `wake` 对 `resting` 抛 `E_ROLE_RESTING`、对 `offline` 抛 `E_ROLE_OFFLINE`、对已退休抛 `E_ROLE_RETIRED`、消息为空抛 `E_WAKE`；投递失败会把状态回滚为 `idle` 并抛出。
 - 投递路径依次是：在线会话 `agent.followup()` → 招聘方仍在线时 `subagents.sendMessage()`（树内冷启动）→ `agents.resume()`（插件自己持有句柄，retire/卸载时释放）。只等接收，不等结果。
 - `retire` 会释放工具限制、移除 session→role 映射、异步 dispose 激活与冷启动句柄。
+- `hire(..., { strictSession: true })` 供 `hire_role` 使用：会话建立失败时角色仍登记为 `offline`，但会抛出带错误码的异常（`E_HIRE_TIMEOUT` / `E_NO_SUBAGENTS` / `E_NO_PARENT` / `E_SESSION_START`），而不是只返回 `warning`。
+
+## P1 起步工具（模型可调用）
+
+P1 没有 HR 插件（P2 才有），而 `hire()` 需要一个"招聘方 Agent"；如果没有任何模型可调用的入口，装好 P1 后模型无法创建第一个角色，`resolveCaller` 永远为空，talk/todo/note/time 全部 `E_NO_ROLE`。所以本包注册两个工具：
+
+| 工具 | 参数 | 返回 |
+| --- | --- | --- |
+| `hire_role` | `{ templateId, name?, modelProvider?, model? }` | `{ ok:true, roleId, name, template:{id,title,titleZh}, state, session:{id}\|null }` |
+| `list_templates` | `{}` | `{ ok:true, count, templates:[{ id, title, titleZh, group }] }`（不返回模板正文） |
+
+`hire_role` 的语义：
+
+- 人类主会话（`resolveCaller` 映射不到）可以调用；`hire_role` 会显式把该会话作为 `parent` 传给 `hire()`，保证常驻会话能建立；
+- **角色会话调用会被拒绝**：`resolveCaller` 能映射到角色时返回 `E_ROLE_CALLER`，避免角色自己扩编；
+- 错误码：`E_UNKNOWN_TEMPLATE`（模板不存在/为空）、`E_CONFIG`（model 与 modelProvider 未成对）、`E_HIRE_TIMEOUT`（子代理会话发布超时）、`E_NO_SUBAGENTS`、`E_NO_PARENT`、`E_SESSION_START`、`E_HIRE`（兜底）；失败时带 `roleId` 说明角色已登记为 `offline`；
+- `list_templates` 只返回选择所需的四个字段，55 条一次给全。
+
+`tools` 服务缺失（纯服务端场景）时：不注册这两个工具，`agentSoftwareRoles` 服务照常提供，并打一条 warn。工具重名/注册失败也只 warn，不影响服务。
+
+**P2 交接**：`agent-software-tools-hr` 接管面向模型的招聘流程时，复用同一个 `hire()`（以及同一套错误码），本包这两个工具届时可删除或禁用；工具名需要保持全局唯一。
 
 ## 数据目录
 
@@ -55,14 +77,15 @@ journals/<date>/<roleId>.md  日终总结
 ## 面板与设置
 
 - 设置（`Config`）：子代理 provider、默认模型路由、每日预算（只记录）、日终摘要长度、招聘超时、是否自动日终总结。
-- 面板（`panel()`）：角色列表/状态/最近唤醒/预算/当前时钟。P1 不注册模型工具；Web 客户端渲染留给后续集成。
+- 面板（`panel()`）：角色列表/状态/最近唤醒/预算/当前时钟。除 `hire_role`/`list_templates` 外不注册模型工具；Web 客户端渲染留给后续集成。
 
 ## 集成注意
 
 - **加载顺序**：core → clock → roles。`roles` 只硬依赖 core；clock 缺失时仍可工作（只是没有班次事件与模拟时间），clock 晚到时通过 `ctx.inject(['companyClock'], ...)` 补订阅。
 - 工具插件（talk/todo/note/time/client）**不需要**提供 `agentSoftware*` 服务：roles 以"工具是否已在 `ctx.tools` 注册"为准；如果提供了同名服务，也会被视为已安装。推荐工具插件保持全局注册即可。
 - 角色子代理会保留 DSH 常规工具（read/write/bash 等），但公司工具被收窄到模板的 `defaultTools` ∩ 当前可用工具；`ui_operate` 之类不受影响。
-- 主会话调用角色工具时必须由工具插件先 `resolveCaller`，映射不到就返回 `E_NO_ROLE`；roles 不会把招聘方会话映射成角色。
+- 主会话调用角色工具时必须由工具插件先 `resolveCaller`，映射不到就返回 `E_NO_ROLE`；roles 不会把招聘方会话映射成角色。例外是 `hire_role`/`list_templates`：它们就是给主会话起步用的。
+- `tools` 服务在 profile 里必须可用，模型才能看到 `hire_role`；缺少 tools 时 roles 仍能作为纯服务被脚本调用。
 - 同一个 profile 只能有一个 `agentSoftwareRoles`。
 
 ## 测试
@@ -71,4 +94,4 @@ journals/<date>/<roleId>.md  日终总结
 node --test packages/agent-software-roles/test/*.test.mjs
 ```
 
-测试用真实 core store（临时目录）+ 假 agents/subagents/clock，不启动 DSH、不联网；至少覆盖"subagents 缺失时降级"和"投递失败回滚"两条错误路径。
+测试用真实 core store（临时目录）+ 假 agents/subagents/clock，不启动 DSH、不联网；覆盖招聘/唤醒/降级/回滚，以及 `hire_role` 成功、未知模板、角色自我招聘拒绝、`E_HIRE_TIMEOUT`、tools 缺失降级、`list_templates` 字段裁剪。

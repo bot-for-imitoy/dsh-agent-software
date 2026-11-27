@@ -13,6 +13,7 @@ import path from 'node:path'
 import { createStore } from '../../agent-software-core/lib/store.js'
 import { readConfig } from '../lib/config.js'
 import { createRolesService } from '../lib/roles.js'
+import { registerRoleTools } from '../lib/tools.js'
 
 /** Simulated date used by the fake clock. */
 export const TODAY = '2026-01-05'
@@ -244,6 +245,9 @@ export function createHarness(options = {}) {
 
   const settings = options.settings ?? readConfig(options.config ?? {})
   const service = createRolesService({ ctx, settings, store, logger: ctx.logger })
+  const toolsRegistration = options.withRoleTools === false
+    ? { registered: [], reason: 'skipped' }
+    : registerRoleTools({ ctx, service, store, logger: ctx.logger, hireTimeoutMs: settings.hireTimeoutMs })
 
   return {
     dir,
@@ -260,7 +264,10 @@ export function createHarness(options = {}) {
     resumed,
     service,
     settings,
+    toolsRegistration,
     template: TEMPLATES[0],
+    /** Look up one registered tool definition. */
+    tool: name => tools.get(name),
     registerTool(name) {
       tools.set(name, { name, description: name, parameters: {} })
     },

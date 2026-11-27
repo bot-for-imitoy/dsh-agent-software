@@ -42,6 +42,7 @@ const PACKAGES = [
 
 /** Tools the P1 packages must register, by owning package. */
 const EXPECTED_TOOLS = {
+  'agent-software-roles': ['hire_role', 'list_templates'],
   'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
   'agent-software-tools-client': ['talk_to_client'],
   'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
@@ -106,7 +107,14 @@ function makeHost(dataDir) {
     subagents: {
       async startActivation(options) {
         calls.push({ kind: 'subagents.startActivation', options })
-        return { agent: { id: `fake-${calls.length}` }, dispose() {} }
+        const childId = `fake-child-${calls.length}`
+        return {
+          childId,
+          agent: { id: childId },
+          messageId: `fake-message-${calls.length}`,
+          result: Promise.resolve({ stopReason: 'completed' }),
+          dispose() {},
+        }
       },
     },
   }
@@ -230,6 +238,17 @@ test('tools refuse calls without a role identity', async t => {
     return tool.execute(args, { agent: { id: 'unmapped-agent' } })
   }
 
+  // P1 bootstrap: an unmapped human session may inspect templates and attempt
+  // a hire; it is the only model-facing way to create the first role.
+  const templates = await call('list_templates')
+  assert.equal(templates.ok, true)
+  assert.equal(templates.count, 55)
+  assert.ok(templates.templates.every(template => Object.keys(template).length === 4))
+
+  const unknownHire = await call('hire_role', { templateId: 'no-such-template' })
+  assert.equal(unknownHire.ok, false)
+  assert.equal(unknownHire.code, 'E_UNKNOWN_TEMPLATE')
+
   const talk = await call('talk', { to: 'CEO', message: 'hi' })
   assert.equal(talk.ok, false)
   assert.equal(talk.code, 'E_NO_ROLE')
@@ -248,6 +267,33 @@ test('tools refuse calls without a role identity', async t => {
   assert.ok(time.now)
 })
 
+test('the human session can hire the first role and the role cannot self-hire', async t => {
+  const { host, ctx, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const roles = ctx.get('agentSoftwareRoles')
+  const hire = await host.tools.get('hire_role').execute(
+    { templateId: 'architect', name: 'Ada' },
+    { agent: { id: 'human-root' } },
+  )
+  assert.equal(hire.ok, true, JSON.stringify(hire))
+  assert.equal(hire.roleId, 'ada')
+  assert.equal(hire.state, 'idle')
+  assert.equal(hire.template.id, 'architect')
+  assert.match(hire.session.id, /^fake-child-/)
+  assert.equal(roles.resolveCaller(hire.session.id), 'ada', 'the new session must map to the new role')
+
+  const denied = await host.tools.get('hire_role').execute(
+    { templateId: 'tester', name: 'Eve' },
+    { agent: { id: hire.session.id } },
+  )
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'E_ROLE_CALLER')
+  assert.equal(roles.list().length, 1, 'a refused hire must not add a role')
+})
+
 test('a minimal profile without core still activates the tool plugins', async t => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'agent-software-bare-'))
   t.after(() => {
@@ -261,9 +307,10 @@ test('a minimal profile without core still activates the tool plugins', async t 
   for (const mod of mods.filter(m => m.name.startsWith('agent-software-tools-'))) ctx.plugin(mod, {})
   await settle(ctx)
 
-  assert.equal(host.tools.size, Object.values(EXPECTED_TOOLS)
-    .filter((_, index) => Object.keys(EXPECTED_TOOLS)[index].startsWith('agent-software-tools-'))
-    .flat().length)
+  const toolOnlyCount = Object.entries(EXPECTED_TOOLS)
+    .filter(([pkg]) => pkg.startsWith('agent-software-tools-'))
+    .reduce((count, [, names]) => count + names.length, 0)
+  assert.equal(host.tools.size, toolOnlyCount)
 
   const talk = await host.tools.get('talk').execute({ to: 'CEO', message: 'hi' }, { agent: { id: 'x' } })
   assert.equal(talk.ok, false)

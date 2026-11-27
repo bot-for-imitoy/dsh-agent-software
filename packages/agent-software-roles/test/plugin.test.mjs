@@ -62,6 +62,31 @@ test('apply provides agentSoftwareRoles even without a clock', () => {
   assert.deepEqual(service.list(), [])
   assert.equal(ctx.tools, undefined)
   assert.equal(ctx.effects.length >= 1, true)
+  assert.ok(
+    ctx.logs.some(entry => entry.level === 'warn' && /tools 服务不可用/.test(entry.message)),
+    'a profile without tools must warn about the unregistered bootstrap tools',
+  )
+})
+
+test('apply registers hire_role and list_templates when tools is present', () => {
+  const registered = new Map()
+  const tools = {
+    register(definition) {
+      registered.set(definition.name, definition)
+      return () => registered.delete(definition.name)
+    },
+    get: name => registered.get(name),
+    definitions: () => [...registered.values()],
+  }
+  const ctx = fakeContext({ services: { agentSoftwareStore: fakeStore(), tools } })
+  apply(ctx, {})
+  assert.ok(ctx.provided.get('agentSoftwareRoles'))
+  assert.deepEqual([...registered.keys()].sort(), ['hire_role', 'list_templates'])
+  assert.equal(typeof registered.get('hire_role').execute, 'function')
+  const schema = registered.get('hire_role').parameters
+  assert.equal(schema.type, 'object')
+  assert.deepEqual(Object.keys(schema.properties).sort(), ['model', 'modelProvider', 'name', 'templateId'])
+  assert.deepEqual(schema.required, ['templateId'])
 })
 
 test('a missing store fails clearly', () => {

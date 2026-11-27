@@ -306,7 +306,7 @@ export function createRolesService(options) {
         promise,
         new Promise((resolve, reject) => {
           timer = setTimeout(
-            () => reject(new AgentSoftwareError('E_SESSION_START', `角色 ${label} 的子代理会话在 ${timeoutMs}ms 内没有发布完成。`)),
+            () => reject(new AgentSoftwareError('E_HIRE_TIMEOUT', `角色 ${label} 的子代理会话在 ${timeoutMs}ms 内没有发布完成。`, { details: { roleId: label, timeoutMs } })),
             timeoutMs,
           )
         }),
@@ -323,8 +323,8 @@ export function createRolesService(options) {
    * @param {object} input.role role profile
    * @param {object} input.template template
    * @param {object | undefined} input.parent parent agent
-   * @returns {Promise<{ sessionId: string, activation: object }>} session
-   * @throws {AgentSoftwareError} `E_NO_SUBAGENTS`, `E_NO_PARENT`, `E_SESSION_START`
+   * @returns {Promise<{ sessionId: string, activation: object, parentId: string | null }>} session
+   * @throws {AgentSoftwareError} `E_NO_SUBAGENTS`, `E_NO_PARENT`, `E_HIRE_TIMEOUT`, `E_SESSION_START`
    */
   async function startSession({ role, template, parent }) {
     const subagents = ctx.get('subagents')
@@ -371,6 +371,15 @@ export function createRolesService(options) {
       throw new AgentSoftwareError('E_SESSION_START', `无法为角色 ${role.id} 创建子代理会话：${messageOf(error)}`, { cause: error })
     }
 
+    const childId = activation?.childId
+    if (typeof childId !== 'string' || childId === '') {
+      throw new AgentSoftwareError(
+        'E_SESSION_START',
+        `子代理 provider「${settings.subagentProvider}」没有返回 childId：无法登记常驻会话（返回 ${JSON.stringify(activation?.childId ?? null)}）。`,
+        { details: { roleId: role.id } },
+      )
+    }
+
     activations.set(role.id, activation)
     const parentId = typeof resolvedParent.id === 'string' ? resolvedParent.id : null
     if (activation.result !== undefined && typeof activation.result.then === 'function') {
@@ -382,7 +391,7 @@ export function createRolesService(options) {
         error => logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的激活失败：${messageOf(error)}`, error),
       )
     }
-    return { sessionId: String(activation.childId), activation, parentId }
+    return { sessionId: childId, activation, parentId }
   }
 
   /**
@@ -411,7 +420,12 @@ export function createRolesService(options) {
    * Hire one role.
    *
    * @param {string} templateId template id
-   * @param {{ name?: string, model?: string, modelProvider?: string, parent?: object }} [hireOptions] hire options
+   * @param {{
+   *   name?: string, model?: string, modelProvider?: string, parent?: object,
+   *   strictSession?: boolean,
+   * }} [hireOptions] hire options; `strictSession` makes a failed session throw a
+   *   coded error (after registering the role as offline) instead of returning a
+   *   `warning`. `hire_role` uses it so the model sees E_HIRE_TIMEOUT/E_NO_SUBAGENTS.
    * @returns {Promise<object>} the new role (may carry `warning` when the session could not start)
    */
   async function hire(templateId, hireOptions = {}) {
@@ -423,6 +437,7 @@ export function createRolesService(options) {
       )
     }
 
+    const strictSession = hireOptions.strictSession === true
     const taken = new Set(store.list('roles'))
     const name = String(hireOptions.name ?? '').trim() || template.titleZh || template.title
     const roleId = uniqueRoleId(template.id, name, taken)
@@ -479,6 +494,14 @@ export function createRolesService(options) {
       warning = messageOf(error)
       patchState(roleId, { state: 'offline', sessionId: null })
       logger.warn?.(`[agent-software-roles] 角色 ${roleId} 已登记但会话未建立：${warning}`, error)
+      if (strictSession) {
+        const code = error instanceof AgentSoftwareError ? error.code : 'E_SESSION_START'
+        throw new AgentSoftwareError(
+          code,
+          `角色 ${roleId} 已登记为 offline，但常驻会话未建立：${warning}`,
+          { cause: error, details: { roleId, name, templateId: template.id } },
+        )
+      }
     }
 
     const role = get(roleId)

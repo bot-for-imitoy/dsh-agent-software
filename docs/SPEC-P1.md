@@ -157,6 +157,8 @@ roles/<roleId>/rest.json         tools-time 的休息记录（最近 50 条）
 
 | 插件 | 工具 | 参数 | 说明 |
 | --- | --- | --- | --- |
+| roles | `hire_role` | `{ templateId, name?, modelProvider?, model? }` | P1 起步招聘：主会话可调用，角色会话返回 `E_ROLE_CALLER`；P2 由 tools-hr 接管 |
+| roles | `list_templates` | `{}` | 55 个模板的 `{ id, title, titleZh, group }`（不返回正文） |
 | tools-talk | `talk` | `{ to, message }` | 给另一个角色投递消息，立即返回 |
 | tools-talk | `talk_group` | `{ group, message }` | 群发 |
 | tools-talk | `list_roles` | `{}` | 角色名 + 岗位 + 状态 |
@@ -165,7 +167,7 @@ roles/<roleId>/rest.json         tools-time 的休息记录（最近 50 条）
 | tools-note | `note_write` / `note_read` / `note_list` / `note_search` | 见 README | Markdown |
 | tools-time | `get_time` / `take_rest` / `set_reminder` | 见 README | 走 clock |
 
-调用身份：工具的 `ctx` 里带角色身份（roles 注入），工具必须拒绝"没有角色身份"的调用（返回 `{ ok:false, code:'E_NO_ROLE' }`），避免主会话误用。
+调用身份：除 roles 的 `hire_role` / `list_templates` 外，工具的 `ctx` 里带角色身份（roles 注入），工具必须拒绝“没有角色身份”的调用（返回 `{ ok:false, code:'E_NO_ROLE' }`），避免主会话误用。`hire_role` 是 P1 的起步入口，允许人类主会话调用；若 `resolveCaller` 能映射到角色则返回 `E_ROLE_CALLER`（角色不能自我扩编），失败时按 `E_UNKNOWN_TEMPLATE` / `E_CONFIG` / `E_HIRE_TIMEOUT` / `E_NO_SUBAGENTS` / `E_NO_PARENT` / `E_SESSION_START` / `E_HIRE` 返回。P2 的 `agent-software-tools-hr` 接管招聘流程时复用同一个 `hire()`。
 
 ## 5. 验收（每个包都要过）
 
