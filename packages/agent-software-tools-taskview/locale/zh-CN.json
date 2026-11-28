@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "公司任务视图",
+    "description": "公司级只读视图：company_overview、company_roster、company_todos、company_tasks。人类主会话和角色会话都能调用（解决 P1 的 E_NO_ROLE 限制），且保证不写任何数据。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "company_overview": "一屏公司健康度：角色、待办、任务和最近唤醒。",
+    "company_roster": "只读花名册，带每人的待办/任务计数。",
+    "company_todos": "跨角色待办看板，逾期优先。",
+    "company_tasks": "跨角色任务看板，最近更新优先。"
+  },
+  "errors": {
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_ROLE_NOT_FOUND": "没有这个角色。",
+    "E_STORE": "公司视图读取失败。"
+  }
+}

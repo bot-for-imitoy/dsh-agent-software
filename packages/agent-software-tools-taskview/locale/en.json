@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "Company task view",
+    "description": "Read-only company views: company_overview, company_roster, company_todos and company_tasks. Callable by the human main session as well as by roles (fixing the P1 E_NO_ROLE gap) and guaranteed not to write any data.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "company_overview": "One-screen company health: roles, todos, tasks and recent wakes.",
+    "company_roster": "Read-only roster with per-role todo/task counts.",
+    "company_todos": "Cross-role todo board, overdue first.",
+    "company_tasks": "Cross-role task board, newest first."
+  },
+  "errors": {
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_ROLE_NOT_FOUND": "No such role.",
+    "E_STORE": "The company view could not be read."
+  }
+}

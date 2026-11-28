@@ -1,0 +1,7 @@
+- insert:
+    - id: agent-software-tools-taskview
+      name: agent-software-tools-taskview
+      config:
+        maxRows: 500
+        includeRetired: false
+        todoPreviewChars: 200
