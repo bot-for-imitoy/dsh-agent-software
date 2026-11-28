@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "title": "Company HR tools",
+    "description": "Recruitment, dismissal, roster and job templates for the simulated company: hire_role, fire_role, list_roster and list_job_templates. Hiring reuses agentSoftwareRoles.hire(); firing reuses retire() and then archives the employee, writes a journal entry and audits hr/roster.jsonl.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "hire_role": "Hire a role from a job template (human main session only by default).",
+    "fire_role": "Dismiss a role: retire its session, archive the record, optionally purge the directory.",
+    "list_roster": "Read-only company roster with states, sessions, skills and current task.",
+    "list_job_templates": "List the 55 job templates, filterable by group or keyword."
+  },
+  "errors": {
+    "E_NO_ROLE": "The roles service is unavailable.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_UNKNOWN_TEMPLATE": "No such job template.",
+    "E_ROLE_CALLER": "A role session cannot hire new roles.",
+    "E_FORBIDDEN": "This role may not manage the company.",
+    "E_SELF": "A role cannot dismiss itself.",
+    "E_PROTECTED": "This job template is protected from dismissal.",
+    "E_ROLE_NOT_FOUND": "No such role.",
+    "E_ROLE_RETIRED": "The role has already left the company.",
+    "E_HIRE": "Hiring failed.",
+    "E_FIRE": "Dismissal failed.",
+    "E_CONFIG": "Invalid hiring configuration.",
+    "E_HIRE_TIMEOUT": "The role session did not start in time.",
+    "E_NO_SUBAGENTS": "The subagents service is unavailable.",
+    "E_NO_PARENT": "No hiring parent agent could be resolved.",
+    "E_SESSION_START": "The role session could not be created.",
+    "E_STORE": "The roster or archive could not be read or written."
+  }
+}

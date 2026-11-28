@@ -1,0 +1,33 @@
+{
+  "meta": {
+    "title": "公司人事工具",
+    "description": "模拟公司的招聘、解雇、花名册与岗位模板：hire_role、fire_role、list_roster、list_job_templates。招聘复用 agentSoftwareRoles.hire()，解雇复用 retire() 并归档员工、写离职期刊、记 hr/roster.jsonl 审计。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "hire_role": "按岗位模板招聘一个角色（默认只有人类主会话能调用）。",
+    "fire_role": "解雇角色：释放常驻会话、归档档案、可选清理角色目录。",
+    "list_roster": "只读花名册：状态、会话、技能、当前任务。",
+    "list_job_templates": "列出 55 个岗位模板，可按分组/关键词过滤。"
+  },
+  "errors": {
+    "E_NO_ROLE": "roles 服务不可用。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_UNKNOWN_TEMPLATE": "没有这个岗位模板。",
+    "E_ROLE_CALLER": "角色会话不能招聘新角色。",
+    "E_FORBIDDEN": "这个角色无权管理公司。",
+    "E_SELF": "角色不能解雇自己。",
+    "E_PROTECTED": "该岗位模板受保护，不能解雇。",
+    "E_ROLE_NOT_FOUND": "没有这个角色。",
+    "E_ROLE_RETIRED": "该角色已经离职。",
+    "E_HIRE": "招聘失败。",
+    "E_FIRE": "解雇失败。",
+    "E_CONFIG": "招聘配置不合法。",
+    "E_HIRE_TIMEOUT": "角色会话未在超时前建立。",
+    "E_NO_SUBAGENTS": "subagents 服务不可用。",
+    "E_NO_PARENT": "找不到招聘方 Agent。",
+    "E_SESSION_START": "无法创建角色会话。",
+    "E_STORE": "花名册/档案读写失败。"
+  }
+}

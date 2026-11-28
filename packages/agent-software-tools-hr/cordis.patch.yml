@@ -1,0 +1,11 @@
+- insert:
+    - id: agent-software-tools-hr
+      name: agent-software-tools-hr
+      config:
+        recruiterTemplates: []
+        protectedTemplates:
+          - CEO
+        archiveRetired: true
+        purgeOnFire: false
+        includeRetired: false
+        maxReasonChars: 1000
