@@ -1,0 +1,13 @@
+- insert:
+    - id: agent-software-tools-memory
+      name: agent-software-tools-memory
+      config:
+        maxEntries: 2000
+        maxTextChars: 4000
+        maxTags: 20
+        maxKeys: 32
+        defaultRecallLimit: 10
+        maxRecallLimit: 50
+        maxExportEntries: 5000
+        exportDir: exports/memory
+        dedupeWindowMs: 60000

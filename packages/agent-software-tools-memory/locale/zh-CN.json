@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "title": "公司长期记忆",
+    "description": "按角色隔离的长期记忆：remember、recall、memory_list、memory_export、forget。记忆存在 roles/<roleId>/memory.jsonl；recall 用内存关键词倒排索引（英文单词 + 中文二字词），删除和导出都是原子重写。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "remember": "给当前角色追加一条长期记忆。",
+    "recall": "按关键词检索当前角色的记忆。",
+    "memory_list": "按时间倒序列出当前角色的记忆。",
+    "memory_export": "把记忆导出为 json/jsonl/markdown（数据目录内）。",
+    "forget": "原子删除一条记忆。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_TOO_LARGE": "记忆正文超过 maxTextChars 上限。",
+    "E_MEMORY_LIMIT": "该角色记忆数量已达 maxEntries 上限。",
+    "E_NO_MEMORY": "找不到这条记忆。",
+    "E_ROLE_RETIRED": "该角色已经离职。",
+    "E_STORE": "记忆文件读写失败。",
+    "E_PATH": "导出路径越出数据目录。"
+  }
+}

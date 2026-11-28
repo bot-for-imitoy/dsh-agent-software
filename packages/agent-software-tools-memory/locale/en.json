@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "title": "Company long-term memory",
+    "description": "Per-role long-term memory: remember, recall, memory_list, memory_export and forget. Entries live in roles/<roleId>/memory.jsonl; recall uses an in-memory keyword inverted index (ASCII words + CJK bigrams); deletes and exports are atomic rewrites.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "remember": "Append one memory for the current role.",
+    "recall": "Search the current role's memories by keyword.",
+    "memory_list": "List the current role's memories, newest first.",
+    "memory_export": "Export memories to json/jsonl/markdown inside the data directory.",
+    "forget": "Delete one memory atomically."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_TOO_LARGE": "The memory text exceeds maxTextChars.",
+    "E_MEMORY_LIMIT": "The role reached maxEntries.",
+    "E_NO_MEMORY": "No such memory.",
+    "E_ROLE_RETIRED": "The role has left the company.",
+    "E_STORE": "The memory file could not be read or written.",
+    "E_PATH": "The export path escapes the data directory."
+  }
+}
