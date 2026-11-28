@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "Company skill library",
+    "description": "SKILL.md files under <data root>/skills/<id>/: skill_write, skill_read, skill_list, skill_search, skill_attach and skill_detach. Attach merges the skill id into the role profile's skills array. Ids, symlinks and paths are contained under the data directory.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "skill_write": "Create or overwrite one SKILL.md.",
+    "skill_read": "Read one skill in full.",
+    "skill_list": "List skills, optionally filtered by tag/prefix/attachment.",
+    "skill_search": "Search skill names, descriptions, tags and bodies.",
+    "skill_attach": "Attach a skill to a role profile.",
+    "skill_detach": "Remove a skill from a role profile."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_SKILL_EXISTS": "That skill id already exists.",
+    "E_NO_SKILL": "No such skill.",
+    "E_SKILL_LIMIT": "The skill library is full.",
+    "E_TOO_LARGE": "The SKILL.md body is too large.",
+    "E_CORRUPT_SKILL": "The SKILL.md frontmatter is invalid.",
+    "E_FORBIDDEN": "The caller may not modify this role's skills.",
+    "E_PATH": "The path escapes the skill library.",
+    "E_ROLE_NOT_FOUND": "No such role.",
+    "E_ROLE_RETIRED": "The role has left the company.",
+    "E_STORE": "The skill could not be read or written."
+  }
+}

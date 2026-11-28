@@ -1,0 +1,35 @@
+{
+  "name": "agent-software-tools-skill",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: the company skill library — SKILL.md files under the data root, with skill_write/skill_read/skill_list/skill_search and attaching skills to role profiles.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "company",
+    "skill",
+    "skill.md"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

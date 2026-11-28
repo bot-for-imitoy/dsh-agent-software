@@ -1,0 +1,10 @@
+- insert:
+    - id: agent-software-tools-skill
+      name: agent-software-tools-skill
+      config:
+        maxSkillBytes: 65536
+        maxSkills: 500
+        searchSnippetRadius: 60
+        maxIdChars: 64
+        managerTemplates: []
+        allowSelfAttach: false

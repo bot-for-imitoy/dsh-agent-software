@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "公司技能库",
+    "description": "技能存在 <数据目录>/skills/<id>/SKILL.md：skill_write、skill_read、skill_list、skill_search、skill_attach、skill_detach。挂载会把技能 id 合并进角色 profile.skills；id、符号链接和路径都被限制在数据目录内。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "skill_write": "新建或覆盖一条 SKILL.md。",
+    "skill_read": "读取一条技能的完整内容。",
+    "skill_list": "列出技能，可按标签/前缀/是否挂载过滤。",
+    "skill_search": "搜索技能名、说明、标签和正文。",
+    "skill_attach": "把技能挂到角色档案上。",
+    "skill_detach": "从角色档案上摘掉技能。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_SKILL_EXISTS": "该技能 id 已存在。",
+    "E_NO_SKILL": "找不到这条技能。",
+    "E_SKILL_LIMIT": "技能库已满。",
+    "E_TOO_LARGE": "SKILL.md 正文超过上限。",
+    "E_CORRUPT_SKILL": "SKILL.md frontmatter 无效。",
+    "E_FORBIDDEN": "调用方无权修改该角色的技能。",
+    "E_PATH": "路径越出技能库。",
+    "E_ROLE_NOT_FOUND": "没有这个角色。",
+    "E_ROLE_RETIRED": "该角色已经离职。",
+    "E_STORE": "技能读写失败。"
+  }
+}
