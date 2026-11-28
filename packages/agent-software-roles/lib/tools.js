@@ -105,10 +105,17 @@ export async function hireRole(args = {}, exec, env) {
     callerRole = undefined
   }
   if (callerRole !== undefined) {
-    return failure(
-      'E_ROLE_CALLER',
-      `角色 ${callerRole} 不能招聘新角色；P1 由人类主会话调用 hire_role，P2 由 HR 工具负责扩编。`,
-    )
+    // P2: when the HR package is mounted it owns the recruitment policy. Ask it
+    // whether this role's template is an allowed recruiter; without HR the P1
+    // behaviour (roles never hire) is unchanged.
+    const hr = env.ctx?.get?.('agentSoftwareHr')
+    const allowed = typeof hr?.canRecruit === 'function' && hr.canRecruit(callerRole) === true
+    if (!allowed) {
+      return failure(
+        'E_ROLE_CALLER',
+        `角色 ${callerRole} 不能招聘新角色；公司扩编只能由人类主会话执行（或把岗位模板加入 HR 的 recruiterTemplates）。`,
+      )
+    }
   }
 
   const templateId = String(args?.templateId ?? '').trim()

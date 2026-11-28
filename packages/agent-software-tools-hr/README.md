@@ -15,7 +15,7 @@
 
 失败统一 `{ ok:false, code, error }`。
 
-`hire_role` 与 P1 `agent-software-roles` 自带的起步工具同名：本包在注册前检查 `ctx.tools.get('hire_role')`，已存在就跳过并记日志（复用同一个 `hire()`），所以一个 profile 里不会出现两个同名工具。P1 roles 包存在时，实际生效的是 roles 的 `hire_role`；HR 仍提供 `fire_role` / `list_roster` / `list_job_templates`。
+`hire_role` 与 P1 `agent-software-roles` 自带的起步工具同名：本包在注册前检查 `ctx.tools.get('hire_role')`，已存在就跳过并记日志（复用同一个 `hire()`），所以一个 profile 里不会出现两个同名工具。P1 roles 包存在时，实际生效的是 roles 的 `hire_role`；它会在拒绝角色调用前询问本包提供的 `agentSoftwareHr.canRecruit(roleId)`，所以 `recruiterTemplates` 在完整 profile 里同样生效（没装 HR 时仍是 P1 行为：角色一律不能招聘）。HR 仍提供 `fire_role` / `list_roster` / `list_job_templates`。
 
 ## 权限
 
@@ -60,7 +60,7 @@
 
 ## 可选服务 `agentSoftwareHr`
 
-`ctx.provide('agentSoftwareHr', { plugin, tools, roster(args), templates(args), history({limit}), panel() })`：roles 插件解析角色工具集时探测它；面板/脚本可以不经过模型工具读花名册和审计。store/roles 缺失时对应方法返回 `{ ok:false, code }`，不抛错。
+`ctx.provide('agentSoftwareHr', { plugin, tools, roster(args), templates(args), history({limit}), canRecruit(roleId), panel() })`：roles 插件解析角色工具集时探测它，P1 的 `hire_role` 也用 `canRecruit()` 判断角色招聘权限；面板/脚本可以不经过模型工具读花名册和审计。store/roles 缺失时对应方法返回 `{ ok:false, code }`，不抛错。
 
 ## 降级
 

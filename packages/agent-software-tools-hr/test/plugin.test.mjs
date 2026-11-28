@@ -90,6 +90,22 @@ describe('plugin', () => {
     assert.equal(panel.ok, true)
     assert.equal(panel.count, 1)
     assert.deepEqual(panel.protectedTemplates, ['CEO'])
+    assert.equal(services.agentSoftwareHr.canRecruit('ada'), false, 'ada is not a configured recruiter')
+  })
+
+  it('reports recruiter templates through canRecruit for the roles bootstrap tool', t => {
+    if (plugin === undefined) return t.skip(skipMessage)
+    const store = createFakeStore()
+    t.after(() => store.dispose())
+    const services = {
+      agentSoftwareStore: store,
+      agentSoftwareRoles: createFakeRoles({ store, roles: [makeRole()] }),
+    }
+    const ctx = pluginContext(services)
+    plugin.apply(ctx, { recruiterTemplates: ['architect'] })
+    assert.equal(services.agentSoftwareHr.canRecruit('ada'), true)
+    assert.equal(services.agentSoftwareHr.canRecruit('nobody'), false)
+    assert.equal(services.agentSoftwareHr.canRecruit(''), false)
   })
 
   it('skips hire_role when the P1 roles bootstrap already owns it', t => {

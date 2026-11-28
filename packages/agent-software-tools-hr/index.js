@@ -82,6 +82,21 @@ export function apply(ctx, config) {
     templates(args = {}) {
       return listJobTemplates(args, env)
     },
+    /** Whether one role's template is allowed to recruit/dismiss (used by the
+     * roles bootstrap tool when HR is installed). */
+    canRecruit(roleId) {
+      if (typeof roleId !== 'string' || roleId === '') return false
+      const currentRoles = ctx.get('agentSoftwareRoles')
+      let role
+      try {
+        role = currentRoles?.get?.(roleId)
+      } catch {
+        role = undefined
+      }
+      if (role === undefined || role === null || role.retired === true) return false
+      const allowed = Array.isArray(config.recruiterTemplates) ? config.recruiterTemplates : []
+      return allowed.includes(String(role.templateId ?? ''))
+    },
     history({ limit = 50 } = {}) {
       const currentStore = ctx.get('agentSoftwareStore')
       if (currentStore === undefined || currentStore === null) {
