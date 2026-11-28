@@ -60,7 +60,7 @@
 
 ## 可选服务 `agentSoftwareHr`
 
-`ctx.provide('agentSoftwareHr', { plugin, tools, roster(args), templates(args), history({limit}), canRecruit(roleId), panel() })`：roles 插件解析角色工具集时探测它，P1 的 `hire_role` 也用 `canRecruit()` 判断角色招聘权限；面板/脚本可以不经过模型工具读花名册和审计。store/roles 缺失时对应方法返回 `{ ok:false, code }`，不抛错。
+`ctx.provide('agentSoftwareHr', { plugin, tools, roster(args) /* Promise */, templates(args) /* Promise */, history({limit}), canRecruit(roleId), panel() })`：roles 插件解析角色工具集时探测它，P1 的 `hire_role` 也用 `canRecruit()` 判断角色招聘权限；面板/脚本可以 `await agentSoftwareHr.roster(args)` / `await agentSoftwareHr.templates(args)` 读花名册和岗位模板，而不经过模型工具；`history()` / `canRecruit()` / `panel()` 是同步的。store/roles 缺失时对应方法返回 `{ ok:false, code }`，不抛错。
 
 ## 降级
 
