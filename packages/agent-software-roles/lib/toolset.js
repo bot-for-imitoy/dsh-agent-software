@@ -20,10 +20,15 @@
  */
 
 /**
- * P1 tool providers. `service` is optional on the provider side; `tools` are
- * the names from docs/SPEC-P1.md section 4.
+ * Tool providers. `service` is optional on the provider side; `tools` are the
+ * names from docs/SPEC-P1.md section 4 and the P2 packages.
  *
- * @type {{ service: string, plugin: string, tools: string[] }[]}
+ * `always: true` marks P2 capabilities that did not exist when the 55 role
+ * templates were written: a role sees them whenever the plugin is installed,
+ * even though its template's `defaultTools` only lists P1 names. P1 providers
+ * keep the template-tendency behaviour.
+ *
+ * @type {{ service: string, plugin: string, tools: string[], always?: boolean }[]}
  */
 export const TOOL_PROVIDERS = [
   { service: 'agentSoftwareTalk', plugin: 'agent-software-tools-talk', tools: ['talk', 'talk_group', 'list_roles'] },
@@ -31,6 +36,36 @@ export const TOOL_PROVIDERS = [
   { service: 'agentSoftwareTodo', plugin: 'agent-software-tools-todo', tools: ['todo_add', 'todo_list', 'todo_update', 'todo_delete'] },
   { service: 'agentSoftwareNote', plugin: 'agent-software-tools-note', tools: ['note_write', 'note_read', 'note_list', 'note_search'] },
   { service: 'agentSoftwareTime', plugin: 'agent-software-tools-time', tools: ['get_time', 'take_rest', 'set_reminder'] },
+  {
+    service: 'agentSoftwareHr',
+    plugin: 'agent-software-tools-hr',
+    tools: ['hire_role', 'fire_role', 'list_roster', 'list_job_templates'],
+    always: true,
+  },
+  {
+    service: 'agentSoftwareEmail',
+    plugin: 'agent-software-tools-email',
+    tools: ['send_email', 'list_email', 'read_email', 'fetch_email'],
+    always: true,
+  },
+  {
+    service: 'agentSoftwareSkill',
+    plugin: 'agent-software-tools-skill',
+    tools: ['skill_write', 'skill_read', 'skill_list', 'skill_search', 'skill_attach', 'skill_detach'],
+    always: true,
+  },
+  {
+    service: 'agentSoftwareTaskview',
+    plugin: 'agent-software-tools-taskview',
+    tools: ['company_overview', 'company_roster', 'company_todos', 'company_tasks'],
+    always: true,
+  },
+  {
+    service: 'agentSoftwareMemory',
+    plugin: 'agent-software-tools-memory',
+    tools: ['remember', 'recall', 'memory_list', 'memory_export', 'forget'],
+    always: true,
+  },
 ]
 
 /** Every company tool name the role restriction knows about. */
@@ -67,8 +102,9 @@ export function resolveRoleTools(ctx, role) {
         continue
       }
       providerUsed = true
-      // An empty tendency means "everything this provider offers".
-      if (wanted.length === 0 || wanted.includes(name)) available.push(name)
+      // An empty tendency means "everything this provider offers"; P2
+      // providers marked `always` are visible regardless of the template.
+      if (wanted.length === 0 || wanted.includes(name) || provider.always === true) available.push(name)
     }
     if (providerUsed) providers.push(provider.service)
   }
