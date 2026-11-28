@@ -1,0 +1,36 @@
+{
+  "meta": {
+    "title": "公司邮箱",
+    "description": "按角色隔离的公司邮箱：send_email、list_email、read_email、fetch_email。邮件先原子落盘到 mail/outbox.jsonl 和每个地址的 mail/inbox/*.jsonl；SMTP/IMAP 只是可选适配器，且只读本插件自己的配置。没有外部邮件服务时降级为本地文件并明确提示。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "send_email": "以当前角色发邮件：先本地投递，外部收件人再尝试 SMTP。",
+    "list_email": "列出当前角色的收件箱或发件箱。",
+    "read_email": "按 id 读一封邮件并标记已读。",
+    "fetch_email": "把 IMAP 未读邮件导入当前角色的公司邮箱。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_BAD_ADDRESS": "邮箱地址格式无效。",
+    "E_UNKNOWN_RECIPIENT": "公司里没有使用该地址的角色。",
+    "E_EXTERNAL": "外发邮件被禁用。",
+    "E_RECIPIENT_LIMIT": "收件人太多。",
+    "E_TOO_LARGE": "正文超过 maxBodyChars 上限。",
+    "E_NO_EMAIL": "找不到这封邮件。",
+    "E_ROLE_RETIRED": "该角色已经离职。",
+    "E_STORE": "邮箱读写失败。",
+    "E_NO_SMTP": "未配置 SMTP，外部邮件只保存在本地。",
+    "E_NO_IMAP": "未配置 IMAP，只使用本地邮箱。",
+    "E_IMAP": "IMAP 同步失败。",
+    "E_NO_IMAP_PASSWORD": "IMAP 密码环境变量为空。",
+    "E_SMTP_CONNECT": "无法连接 SMTP 服务器。",
+    "E_SMTP_AUTH": "SMTP 认证失败。",
+    "E_SMTP_REJECTED": "SMTP 服务器拒绝了命令。",
+    "E_SMTP_PROTOCOL": "SMTP 响应格式异常。",
+    "E_SMTP": "SMTP 会话失败。",
+    "E_NO_SMTP_PASSWORD": "SMTP 密码环境变量为空。"
+  }
+}

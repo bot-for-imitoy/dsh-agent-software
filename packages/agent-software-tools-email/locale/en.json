@@ -1,0 +1,36 @@
+{
+  "meta": {
+    "title": "Company mailbox",
+    "description": "Role-scoped company email: send_email, list_email, read_email and fetch_email. Messages are durable in mail/outbox.jsonl and per-address mail/inbox/*.jsonl first; SMTP and IMAP are optional adapters configured only by this plugin. Without them the mailbox degrades to local files with an explicit notice.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "send_email": "Send an email as the current role; local delivery first, optional SMTP for external recipients.",
+    "list_email": "List the current role's inbox or outbox.",
+    "read_email": "Read one message by id and mark it read.",
+    "fetch_email": "Import unseen IMAP messages into the current role's company mailbox."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_BAD_ADDRESS": "Invalid email address.",
+    "E_UNKNOWN_RECIPIENT": "No company role uses that address.",
+    "E_EXTERNAL": "External mail is disabled.",
+    "E_RECIPIENT_LIMIT": "Too many recipients.",
+    "E_TOO_LARGE": "The body exceeds maxBodyChars.",
+    "E_NO_EMAIL": "No such message.",
+    "E_ROLE_RETIRED": "The role has left the company.",
+    "E_STORE": "The mailbox could not be read or written.",
+    "E_NO_SMTP": "SMTP is not configured; external mail stays local.",
+    "E_NO_IMAP": "IMAP is not configured; only the local mailbox is used.",
+    "E_IMAP": "IMAP synchronisation failed.",
+    "E_NO_IMAP_PASSWORD": "The IMAP password environment variable is empty.",
+    "E_SMTP_CONNECT": "Could not connect to the SMTP server.",
+    "E_SMTP_AUTH": "SMTP authentication failed.",
+    "E_SMTP_REJECTED": "The SMTP server rejected a command.",
+    "E_SMTP_PROTOCOL": "Unexpected SMTP response.",
+    "E_SMTP": "SMTP session failed.",
+    "E_NO_SMTP_PASSWORD": "The SMTP password environment variable is empty."
+  }
+}

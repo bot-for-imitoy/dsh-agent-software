@@ -1,0 +1,28 @@
+- insert:
+    - id: agent-software-tools-email
+      name: agent-software-tools-email
+      config:
+        companyDomain: agent-software.local
+        allowExternal: true
+        wakeRecipients: true
+        maxBodyChars: 20000
+        maxRecipients: 20
+        smtpHost: ''
+        smtpPort: 587
+        smtpSecure: false
+        smtpStartTls: true
+        smtpUser: ''
+        smtpPasswordEnv: AGENT_SOFTWARE_SMTP_PASSWORD
+        smtpFrom: ''
+        smtpTimeoutMs: 15000
+        smtpRelayInternal: false
+        imapHost: ''
+        imapPort: 993
+        imapSecure: true
+        imapUser: ''
+        imapPasswordEnv: AGENT_SOFTWARE_IMAP_PASSWORD
+        imapMailbox: INBOX
+        imapTimeoutMs: 15000
+        imapMaxMessages: 20
+        imapMarkSeen: true
+        wakeMaxChars: 800
