@@ -17,6 +17,7 @@
  *
  * @module agent-software-roles/delivery
  */
+import { randomUUID } from 'node:crypto'
 import { AgentSoftwareError, messageOf } from './errors.js'
 
 /**
@@ -51,6 +52,27 @@ export function createDelivery(options) {
   }
 
   /**
+   * Build one DSH-shaped user message for a wake.
+   *
+   * `agent.followup()` takes a *message*, not a bare `{ content }` envelope: the
+   * inbox inserts it verbatim and the Session persists it as a `user/message`
+   * event whose data must itself be an identified message (`id` non-empty,
+   * `role === 'user'`, `source.kind` non-empty, `content` an array). Omitting
+   * `id`/`role` produced events that failed Session validation on resume.
+   *
+   * @param {string} text wake text
+   * @returns {{ id: string, role: 'user', content: object[], source: { kind: string } }} message
+   */
+  function userMessage(text) {
+    return {
+      id: `msg-${randomUUID()}`,
+      role: 'user',
+      content: content(text),
+      source: { kind: 'agent-software-roles' },
+    }
+  }
+
+  /**
    * Follow up one live agent.
    *
    * @param {object} agent live agent
@@ -61,7 +83,7 @@ export function createDelivery(options) {
     if (typeof agent.followup !== 'function') {
       throw new AgentSoftwareError('E_SESSION_OFFLINE', `角色会话 ${agent.id} 没有 followup 方法，无法唤醒。`)
     }
-    await agent.followup({ content: content(text), source: { kind: 'agent-software-roles' } })
+    await agent.followup(userMessage(text))
   }
 
   const delivery = {

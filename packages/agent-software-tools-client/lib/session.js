@@ -113,7 +113,7 @@ export async function deliverToClientSession(options) {
     return { delivered: false, code: 'E_SESSION', error: `构造会话消息失败：${error instanceof Error ? error.message : String(error)}` }
   }
   try {
-    target.followup(message)
+    await target.followup(message)
   } catch (error) {
     return { delivered: false, code: 'E_SESSION', error: `投递会话失败：${error instanceof Error ? error.message : String(error)}` }
   }
