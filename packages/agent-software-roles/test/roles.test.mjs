@@ -341,6 +341,62 @@ test('shift-end skips resting and retired roles', async () => {
   }
 })
 
+test('roles installs an occupancy probe and notifies the clock after the day-end wrap', async () => {
+  const h = createHarness()
+  try {
+    h.registerTool('talk')
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    assert.equal(h.clock.probes.length, 1, 'roles must register exactly one occupancy probe')
+
+    let occupancy = h.clock.occupancy()
+    assert.equal(occupancy.busy, false)
+    assert.equal(occupancy.total, 1)
+
+    await h.service.wake(role.id, 'work')
+    occupancy = h.clock.occupancy()
+    assert.equal(occupancy.busy, true)
+    assert.deepEqual(occupancy.working, ['ada'])
+
+    h.service.suspend(role.id)
+    occupancy = h.clock.occupancy()
+    assert.equal(occupancy.busy, true)
+    assert.deepEqual(occupancy.resting, ['ada'])
+
+    h.service.resume(role.id)
+    h.clock.fire('shift-end', { date: '2026-01-05' })
+    await h.flush()
+    assert.equal(h.clock.wrapNotifications.length, 1, 'the clock must be notified after the wrap')
+    assert.equal(h.clock.wrapNotifications[0].date, '2026-01-05')
+    assert.equal(h.service.get(role.id).state, 'offline')
+    occupancy = h.clock.occupancy()
+    assert.equal(occupancy.busy, false, 'offline roles must not block the calendar')
+
+    h.service.retire(role.id)
+    occupancy = h.clock.occupancy()
+    assert.equal(occupancy.busy, false)
+    assert.equal(occupancy.total, 0, 'retired roles are not part of the day cycle')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('hire and wake prompts use the virtual company date, not the host date', async () => {
+  const h = createHarness()
+  try {
+    h.registerTool('talk')
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const hirePrompt = h.activations[0].spec.prompt[0].text
+    assert.match(hirePrompt, /公司日期：第 1 天（2026-01-05 09:00）/)
+    assert.match(hirePrompt, /班次 8:00–18:00 UTC/)
+
+    await h.service.wake(role.id, { title: '评审', body: '看设计。' })
+    const wakeText = h.live.get(role.sessionId).calls[0].content[0].text
+    assert.match(wakeText, /公司日期：第 1 天（2026-01-05 09:00，working）/)
+  } finally {
+    h.cleanup()
+  }
+})
+
 test('panel reports roles, recent wakes, and a recorded-only budget', async () => {
   const h = createHarness({ config: { dailyBudgetUsd: 0.000001 } })
   try {
@@ -358,6 +414,9 @@ test('panel reports roles, recent wakes, and a recorded-only budget', async () =
     assert.equal(panel.budget.enforced, false)
     assert.match(panel.budget.note, /不限制/)
     assert.equal(panel.clock.date, '2026-01-05')
+    assert.equal(panel.dayCycle.busy, true, 'the working role blocks the automatic day advance')
+    assert.deepEqual(panel.dayCycle.working, ['ada'])
+    assert.equal(panel.dayCycle.autoAdvance.enabled, true)
   } finally {
     h.cleanup()
   }

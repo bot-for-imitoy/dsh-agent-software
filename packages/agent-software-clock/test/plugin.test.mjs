@@ -20,6 +20,10 @@ test('invalid clock configuration throws E_CONFIG', () => {
     [{ endHour: 0 }, /endHour/],
     [{ startHour: 18, endHour: 8 }, /必须大于/],
     [{ timezone: 'Mars/Olympus' }, /IANA/],
+    [{ idlePollMs: 10 }, /idlePollMs/],
+    [{ idlePollMs: 300_001 }, /idlePollMs/],
+    [{ maxWaitMs: 10 }, /maxWaitMs/],
+    [{ maxWaitMs: 86_400_001 }, /maxWaitMs/],
   ]
   for (const [overrides, pattern] of cases) {
     assert.throws(() => readConfig(overrides), error => {
@@ -29,7 +33,17 @@ test('invalid clock configuration throws E_CONFIG', () => {
     }, JSON.stringify(overrides))
   }
   const settings = readConfig({ tickMs: 500, startHour: 9, endHour: 17, timezone: 'Asia/Shanghai', autoStart: false })
-  assert.deepEqual(settings, { tickMs: 500, startHour: 9, endHour: 17, timezone: 'Asia/Shanghai', autoStart: false })
+  assert.deepEqual(settings, {
+    tickMs: 500,
+    startHour: 9,
+    endHour: 17,
+    timezone: 'Asia/Shanghai',
+    autoStart: false,
+    initializeAtShiftStart: true,
+    autoAdvanceDay: true,
+    idlePollMs: 5_000,
+    maxWaitMs: 1_800_000,
+  })
 })
 
 test('apply provides companyClock, honours autoStart: false, and registers no tools', () => {

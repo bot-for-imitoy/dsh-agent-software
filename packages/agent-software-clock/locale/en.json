@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AgentSoftware clock",
-    "description": "A simulated company clock: time runs 1:1 with real time, the shift window and IANA time zone are configurable, and shift-start, shift-end, hour, day-change, and timer events are written to a replayable timeline. Includes manual skip-to-shift-end and skip-to-next-shift actions."
+    "description": "A simulated company clock: time runs 1:1 with real time, the shift window and IANA time zone are configurable, and shift-start, shift-end, hour, day-change, day-advance, and timer events are written to a replayable timeline. After the shift ends, the calendar advances to the next shift start once every role is idle (not time acceleration)."
   },
   "settings": {
     "title": "Company clock",
@@ -24,6 +24,22 @@
     "autoStart": {
       "label": "Start automatically",
       "description": "Start ticking when the plugin loads."
+    },
+    "initializeAtShiftStart": {
+      "label": "Open at shift start",
+      "description": "With no clock.json, start the virtual clock at today’s shift start (08:00 by default) instead of the host’s current instant. A persisted clock.json always wins."
+    },
+    "autoAdvanceDay": {
+      "label": "Advance to the next day",
+      "description": "After the shift ends, wait until every non-retired role leaves working/resting and then move the virtual clock to the next day’s shift start."
+    },
+    "idlePollMs": {
+      "label": "Idle poll interval",
+      "description": "How often to check role states while waiting for everybody to become idle, in milliseconds."
+    },
+    "maxWaitMs": {
+      "label": "Maximum wait",
+      "description": "Upper bound for the idle wait in milliseconds (30 minutes by default); on timeout the clock warns and advances anyway."
     }
   },
   "panel": {
@@ -37,6 +53,10 @@
     "skipToShiftEnd": "Skip to shift end",
     "skipToNextShift": "Skip to next shift",
     "timeline": "Timeline",
-    "timers": "Timers"
+    "timers": "Timers",
+    "date": "Date",
+    "dayIndex": "Day",
+    "autoAdvance": "Auto day advance",
+    "nextAdvance": "Next auto advance"
   }
 }

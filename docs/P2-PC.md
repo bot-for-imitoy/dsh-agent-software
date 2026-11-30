@@ -13,7 +13,7 @@
 | `agent-software-computer-lxc` | 每角色一个 LXC/LXD 容器，本地/SSH/LXD remote | 21 |
 | `agent-software-tools-pc` | 角色电脑命令入口 `pc_*` + 独立命令策略 | 42 |
 
-合计新增 136 项单测，另有 2 项跨包集成（`test/integration/p2-pc.test.mjs`）；原有 373 项（P1 317 + 面板 56）保持全绿。2026-11-29 LXC 修复后全量 663 / 663 通过；2026-11-30 增加 QEMU `enabled` 开关后为 **664 / 664** 通过。
+合计新增 136 项单测，另有 2 项跨包集成（`test/integration/p2-pc.test.mjs`）；原有 373 项（P1 317 + 面板 56）保持全绿。2026-11-29 LXC 修复后全量 663 / 663 通过；2026-11-30 增加 QEMU `enabled` 开关后为 664 / 664；修复 roles delivery 的 `user/message` 事件缺失 `id`/`role` 并补一条互发消息回归测试后为 **665 / 665** 通过。
 
 ## computerManager 的向后兼容扩展
 
@@ -70,11 +70,20 @@ packages/agent-software-computer-<x>/
 - 命令走 QEMU guest agent（guest 内需 `qemu-guest-agent`）；console 日志来自 domain XML 的 `<serial type='file'>`。
 - 纯 libvirt 远程无 `sshHost` 时，需要文件的操作用 `E_QEMU_REMOTE_FILE` 明确拒绝，并提示 `sshHost` 或 `baseVolume+pool`。
 - 本机已有 virsh/qemu-img/qemu-system，但 QEMU 还没有可用的镜像/卷/网络配置；当前在 3912 中通过 `enabled:false` 关闭，面板显示「QEMU 后端未启用」。
+- QEMU 后端有 `enabled` 开关（包内默认 `true`）；false 时 `available:false`、detail 明确「QEMU 后端未启用」，auto 选择跳过，显式调用抛 `E_QEMU`，但注册项保留以便面板继续显示该后端。
+- **部署侧需要自行关闭**：`enabled:false` 不是仓库里的默认值，它写在运行 profile 的 `cordis.patch.yml`（例如 `~/.dsh-as-home/profiles/web/cordis.patch.yml`）中，形如
+
+  ```yaml
+  - id: agent-software-computer-qemu
+    config:
+      enabled: false
+  ```
+
+  该文件在仓库外，因此不会被提交；换机器或新建 profile 时若无此项，QEMU 会按默认 `true` 启用（本机无 `/dev/kvm`，默认 `domainType=kvm` 会失败）。
 
 ### LXC
 
 - `auto` 先探测 LXD（`lxc list`），再探测 classic（`lxc-create --version`）；也可显式 `lxd`/`classic`。
-- QEMU 后端有 `enabled` 开关；false 时 `available:false`、detail 明确「QEMU 后端未启用」，auto 选择跳过。3912 profile 已设 false。
 - classic：`lxc-create -t download`、`lxc-attach`、`lxc-cgroup memory.max/cpu.max`、`/var/log/lxc/<name>.log`。
 - LXD：`lxc launch/exec/stop/delete/info --show-log/file push|pull`；memory 规范化为 `GiB`/`MiB`（LXD 拒绝 `1G`/`512M`），容器不传 `limits.disk`（LXD 容器不支持磁盘限额）。
 - 远程 classic 走 SSH；远程 LXD 用 `remote` 前缀；远程 classic copy 明确 `E_UNSUPPORTED`。
@@ -131,7 +140,8 @@ dsh web --port 3987 --host 127.0.0.1 --no-open
 
 - QEMU 通过 `agent-software-computer-qemu` 的 `enabled:false` 关闭；3912 面板显示「QEMU 后端未启用（enabled=false）」，Docker/Podman/LXD/local 四个后端可用。
 - 默认角色 CEO/CFO/COO/HR 已用 `roles.hire()` 写入 3912，均有真实子代理会话，状态 idle；CEO 与 HR 已分别用 `role-ok` 做过轻量回话验证。
-- 首次 hire 后角色互发消息产生了缺少 message id/role 的 DSH 会话日志，已备份并补全 id/role 后修复（备份 `~/.dsh-as-home/session-repair-backup-20261130-153651`）；根因仍需在 delivery 路径修复。
+- 首次 hire 后角色互发消息产生了缺少 message id/role 的 DSH 会话日志，已备份并补全 id/role 后修复（备份 `~/.dsh-as-home/session-repair-backup-20261130-153651`）。
+- 根因已修：`agent-software-roles` 的 delivery 此前把 `{ content, source }` 裸对象交给 `agent.followup()`，现在统一构造 `{ id: 'msg-<uuid>', role: 'user', content, source }`；`agent-software-tools-client/lib/session.js` 的 `followup()` 补上了 `await`。只保证后续写出的 `user/message` 事件合法，不改动任何历史会话日志。
 - 截图：[总览](panel-3912-overview-2026-11-30.png)、[角色](panel-3912-roles-2026-11-30.png)、[电脑](panel-3912-computers-2026-11-30.png)。
 
 最终安装与端口仍由总决策统一做；临时 profile 仅用于验证，验证后已停止。

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "AgentSoftware 时钟",
-    "description": "模拟公司时钟：时间按真实时间 1:1 流逝，班次窗口与 IANA 时区可配；上班/下班/整点/跨日/定时器事件写入可回放的时间线。提供手动“跳到下班”“跳到下一个上班”操作。"
+    "description": "模拟公司时钟：时间按真实时间 1:1 流逝，班次窗口与 IANA 时区可配；上班/下班/整点/跨日/自动跳天/定时器事件写入可回放的时间线。下班后等所有角色空闲，自动跳到下一天上班时刻（不是时间加速）。"
   },
   "settings": {
     "title": "公司时钟",
@@ -24,6 +24,22 @@
     "autoStart": {
       "label": "自动开始",
       "description": "插件加载后立即开始计时。"
+    },
+    "initializeAtShiftStart": {
+      "label": "首次启动从上班时刻开始",
+      "description": "没有 clock.json 时，把虚拟时间设为当天上班时刻（默认 08:00），而不是宿主当前时刻；已有 clock.json 时始终恢复持久化时刻。"
+    },
+    "autoAdvanceDay": {
+      "label": "自动跳到下一天",
+      "description": "下班后等所有未退休角色都离开 working/resting 时，自动把虚拟时间推进到下一天上班时刻。"
+    },
+    "idlePollMs": {
+      "label": "空闲轮询间隔",
+      "description": "自动跳天等待期间检查角色状态的间隔（毫秒）。"
+    },
+    "maxWaitMs": {
+      "label": "等待上限",
+      "description": "等待全员空闲的上限（毫秒，默认 30 分钟）；超时记警告后按当前状态强制推进。"
     }
   },
   "panel": {
@@ -37,6 +53,10 @@
     "skipToShiftEnd": "跳到下班",
     "skipToNextShift": "跳到下一个上班",
     "timeline": "时间线",
-    "timers": "定时器"
+    "timers": "定时器",
+    "date": "日期",
+    "dayIndex": "第几天",
+    "autoAdvance": "自动跳天",
+    "nextAdvance": "下次自动跳天"
   }
 }

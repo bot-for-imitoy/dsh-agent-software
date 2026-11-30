@@ -165,6 +165,39 @@ export function nextShiftStart(epochMs, window) {
 }
 
 /**
+ * The start of *this* calendar day's shift, in the configured zone.
+ *
+ * Used for first-run initialization: a company that starts after hours still
+ * opens at today's `startHour`, not at the host's current wall-clock time.
+ *
+ * @param {number} epochMs instant
+ * @param {{ startHour: number, endHour: number, timeZone: string }} window shift window
+ * @returns {number} epoch milliseconds of today's `startHour:00`
+ */
+export function dayShiftStart(epochMs, window) {
+  const parts = zonedParts(epochMs, window.timeZone)
+  return zonedToUtc({ ...parts, hour: window.startHour, minute: 0, second: 0 }, window.timeZone)
+}
+
+/**
+ * The start of the *next* calendar day's shift, in the configured zone.
+ *
+ * Unlike `nextShiftStart`, this never returns today's start: it always moves
+ * to tomorrow and then applies `startHour`. That is the target of the
+ * automatic day advance (`18:00 → next day 08:00`), while `nextShiftStart` is
+ * the manual "jump to the next shift boundary" primitive.
+ *
+ * @param {number} epochMs instant
+ * @param {{ startHour: number, endHour: number, timeZone: string }} window shift window
+ * @returns {number} epoch milliseconds of tomorrow's `startHour:00`
+ */
+export function nextDayShiftStart(epochMs, window) {
+  const parts = zonedParts(epochMs, window.timeZone)
+  const tomorrow = addDays({ ...parts, hour: window.startHour, minute: 0, second: 0 }, 1)
+  return zonedToUtc(tomorrow, window.timeZone)
+}
+
+/**
  * Difference in whole calendar days between two date keys.
  *
  * @param {string} from `YYYY-MM-DD`

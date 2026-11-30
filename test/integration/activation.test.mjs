@@ -146,7 +146,13 @@ async function activateAll() {
   const mods = await loadPlugins()
   const configs = {
     'agent-software-core': { dataDir },
-    'agent-software-clock': { autoStart: false, tickMs: 60_000 },
+    'agent-software-clock': {
+      autoStart: false,
+      tickMs: 60_000,
+      timezone: 'UTC',
+      idlePollMs: 100,
+      maxWaitMs: 60_000,
+    },
     'agent-software-roles': { subagentProvider: 'spawn' },
   }
   mods.forEach((mod, index) => {
@@ -377,4 +383,63 @@ test('a hired role can use the whole P1 tool set end to end', async t => {
   assert.equal(roster.ok, true)
   assert.equal(JSON.stringify(roster).match(/ada/g)?.length >= 1, true)
   assert.equal(JSON.stringify(roster).match(/eve/g)?.length >= 1, true)
+})
+
+test('the clock auto-advances to the next day after every role is idle', async t => {
+  const { host, ctx, dataDir } = await activateAll()
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+
+  const clock = ctx.get('companyClock')
+  const roles = ctx.get('agentSoftwareRoles')
+  const hire = await host.tools.get('hire_role').execute(
+    { templateId: 'architect', name: 'Ada' },
+    { agent: { id: 'human-root' } },
+  )
+  assert.equal(hire.ok, true, JSON.stringify(hire))
+  assert.equal(roles.get('ada').state, 'idle')
+
+  clock.start()
+  clock.setTime('2026-01-05T09:00:00.000Z') // enter the shift
+  clock.setTime('2026-01-05T18:00:01.000Z') // cross the shift end
+  const beforeDay = clock.now().dayIndex
+  await settle(ctx)
+  clock.tick() // everybody is offline after the wrap: the calendar advances
+  await settle(ctx)
+
+  assert.equal(clock.now().date, '2026-01-06')
+  assert.equal(clock.now().time, '08:00')
+  assert.equal(clock.now().dayIndex, beforeDay + 1, 'the virtual day index must advance by one')
+  assert.equal(clock.now().phase, 'working')
+  assert.equal(roles.get('ada').state, 'idle', 'shift-start must put the offline role back on duty')
+
+  const calendarEvents = clock.timeline()
+    .filter(event => ['shift-end', 'day-advance', 'day-change', 'shift-start'].includes(event.event))
+    .slice(-4)
+  assert.deepEqual(
+    calendarEvents.map(event => event.event),
+    ['shift-end', 'day-advance', 'day-change', 'shift-start'],
+  )
+  assert.equal(calendarEvents[1].from, '2026-01-05')
+  assert.equal(calendarEvents[1].to, '2026-01-06')
+
+  // A resting role blocks the calendar until it is resumed, then the clock
+  // catches up on the next poll.
+  roles.suspend('ada')
+  clock.setTime('2026-01-06T18:00:01.000Z')
+  await settle(ctx)
+  clock.tick()
+  assert.equal(clock.now().date, '2026-01-06')
+  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.panel().autoAdvance.waiting, true)
+  assert.deepEqual(clock.panel().autoAdvance.lastProbe.resting, ['ada'])
+
+  roles.resume('ada')
+  await new Promise(resolve => setTimeout(resolve, 150))
+  clock.tick()
+  await settle(ctx)
+  assert.equal(clock.now().date, '2026-01-07')
+  assert.equal(clock.now().time, '08:00')
+  assert.equal(roles.get('ada').state, 'idle')
 })

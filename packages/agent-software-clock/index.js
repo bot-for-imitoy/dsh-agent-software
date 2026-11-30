@@ -3,9 +3,15 @@
  *
  * Provides `companyClock`. Time runs 1:1 with real time; the shift phase comes
  * from `startHour`/`endHour` in the configured time zone. Boundary events
- * (`shift-start`, `shift-end`, `hour`, `day-change`, `timer`) are delivered only
- * through the service's own `.on()` and are persisted to
+ * (`shift-start`, `shift-end`, `hour`, `day-change`, `day-advance`, `timer`)
+ * are delivered only through the service's own `.on()` and are persisted to
  * `events/<YYYY-MM-DD>.jsonl` for `timeline()` replay.
+ *
+ * The virtual calendar persists in `clock.json`. After `shift-end` the clock
+ * waits for the roles' occupancy probe to report everybody idle and then jumps
+ * to the next day's `startHour` (not time acceleration). Roles installs that
+ * probe and notifies the clock after its daily wrap; the clock never imports
+ * the roles service.
  *
  * Depends on `agentSoftwareStore`; it owns no files of its own.
  *
@@ -32,6 +38,7 @@ export { Config }
  * @throws {AgentSoftwareError} `E_CONFIG` for invalid settings, `E_SERVICE_EXISTS` for a duplicate service
  */
 export function apply(ctx, config) {
+  ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settings = readConfig(config)
 
   if (ctx.get('companyClock') !== undefined) {
@@ -66,7 +73,7 @@ export function apply(ctx, config) {
 
   try {
     ctx.logger?.info?.(
-      `[agent-software-clock] ready; ${settings.startHour}:00–${settings.endHour}:00 ${settings.timezone}, tick=${settings.tickMs}ms, autoStart=${settings.autoStart}`,
+      `[agent-software-clock] ready; ${settings.startHour}:00–${settings.endHour}:00 ${settings.timezone}, tick=${settings.tickMs}ms, autoStart=${settings.autoStart}, initializeAtShiftStart=${settings.initializeAtShiftStart}, autoAdvanceDay=${settings.autoAdvanceDay} (idlePoll=${settings.idlePollMs}ms, maxWait=${settings.maxWaitMs}ms)`,
     )
   } catch {}
 }

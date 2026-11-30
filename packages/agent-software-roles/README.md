@@ -11,9 +11,10 @@ AgentSoftware 插件族的**角色实例层**，提供 Cordis 服务 `agentSoftw
 - `suspend` / `resume` / `retire`；
 - `resolveCaller(agentContext)`：会话/子代理 → roleId（自己维护 sessionId→roleId 表，重启后从 `state.json` 重建）；
 - 事件：`role:created` / `role:woke` / `role:slept` / `role:retired`；
-- **每天下班**（`companyClock` 的 `shift-end`）：给每个在岗角色写一条日终总结进期刊，并把当天消息压缩成一段写进 `profile.context`；
+- **每天下班**（`companyClock` 的 `shift-end`）：给每个在岗角色写一条日终总结进期刊，并把当天消息压缩成一段写进 `profile.context`；随后通知 clock 日终 wrap 完成，供自动跳天使用；
+- **自动跳天协作**：绑定时向 clock 注册 occupancy 探针（`working`/`resting` 视为忙碌，`retired` 不参与），clock 不反向依赖 roles；`shift-start` 把 `offline` 且仍有会话的角色恢复为 `idle`；
 - **角色工具集运行时解析**：每次唤醒前重新查 `ctx.get('tools')` 与可选的 `agentSoftware*` 服务，未安装的插件对应的工具不会进入子代理的 allow 列表，且不缓存；
-- 面板数据：角色列表、状态、最近唤醒、每日预算（只记录不限制）；
+- 面板数据：角色列表、状态、最近唤醒、每日预算（只记录不限制）、虚拟日期与自动跳天占用；
 - **P1 起步工具**：`hire_role` / `list_templates`，让人类主会话在没有 HR 插件的 P1 也能创建第一个角色。
 
 ## 服务契约（SPEC-P1 §2.3）
@@ -30,6 +31,8 @@ ctx.agentSoftwareRoles
   // 末尾追加
   .panel() / .dailyWrap(roleId, { date, offline }) / .dispose()
 ```
+
+与 clock 的协作是**单向**的：roles 绑定 `companyClock` 时调用 `clock.setOccupancyProbe(() => ({ busy, working, resting, total }))`，并在 `shift-end` 的日终 wrap 完成后调用 `clock.notifyShiftEndProcessed({ date })`。clock 只通过探针判断是否继续等待；它从不查找 `agentSoftwareRoles`，因此不会产生循环依赖。
 
 补充语义：
 
@@ -68,11 +71,12 @@ roles/<roleId>/tasks.json    assign 登记的任务
 roles/<roleId>/inbox.jsonl   投递给角色的任务/消息（日终摘要的来源）
 roles/<roleId>/wakes.jsonl   唤醒记录（面板"最近唤醒"、每日次数）
 journals/<date>/<roleId>.md  日终总结
+clock.json                    虚拟时刻与 dayIndex（由 clock 写；roles 只读角色状态）
 ```
 
 ## 招聘提示词
 
-`hire` 会把岗位、职责、性格、技能、**当前实际可用工具**、缺失工具、公司时钟状态写进常驻会话的首条提示，并明确"收到任务摘要再开始工作、不要主动轮询"。每次唤醒的消息会再次列出当前可用工具。
+`hire` 会把岗位、职责、性格、技能、**当前实际可用工具**、缺失工具、**虚拟公司日期（第几天 + YYYY-MM-DD HH:mm）**、班次与下次上下班写进常驻会话的首条提示，并明确"收到任务摘要再开始工作、不要主动轮询"。每次唤醒的消息也会带一行虚拟公司日期，并再次列出当前可用工具。
 
 ## 面板与设置
 

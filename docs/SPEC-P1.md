@@ -66,18 +66,24 @@ ctx.agentSoftwareStore
 
 ```js
 ctx.companyClock
-  .now()                     // { date:'YYYY-MM-DD', time:'HH:mm', iso, dayIndex, phase:'working'|'off'|'paused' }
+  .now()                     // { date:'YYYY-MM-DD', time:'HH:mm', iso, dayIndex, phase:'working'|'off'|'paused', nextShiftStart, nextShiftEnd }
   .start() / .pause() / .resume() / .stop()
   .setTime(iso)              // 手动设时间（调试/回放）
   .skipToShiftEnd()          // 手动跳到下班
   .skipToNextShift()         // 手动跳到下一个上班时刻（跨天）
+  .advanceToNextDay()        // 手动强制跳到次日 startHour（不是时间加速）
   .scheduleTimer(atIso, cb)  // id，到点回调；已过期立即回调
   .cancelTimer(id)
   .timeline({ from, to, limit })   // object[]，事件时间线（回放用）
-  .on(event, handler)        // 事件：shift-start / shift-end / hour / day-change / timer
+  .on(event, handler)        // 事件：shift-start / shift-end / hour / day-change / day-advance / timer
+  // 末尾追加（roles 协作，可选）
+  .setOccupancyProbe(fn)     // 返回 disposer；fn → boolean | { busy, working, resting, total }
+  .notifyShiftEndProcessed({ date })   // roles 日终 wrap 完成后调用
 ```
 
 模拟时间是 1:1 真实流逝（不加速）。`tickMs` 默认 1000，允许配置；`phase` 由 `startHour`/`endHour` 推导，默认 08:00–18:00。
+
+**虚拟日期与自动跳天**（详见 `docs/CLOCK-DAY-CYCLE.md`）：首次启动（无 `clock.json`）时虚拟时间固定为当天 `startHour`（默认 08:00，`dayIndex=1`），即使宿主已过 18:00 也不追现实；`initializeAtShiftStart: false` 恢复「从宿主当前时刻开始」的旧行为，已有 `clock.json` 时始终恢复持久化时刻。`date`/`dayIndex` 从该 anchor 起算；`shift-end` 后等待所有未退休角色离开 `working`/`resting`，然后跳到**下一天 `startHour`（默认 08:00）**，发出 `day-advance → day-change → hour → shift-start`，roles 再把 `offline` 角色恢复 `idle`。配置：`initializeAtShiftStart`（默认 true）、`autoAdvanceDay`（默认 true）、`idlePollMs`（5000）、`maxWaitMs`（1800000，超时警告后强制推进）、`startHour`/`endHour` 复用。同一天的自动跳天幂等；暂停/停止取消等待；`day-advance` 写入事件时间线。
 
 ### 2.3 `agentSoftwareRoles`（roles 提供，必需服务）
 
@@ -141,6 +147,7 @@ roles/<roleId>/tasks.json        roles.assign() 登记的任务
 roles/<roleId>/wakes.jsonl       roles 唤醒记录（面板“最近唤醒”）
 journals/<YYYY-MM-DD>/<roleId>.md 期刊
 events/<YYYY-MM-DD>.jsonl        时钟事件时间线
+clock.json                       虚拟时刻与 anchor（clock 写；重启后恢复 date/dayIndex）
 groups.json                      tools-talk 的群组定义
 computers.json                   computers 的后端选择与实例记录
 client/inbox.jsonl               向真人客户发出的消息

@@ -238,6 +238,31 @@ export function createRolesService(options) {
   }
 
   /**
+   * Occupancy probe for the clock's automatic day advance.
+   *
+   * The clock asks a boolean question; this answer is intentionally derived
+   * from persisted role states on every call (never cached) so a wake or a
+   * settlement that happened a moment ago is visible immediately. `resting`
+   * counts as busy: a manually suspended role is still "on the books" and the
+   * clock should not silently skip the day around it. Retired roles never
+   * block the calendar.
+   *
+   * @returns {{ busy: boolean, working: string[], resting: string[], total: number }} occupancy
+   */
+  function occupancy() {
+    const working = []
+    const resting = []
+    let total = 0
+    for (const role of list()) {
+      if (role.retired) continue
+      total += 1
+      if (role.state === 'working') working.push(role.id)
+      else if (role.state === 'resting') resting.push(role.id)
+    }
+    return { busy: working.length > 0 || resting.length > 0, working, resting, total }
+  }
+
+  /**
    * Rebuild the session→role map from disk (survives restarts).
    *
    * @returns {void}
@@ -533,13 +558,15 @@ export function createRolesService(options) {
 
     const restriction = refreshRestriction(role)
     const resolution = resolveRoleTools(ctx, role)
+    const currentStamp = stamp()
+    const clock = clockSnapshot()
     const text = buildWakePrompt({
       title,
       body,
       at: new Date().toISOString(),
       availableTools: resolution.available,
+      clock,
     })
-    const currentStamp = stamp()
 
     patchState(roleId, {
       state: 'working',
@@ -853,6 +880,16 @@ export function createRolesService(options) {
           return null
         }
       })(),
+      dayCycle: {
+        ...occupancy(),
+        autoAdvance: (() => {
+          try {
+            return ctx.get('companyClock')?.panel?.()?.autoAdvance ?? null
+          } catch {
+            return null
+          }
+        })(),
+      },
     }
   }
 
@@ -893,11 +930,27 @@ export function createRolesService(options) {
 
   // Bind the clock, now or when it appears.
   const bindClock = clock => {
-    const offEndShift = clock.on('shift-end', payload => { void handleShiftEnd(payload) })
+    const offEndShift = clock.on('shift-end', payload => {
+      // The day-end wrap is synchronous (local files), but `handleShiftEnd` is
+      // async by contract. Notify the clock only after it has finished, so the
+      // clock's idle probe sees the post-wrap states.
+      void Promise.resolve(handleShiftEnd(payload))
+        .then(() => {
+          clock.notifyShiftEndProcessed?.({ date: payload?.date, source: 'roles' })
+        })
+        .catch(error => {
+          logger.warn?.(`[agent-software-roles] shift-end 后通知时钟失败：${messageOf(error)}`, error)
+        })
+    })
     const offStartShift = clock.on('shift-start', () => handleShiftStart())
+    // The clock never depends on this service: roles installs a one-way probe
+    // so the clock can ask "is anybody still working/resting?" without looking
+    // up `agentSoftwareRoles`.
+    const offProbe = clock.setOccupancyProbe?.(() => occupancy())
     return () => {
       offEndShift?.()
       offStartShift?.()
+      offProbe?.()
     }
   }
   const existingClock = ctx.get('companyClock')

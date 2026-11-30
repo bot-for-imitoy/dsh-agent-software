@@ -7,3 +7,7 @@
         endHour: 18
         timezone: ''
         autoStart: true
+        initializeAtShiftStart: true
+        autoAdvanceDay: true
+        idlePollMs: 5000
+        maxWaitMs: 1800000

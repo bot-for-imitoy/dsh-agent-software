@@ -7,7 +7,14 @@ import test from 'node:test'
 import { createClock } from '../lib/clock.js'
 import { fakeIntervals, fakeNow, fakeStore } from './helpers.mjs'
 
-const SETTINGS = { tickMs: 1000, startHour: 8, endHour: 18, timezone: 'UTC', autoStart: false }
+const SETTINGS = {
+  tickMs: 1000,
+  startHour: 8,
+  endHour: 18,
+  timezone: 'UTC',
+  autoStart: false,
+  initializeAtShiftStart: false,
+}
 
 /**
  * Create a clock with a controllable real-time source.
@@ -38,7 +45,7 @@ function fixture(startMs, settings = {}) {
  * @returns {object[]} events
  */
 function eventsOf(store) {
-  return [...store.files.keys()].sort().flatMap(file => store.readJsonl(file))
+  return [...store.files.keys()].filter(file => file.startsWith('events/')).sort().flatMap(file => store.readJsonl(file))
 }
 
 test('time advances 1:1 and the phase follows the shift window', () => {

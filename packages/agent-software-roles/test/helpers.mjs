@@ -98,16 +98,37 @@ export function fakeContext(options = {}) {
  */
 export function fakeClock() {
   const handlers = new Map()
+  const probes = []
+  const wrapNotifications = []
+  let occupancyProbe
   return {
     handlers,
+    probes,
+    wrapNotifications,
     now: () => ({
       date: TODAY,
       time: '09:00',
       iso: `${TODAY}T01:00:00.000Z`,
       dayIndex: 1,
       phase: 'working',
+      nextShiftStart: `${TODAY}T08:00:00.000Z`,
+      nextShiftEnd: `${TODAY}T18:00:00.000Z`,
     }),
-    panel: () => ({ startHour: 8, endHour: 18, timezone: 'UTC' }),
+    panel: () => ({
+      startHour: 8,
+      endHour: 18,
+      timezone: 'UTC',
+      autoAdvance: {
+        enabled: true,
+        waiting: false,
+        forDate: null,
+        since: null,
+        idlePollMs: 5000,
+        maxWaitMs: 1_800_000,
+        lastProbe: null,
+        last: null,
+      },
+    }),
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, new Set())
       handlers.get(event).add(handler)
@@ -115,6 +136,17 @@ export function fakeClock() {
     },
     fire(event, payload) {
       for (const handler of [...(handlers.get(event) ?? [])]) handler(payload)
+    },
+    setOccupancyProbe(probe) {
+      occupancyProbe = probe
+      probes.push(probe)
+      return () => {
+        if (occupancyProbe === probe) occupancyProbe = undefined
+      }
+    },
+    occupancy: () => occupancyProbe?.(),
+    notifyShiftEndProcessed(payload) {
+      wrapNotifications.push(payload)
     },
   }
 }

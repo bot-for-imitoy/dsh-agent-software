@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  addDays, dateKey, dayDiff, isInShift, nextShiftEnd, nextShiftStart, timeKey, zonedParts, zonedToUtc,
+  addDays, dateKey, dayDiff, dayShiftStart, isInShift, nextDayShiftStart, nextShiftEnd, nextShiftStart, timeKey,
+  zonedParts, zonedToUtc,
 } from '../lib/time.js'
 
 const SHANGHAI = { startHour: 8, endHour: 18, timeZone: 'Asia/Shanghai' }
@@ -46,6 +47,28 @@ test('next shift boundaries are strictly in the future', () => {
   const afterEnd = zonedToUtc({ year: 2026, month: 1, day: 5, hour: 19, minute: 0 }, 'Asia/Shanghai')
   assert.equal(nextShiftEnd(afterEnd, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 6, hour: 18, minute: 0 }, 'Asia/Shanghai'))
   assert.equal(nextShiftStart(afterEnd, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 6, hour: 8, minute: 0 }, 'Asia/Shanghai'))
+})
+
+test('dayShiftStart returns today at startHour, even when that instant is past', () => {
+  const afterEnd = zonedToUtc({ year: 2026, month: 1, day: 5, hour: 20, minute: 30 }, 'Asia/Shanghai')
+  assert.equal(dayShiftStart(afterEnd, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 5, hour: 8, minute: 0 }, 'Asia/Shanghai'))
+
+  const beforeStart = zonedToUtc({ year: 2026, month: 1, day: 5, hour: 6, minute: 0 }, 'Asia/Shanghai')
+  assert.equal(dayShiftStart(beforeStart, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 5, hour: 8, minute: 0 }, 'Asia/Shanghai'))
+
+  const utc = { startHour: 8, endHour: 18, timeZone: 'UTC' }
+  assert.equal(dayShiftStart(Date.UTC(2026, 0, 5, 23, 0), utc), Date.UTC(2026, 0, 5, 8, 0))
+})
+
+test('nextDayShiftStart always targets tomorrow at startHour', () => {
+  const beforeStart = zonedToUtc({ year: 2026, month: 1, day: 5, hour: 7, minute: 0 }, 'Asia/Shanghai')
+  assert.equal(nextDayShiftStart(beforeStart, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 6, hour: 8, minute: 0 }, 'Asia/Shanghai'))
+
+  const afterEnd = zonedToUtc({ year: 2026, month: 1, day: 5, hour: 18, minute: 0 }, 'Asia/Shanghai')
+  assert.equal(nextDayShiftStart(afterEnd, SHANGHAI), zonedToUtc({ year: 2026, month: 1, day: 6, hour: 8, minute: 0 }, 'Asia/Shanghai'))
+
+  const monthEnd = zonedToUtc({ year: 2026, month: 1, day: 31, hour: 12, minute: 0 }, 'UTC')
+  assert.equal(nextDayShiftStart(monthEnd, { startHour: 8, endHour: 18, timeZone: 'UTC' }), Date.UTC(2026, 1, 1, 8, 0))
 })
 
 test('endHour 24 means midnight of the next calendar day', () => {

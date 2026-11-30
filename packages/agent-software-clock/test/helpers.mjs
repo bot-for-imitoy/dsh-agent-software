@@ -20,6 +20,14 @@ export function fakeStore() {
       const text = files.get(rel) ?? ''
       return text.split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line))
     },
+    readJson(rel, fallback) {
+      const text = files.get(rel)
+      if (text === undefined) return fallback
+      return JSON.parse(text)
+    },
+    writeJson(rel, value) {
+      files.set(rel, JSON.stringify(value))
+    },
     list(dir, listOptions = {}) {
       const suffix = listOptions.suffix ?? ''
       return [...files.keys()]
