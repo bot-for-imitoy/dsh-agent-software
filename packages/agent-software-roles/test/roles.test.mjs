@@ -390,3 +390,87 @@ test('a cold-started agent receives the restriction through agent/created', asyn
     h.cleanup()
   }
 })
+
+/**
+ * Reject a `user/message` payload that the DSH Session would refuse. Mirrors
+ * `assertMessageEventShape` (dsh-session/lib/index.js): the event data of a
+ * `user/message` **is** the message and needs a non-empty string `id`, role
+ * `"user"`, a non-empty `source.kind`, and an array `content`.
+ *
+ * @param {any} data candidate event data
+ * @returns {string | undefined} rejection reason, undefined when valid
+ */
+function messageShapeProblem(data) {
+  if (typeof data !== 'object' || data === null) return 'message is not an object'
+  if (typeof data.id !== 'string' || data.id === '') return 'message lacks an identified id'
+  if (data.role !== 'user') return 'message must have role "user"'
+  const source = data.source
+  if (typeof source !== 'object' || source === null || typeof source.kind !== 'string' || source.kind === '') {
+    return 'message has invalid source'
+  }
+  if (!Array.isArray(data.content)) return 'message has invalid content'
+  return undefined
+}
+
+/**
+ * Load the installed DSH Session validator when available.
+ *
+ * @returns {Promise<((data: any) => void) | undefined>} DSH adapter
+ */
+async function loadDshSessionValidator() {
+  const { createRequire } = await import('node:module')
+  const { pathToFileURL } = await import('node:url')
+  const root = process.env.DSH_INSTALL_ROOT ?? '/usr/lib/node_modules/@deepseek-ai/dsh'
+  try {
+    const require = createRequire(path.join(root, 'noop.cjs'))
+    const entry = require.resolve('@deepseek-ai/dsh-session')
+    const session = await import(pathToFileURL(entry).href)
+    if (typeof session.adoptSessionEvent !== 'function') return undefined
+    // `surfaceOp`/`sourceEventSeqs` are envelope fields the Agent loop adds;
+    // supply them so only the message shape itself is under test.
+    return data => session.adoptSessionEvent({
+      type: 'user/message',
+      seq: 1,
+      time: Date.now(),
+      surfaceOp: 'append',
+      sourceEventSeqs: [0],
+      data,
+    })
+  } catch {
+    return undefined
+  }
+}
+
+test('two roles messaging each other emit user/message events with id and role', async () => {
+  const h = createHarness()
+  try {
+    h.registerTool('talk')
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    const grace = await h.service.hire('tester', { name: 'Grace' })
+
+    // Ada → Grace, then Grace → Ada: two wakes, i.e. two written messages.
+    await h.service.wake(grace.id, { title: '来自 Ada 的消息', body: '评审一下支付拆分。' })
+    await h.service.wake(ada.id, { title: '来自 Grace 的消息', body: '收到，先跑一遍回归。' })
+
+    const graceAgent = h.live.get(grace.sessionId)
+    const adaAgent = h.live.get(ada.sessionId)
+    const written = [...adaAgent.calls, ...graceAgent.calls]
+    assert.equal(written.length, 2)
+
+    const validate = await loadDshSessionValidator()
+    for (const message of written) {
+      const problem = messageShapeProblem(message)
+      assert.equal(problem, undefined, `写出的 user/message 不合法：${problem}`)
+      assert.match(message.id, /^msg-[0-9a-f-]{36}$/)
+      assert.equal(message.role, 'user')
+      assert.equal(message.source.kind, 'agent-software-roles')
+      assert.equal(message.content[0].type, 'text')
+      if (validate !== undefined) validate(structuredClone(message))
+    }
+
+    // The two written messages are independently identified, not a shared id.
+    assert.notEqual(written[0].id, written[1].id)
+  } finally {
+    h.cleanup()
+  }
+})
