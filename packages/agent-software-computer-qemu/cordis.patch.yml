@@ -1,0 +1,36 @@
+- insert:
+    - id: agent-software-computer-qemu
+      name: agent-software-computer-qemu
+      config:
+        enabled: true
+        binary: virsh
+        qemuImg: qemu-img
+        connection: local
+        libvirtUri: qemu:///system
+        sshBinary: ssh
+        sshHost: ''
+        sshUser: ''
+        sshPort: 22
+        sshIdentityFile: ''
+        virshPath: virsh
+        qemuImgPath: qemu-img
+        image: ''
+        baseVolume: ''
+        pool: ''
+        dataDir: /var/lib/libvirt/images/agent-software
+        disk: 20G
+        memory: '2048'
+        cpus: 2
+        network: default
+        domainPrefix: agent-software-qemu-
+        domainType: kvm
+        workdir: /root
+        autoStart: true
+        guestAgent: true
+        keepDisk: false
+        stopTimeoutMs: 30000
+        bootTimeoutMs: 90000
+        execTimeoutMs: 30000
+        maxOutputBytes: 65536
+        probeTimeoutMs: 4000
+        probeCacheMs: 15000

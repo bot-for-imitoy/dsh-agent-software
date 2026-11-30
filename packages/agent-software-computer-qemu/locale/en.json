@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "Company computers: QEMU",
+    "description": "QEMU/libvirt computer backend for the simulated company: one domain per role, registered with computerManager. It supports local virsh, a libvirt URI, or an SSH host; disks come from a base qcow2 image or a cloned libvirt volume, with configurable disk, memory, CPU and network. Commands run through the QEMU guest agent (qemu-guest-agent required) with timeouts and output caps; lifecycle supports start, stop, status, logs, destroy and guest-file copy. Capability probing reports exactly what is missing (binary, SSH host, base image, guest agent).",
+    "detail": "README.md"
+  },
+  "tools": {},
+  "errors": {
+    "E_BACKEND_MISSING": "virsh/qemu-img/ssh is not installed or not on PATH.",
+    "E_BACKEND_UNAVAILABLE": "The libvirt connection or SSH host is not reachable.",
+    "E_BAD_ARGS": "Invalid backend settings or arguments.",
+    "E_SPAWN": "A backend command could not be started.",
+    "E_NOT_READY": "The domain is not running.",
+    "E_PATH": "A copied path escapes the guest work directory.",
+    "E_QEMU": "A virsh/libvirt command failed.",
+    "E_QEMU_IMAGE": "The base image/volume or role disk could not be created.",
+    "E_QEMU_REMOTE_FILE": "This connection cannot touch files on the virtualization host; configure sshHost or baseVolume+pool.",
+    "E_QEMU_AGENT": "The QEMU guest agent is unavailable or returned an error.",
+    "E_UNSUPPORTED": "The operation is not supported by this backend."
+  }
+}
