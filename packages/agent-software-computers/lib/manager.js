@@ -70,6 +70,9 @@ function normalizeBackend(spec) {
     exec: spec.exec,
     status: typeof spec.status === 'function' ? spec.status : async () => ({ ready: true, detail: spec.detail ?? '' }),
     destroy: typeof spec.destroy === 'function' ? spec.destroy : async () => {},
+    ...(typeof spec.start === 'function' ? { start: spec.start } : {}),
+    ...(typeof spec.stop === 'function' ? { stop: spec.stop } : {}),
+    ...(typeof spec.logs === 'function' ? { logs: spec.logs } : {}),
     copyIn: typeof spec.copyIn === 'function' ? spec.copyIn : unsupported('copyIn'),
     copyOut: typeof spec.copyOut === 'function' ? spec.copyOut : unsupported('copyOut'),
   }
@@ -90,6 +93,46 @@ export function normalizeExec(result) {
     ...(result?.timedOut === true ? { timedOut: true } : {}),
     ...(result?.truncated === true ? { truncated: true } : {}),
     ...(result?.fallback === true ? { fallback: true } : {}),
+  }
+}
+
+/**
+ * Keep a positive finite number, otherwise `undefined`.
+ *
+ * @param {unknown} value candidate
+ * @returns {number | undefined} positive number
+ */
+function positive(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : undefined
+}
+
+/**
+ * Normalize one backend lifecycle result.
+ *
+ * @param {any} result backend result
+ * @param {{ detail?: string }} fallback fallback detail
+ * @returns {{ detail: string, running?: boolean, changed?: boolean } & Record<string, any>} lifecycle result
+ */
+export function normalizeLifecycle(result, fallback = {}) {
+  return {
+    detail: typeof result?.detail === 'string' ? result.detail : String(fallback.detail ?? ''),
+    ...(typeof result?.running === 'boolean' ? { running: result.running } : {}),
+    ...(typeof result?.changed === 'boolean' ? { changed: result.changed } : {}),
+  }
+}
+
+/**
+ * Normalize one backend log result.
+ *
+ * @param {any} result backend result
+ * @returns {{ logs: string, truncated?: boolean, detail?: string }} logs
+ */
+export function normalizeLogs(result) {
+  return {
+    logs: typeof result?.logs === 'string' ? result.logs : String(result?.logs ?? ''),
+    ...(result?.truncated === true ? { truncated: true } : {}),
+    ...(typeof result?.detail === 'string' ? { detail: result.detail } : {}),
   }
 }
 
@@ -366,9 +409,10 @@ export function createComputerManager(options) {
      *
      * @param {string} roleId role id
      * @param {string} command shell command
+     * @param {{ timeoutMs?: number, maxBytes?: number }} [options] per-call limits
      * @returns {Promise<{ code: number, stdout: string, stderr: string } & Record<string, any>>} execution result
      */
-    async exec(roleId, command) {
+    async exec(roleId, command, options = {}) {
       const store = storeOrThrow()
       const id = requireRoleId(roleId)
       const text = typeof command === 'string' ? command : ''
@@ -392,12 +436,12 @@ export function createComputerManager(options) {
       const backend = registry.get(instance.backend) ?? local
       const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
       const limits = {
-        timeoutMs: Number(settings().localTimeoutMs ?? 30_000),
-        maxBytes: Number(settings().maxOutputBytes ?? 65_536),
+        timeoutMs: positive(options?.timeoutMs) ?? Number(settings().localTimeoutMs ?? 30_000),
+        maxBytes: positive(options?.maxBytes) ?? Number(settings().maxOutputBytes ?? 65_536),
       }
 
       try {
-        return normalizeExec(await backend.exec(ctx, text, limits))
+        return { ...normalizeExec(await backend.exec(ctx, text, limits)), backend: backend.id }
       } catch (error) {
         if (backend.id !== 'local' && settings().allowFallback !== false) {
           logger.warn?.(`[agent-software-computers] 后端 ${backend.id} 执行失败，降级到 local：${messageOf(error)}`)
@@ -405,7 +449,7 @@ export function createComputerManager(options) {
             await service.provision(id, { backend: 'local' })
           } catch {}
           const result = normalizeExec(await local.exec(ctx, text, limits))
-          return { ...result, fallback: true }
+          return { ...result, backend: 'local', fallback: true }
         }
         throw error instanceof ComputerError
           ? error
@@ -496,6 +540,83 @@ export function createComputerManager(options) {
       const backend = registry.get(instance.backend) ?? local
       const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
       await backend.copyOut(ctx, remotePath, hostPath)
+    },
+
+    /**
+     * Start (or provision) the role's computer. Contributed by P2 backends;
+     * `local` has no separate start step, so provisioning it is the start.
+     *
+     * @param {string} roleId role id
+     * @returns {Promise<{ backend: string, detail: string, running?: boolean, changed?: boolean } & Record<string, any>>} start result
+     */
+    async start(roleId) {
+      const store = storeOrThrow()
+      const id = requireRoleId(roleId)
+      let instance = readInstances(store)[id]
+      if (instance === undefined) {
+        const provisioned = await service.provision(id)
+        return { backend: provisioned.backend, detail: provisioned.detail, running: true, changed: true, provisioned: true, ...(provisioned.fallback ? { fallback: true, warning: provisioned.warning } : {}) }
+      }
+
+      const backend = registry.get(instance.backend) ?? local
+      const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
+      let result
+      try {
+        result = typeof backend.start === 'function' ? await backend.start(ctx) : await backend.provision(ctx)
+      } catch (error) {
+        throw error instanceof ComputerError
+          ? error
+          : new ComputerError(CODES.BACKEND_UNAVAILABLE, `后端 ${backend.id} 启动失败：${messageOf(error)}`, { cause: error })
+      }
+      const normalized = normalizeLifecycle(result, { detail: instance.detail })
+      const detail = normalized.detail || String(instance.detail ?? '')
+      writeInstance(store, id, { ...instance, backend: backend.id, detail })
+      return { backend: backend.id, ...normalized, detail }
+    },
+
+    /**
+     * Stop the role's computer without deleting it. Backends without a stop
+     * step report `E_UNSUPPORTED`; `local` has nothing to stop.
+     *
+     * @param {string} roleId role id
+     * @returns {Promise<{ backend: string, stopped: boolean, detail: string }>} stop result
+     */
+    async stop(roleId) {
+      const store = storeOrThrow()
+      const id = requireRoleId(roleId)
+      const instance = readInstances(store)[id]
+      if (instance === undefined) return { backend: 'local', stopped: false, detail: '未创建（没有需要停止的电脑）' }
+      const backend = registry.get(instance.backend) ?? local
+      if (typeof backend.stop !== 'function') {
+        throw new ComputerError(CODES.UNSUPPORTED, `后端 ${backend.id} 不支持 stop（local 没有需要停止的进程）`)
+      }
+      const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
+      const normalized = normalizeLifecycle(await backend.stop(ctx), { detail: instance.detail })
+      writeInstance(store, id, { ...instance, detail: normalized.detail || String(instance.detail ?? '') })
+      return { backend: backend.id, stopped: true, detail: normalized.detail }
+    },
+
+    /**
+     * Read recent logs from the role's computer. Backends without logs report
+     * `E_UNSUPPORTED`, and an unprovisioned role reports `E_NOT_PROVISIONED`.
+     *
+     * @param {string} roleId role id
+     * @param {{ tail?: number }} [options] how many trailing lines
+     * @returns {Promise<{ backend: string, logs: string, truncated?: boolean, detail?: string }>} logs
+     */
+    async logs(roleId, options = {}) {
+      const store = storeOrThrow()
+      const id = requireRoleId(roleId)
+      const instance = readInstances(store)[id]
+      if (instance === undefined) {
+        throw new ComputerError(CODES.NOT_PROVISIONED, `角色 ${id} 还没有电脑实例；先 provision/start`)
+      }
+      const backend = registry.get(instance.backend) ?? local
+      if (typeof backend.logs !== 'function') {
+        throw new ComputerError(CODES.UNSUPPORTED, `后端 ${backend.id} 不支持 logs`)
+      }
+      const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
+      return { backend: backend.id, ...normalizeLogs(await backend.logs(ctx, options)) }
     },
 
     /**

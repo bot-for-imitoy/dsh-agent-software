@@ -1,0 +1,36 @@
+{
+  "name": "agent-software-tools-pc",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: role computer command entry — pc_exec/pc_status/pc_start/pc_stop/pc_logs/pc_destroy with role identity from agentSoftwareRoles, per-role isolation via computerManager, timeouts, output caps, an independent allowlist/denylist/danger policy and pc-audit.jsonl.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "computer",
+    "tools",
+    "pc",
+    "command-policy"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

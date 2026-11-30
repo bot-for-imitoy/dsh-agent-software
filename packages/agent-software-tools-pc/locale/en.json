@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "Company computer tools",
+    "description": "Model-facing command entry for a role's computer: pc_exec, pc_status, pc_start, pc_stop, pc_logs and pc_destroy. Identity comes from the caller's role session; the plugin never accepts a roleId argument. Commands run through computerManager (local, Docker, Podman, QEMU or LXC) with per-call timeouts and output caps. The tool applies its own allowlist/denylist and dangerous-command policy independently of DSH permissions; every decision can be audited in roles/<roleId>/pc-audit.jsonl. Without a computer backend the tools return E_NO_COMPUTER, and without a caller role they return E_NO_ROLE.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "pc_exec": "Run a shell command in the caller role's computer after the plugin's own policy checks.",
+    "pc_status": "Show the role computer's backend, readiness, details and backend availability.",
+    "pc_start": "Start (or provision) the caller role's computer.",
+    "pc_stop": "Stop the caller role's computer while keeping its instance and files.",
+    "pc_logs": "Read recent logs from the role computer backend.",
+    "pc_destroy": "Delete the role computer instance; requires the configured confirmation word."
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_COMPUTER": "No computer backend is registered (computerManager missing).",
+    "E_NO_BACKEND": "No computer backend is currently available.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments or an empty/oversized command.",
+    "E_PC_DANGEROUS": "The command matches the dangerous-command rules and was refused.",
+    "E_PC_DENIED": "The command hits a hard-deny rule or the configured denylist.",
+    "E_PC_NOT_ALLOWED": "The command does not match the configured allowlist.",
+    "E_PC_APPROVAL_REQUIRED": "dangerPolicy=confirm: retry with confirm:true after reviewing the danger reasons.",
+    "E_PC_DESTROY_CONFIRM": "The pc_destroy confirmation word did not match.",
+    "E_UNSUPPORTED": "The selected backend does not support this operation.",
+    "E_NOT_PROVISIONED": "The role has no computer instance yet.",
+    "E_PC": "Another computer/tool failure occurred."
+  }
+}

@@ -1,0 +1,24 @@
+- insert:
+    - id: agent-software-computer-podman
+      name: agent-software-computer-podman
+      config:
+        binary: podman
+        host: ''
+        image: docker.io/library/debian:bookworm-slim
+        pullPolicy: missing
+        memory: 1g
+        cpus: 2
+        disk: ''
+        network: podman
+        user: ''
+        workdir: /work
+        mountRoleDir: true
+        autoStart: true
+        init: false
+        namePrefix: agent-software-podman-
+        stopTimeoutSec: 5
+        execTimeoutMs: 30000
+        pullTimeoutMs: 300000
+        maxOutputBytes: 65536
+        probeTimeoutMs: 3000
+        probeCacheMs: 15000

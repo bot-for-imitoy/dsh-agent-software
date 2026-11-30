@@ -8,12 +8,16 @@
 ctx.computerManager
   .backends()                        // { id, available, detail }[]，优先级顺序，local 最后
   .provision(roleId, { backend? })   // Promise<{ backend, detail, fallback?, warning? }>
-  .exec(roleId, command)             // Promise<{ code, stdout, stderr, timedOut?, truncated?, fallback? }>
+  .exec(roleId, command, { timeoutMs?, maxBytes? })
+                                     // Promise<{ code, stdout, stderr, timedOut?, truncated?, fallback?, backend? }>
   .status(roleId)                    // Promise<{ backend, ready, detail }>
   .destroy(roleId)                   // Promise<void>
   .copyIn(roleId, hostPath, remotePath)
   .copyOut(roleId, remotePath, hostPath)
   .register({ id, ... })             // () => void（disposer），SPEC 之外新增
+  .start(roleId)                     // 启动/创建，P2 追加的可选方法
+  .stop(roleId)                      // 停止但保留实例，P2 追加
+  .logs(roleId, { tail? })           // 后端日志，P2 追加
   .panel()                           // 面板快照，SPEC 之外新增
 ```
 
@@ -30,10 +34,16 @@ computerManager.register({
   async destroy({ roleId, dir }) {},
   async copyIn({ roleId, dir }, hostPath, remotePath) {},
   async copyOut({ roleId, dir }, remotePath, hostPath) {},
+  async start({ roleId, dir }) {},                  // 可选：manager.start()
+  async stop({ roleId, dir }) {},                   // 可选：manager.stop()
+  async logs({ roleId, dir }, { tail }) {},         // 可选：manager.logs()
+  panel({ roleId, dir }) {},                        // 可选：后端自己的快照
 })
 ```
 
-没实现的方法有默认行为：`provision` 返回 detail、`status` 视为就绪、`destroy` 空操作、`copyIn/copyOut` 抛 `E_UNSUPPORTED`。`available` 返回 Promise 时按「可用」处理并记一次告警（`backends()` 必须保持同步数组）。
+没实现的方法有默认行为：`provision` 返回 detail、`status` 视为就绪、`destroy` 空操作、`copyIn/copyOut` 抛 `E_UNSUPPORTED`；`start` 缺省时用 `provision`，`stop`/`logs` 缺省时抛 `E_UNSUPPORTED`。`available` 返回 Promise 时按「可用」处理并记一次告警（`backends()` 必须保持同步数组）。
+
+`start/stop/logs` 是 P2 追加的**可选**方法，老后端（包括 `local`）不实现也能继续被 P1 调用方使用。`exec` 的第三个参数是 P2 追加的可选每次调用上限；不传时沿用 `localTimeoutMs` / `maxOutputBytes`。
 
 ## 数据
 
@@ -74,7 +84,8 @@ computerManager.register({
 | `E_BACKEND_UNAVAILABLE` | 后端不可用且关了降级 / 启动失败且关了降级 |
 | `E_SPAWN` | `/bin/sh` 起不来 |
 | `E_PATH` | 容器内路径越界 |
-| `E_UNSUPPORTED` | 后端没实现 copy |
+| `E_UNSUPPORTED` | 后端没实现 copy/stop/logs |
+| `E_NOT_PROVISIONED` | `logs()` 时角色还没有电脑实例 |
 | `E_STORE` | `computers.json` 读写失败（含坏 JSON） |
 
 服务方法**抛** `ComputerError`（带 `.code` / `.details`），不返回 `{ ok:false }`；`tools-pc`（P2）负责把它翻译成工具结果。
@@ -105,4 +116,4 @@ store 缺失时 local 在 `backends()` 里标为 `available:false`（detail 说�
 node --test packages/agent-software-computers/test/*.test.mjs
 ```
 
-32 项：后端注册/顺序/可用性、provision 与两种降级、exec（cwd/HOME/退出码/超时/截断/回退）、status/destroy、copyIn/copyOut 与越界、panel、坏 `computers.json`、缺 store。用 `mkdtemp` 临时数据根 + 真 `/bin/sh`，不启动 DSH、不联网、不跑容器。
+36 项：后端注册/顺序/可用性、provision 与两种降级、exec（cwd/HOME/退出码/超时/截断/回退/每次调用上限）、status/destroy、copyIn/copyOut 与越界、start/stop/logs 生命周期、panel、坏 `computers.json`、缺 store。用 `mkdtemp` 临时数据根 + 真 `/bin/sh`，不启动 DSH、不联网、不跑容器。

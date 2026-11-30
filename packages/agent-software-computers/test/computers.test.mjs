@@ -341,3 +341,68 @@ describe('normalizeExec', () => {
     })
   })
 })
+
+describe('lifecycle (start / stop / logs)', () => {
+  it('provisions and starts a role that has no instance yet', async () => {
+    const data = store()
+    const { manager } = createManager(data)
+    const started = await manager.start('role-a')
+    assert.equal(started.backend, 'local')
+    assert.equal(started.running, true)
+    assert.equal(started.changed, true)
+    assert.equal(started.provisioned, true)
+    assert.equal(existsSync(path.join(data.root, 'roles', 'role-a', 'computer')), true)
+  })
+
+  it('calls the backend start/stop hooks and records detail', async () => {
+    const data = store()
+    const calls = []
+    const { manager } = createManager(data)
+    manager.register({
+      id: 'fake',
+      available: true,
+      async provision() { return { detail: 'fake provisioned' } },
+      async start() { calls.push('start'); return { detail: 'fake started', running: true, changed: true } },
+      async stop() { calls.push('stop'); return { detail: 'fake stopped' } },
+      async logs() { return { logs: 'line-1\nline-2\n', truncated: true, detail: 'fake logs' } },
+      async exec() { return { code: 0 } },
+    })
+    data.writeJson('computers.json', { instances: { 'role-a': { backend: 'fake', detail: 'fake provisioned' } } })
+
+    const started = await manager.start('role-a')
+    assert.deepEqual(calls, ['start'])
+    assert.equal(started.detail, 'fake started')
+    const stopped = await manager.stop('role-a')
+    assert.deepEqual(calls, ['start', 'stop'])
+    assert.equal(stopped.stopped, true)
+    const logs = await manager.logs('role-a', { tail: 5 })
+    assert.equal(logs.backend, 'fake')
+    assert.equal(logs.logs, 'line-1\nline-2\n')
+    assert.equal(logs.truncated, true)
+  })
+
+  it('rejects stop/logs for local and unknown instances', async () => {
+    const data = store()
+    const { manager } = createManager(data)
+    await manager.provision('role-a')
+    await assert.rejects(manager.stop('role-a'), { code: CODES.UNSUPPORTED })
+    await assert.rejects(manager.logs('role-a'), { code: CODES.UNSUPPORTED })
+    await assert.rejects(manager.logs('role-z'), { code: CODES.NOT_PROVISIONED })
+    assert.deepEqual(await manager.stop('role-z'), { backend: 'local', stopped: false, detail: '未创建（没有需要停止的电脑）' })
+  })
+
+  it('passes per-call exec limits to the backend', async () => {
+    const data = store()
+    const seen = []
+    const { manager } = createManager(data)
+    manager.register({
+      id: 'fake',
+      available: true,
+      async provision() { return { detail: 'fake' } },
+      async exec(_ctx, _command, limits) { seen.push(limits); return { code: 0 } },
+    })
+    await manager.provision('role-a', { backend: 'fake' })
+    await manager.exec('role-a', 'true', { timeoutMs: 1234, maxBytes: 50 })
+    assert.deepEqual(seen, [{ timeoutMs: 1234, maxBytes: 50 }])
+  })
+})

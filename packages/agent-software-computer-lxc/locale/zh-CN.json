@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "公司电脑：LXC",
+    "description": "模拟公司的 LXC/LXD 电脑后端：每个角色一个容器，通过 computerManager 注册。auto 驱动先探测 LXD CLI，再探测 classic lxc-* 工具；远程 classic 走 SSH，远程 LXD 用配置的 remote。镜像（LXD）或 distro/release/arch（classic）、磁盘、内存、CPU、网络 profile 与 workdir 均可配置。命令带超时与输出上限；生命周期支持 start、stop、status、logs、destroy 与复制。能力探测会明确报告缺少的二进制、守护进程或 SSH 主机，而不是让插件激活失败。",
+    "detail": "README.md"
+  },
+  "tools": {},
+  "errors": {
+    "E_BACKEND_MISSING": "找不到 lxc/lxc-*，或它们不在 PATH 上。",
+    "E_BACKEND_UNAVAILABLE": "LXD 与 classic LXC 都不可达。",
+    "E_BAD_ARGS": "后端配置或参数不合法。",
+    "E_SPAWN": "后端命令无法启动。",
+    "E_NOT_READY": "角色容器未运行。",
+    "E_PATH": "复制路径越出了容器工作目录。",
+    "E_LXC": "LXC/LXD 命令执行失败。",
+    "E_UNSUPPORTED": "该驱动/连接不支持此操作。"
+  }
+}

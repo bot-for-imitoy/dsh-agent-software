@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "title": "公司电脑工具",
+    "description": "角色电脑的命令入口：pc_exec、pc_status、pc_start、pc_stop、pc_logs、pc_destroy。身份来自调用方角色会话，插件不接受 roleId 参数。命令经 computerManager（local、Docker、Podman、QEMU 或 LXC）执行，带单次超时与输出上限。工具自己维护 allowlist/denylist 与危险命令策略，独立于 DSH 权限；每次决策可写入 roles/<roleId>/pc-audit.jsonl。没有电脑后端时返回 E_NO_COMPUTER，没有调用角色时返回 E_NO_ROLE。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "pc_exec": "在调用角色的电脑里执行 shell 命令，先过插件自己的策略检查。",
+    "pc_status": "查看角色电脑的后端、是否就绪、详情与后端可用性。",
+    "pc_start": "启动（必要时创建）调用角色的电脑。",
+    "pc_stop": "停止调用角色的电脑，保留实例与文件。",
+    "pc_logs": "读取角色电脑后端的最近日志。",
+    "pc_destroy": "删除角色电脑实例；需要配置的确认词。"
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_COMPUTER": "没有注册电脑后端（computerManager 缺失）。",
+    "E_NO_BACKEND": "当前没有可用的电脑后端。",
+    "E_NO_STORE": "公司数据存储不可用。",
+    "E_BAD_ARGS": "参数不合法，或命令为空/超长。",
+    "E_PC_DANGEROUS": "命令命中危险命令规则，已拒绝。",
+    "E_PC_DENIED": "命令命中硬禁止规则或配置的 denylist。",
+    "E_PC_NOT_ALLOWED": "命令不匹配配置的 allowlist。",
+    "E_PC_APPROVAL_REQUIRED": "dangerPolicy=confirm：核对危险原因后带 confirm:true 重试。",
+    "E_PC_DESTROY_CONFIRM": "pc_destroy 的确认词不匹配。",
+    "E_UNSUPPORTED": "所选后端不支持此操作。",
+    "E_NOT_PROVISIONED": "角色还没有电脑实例。",
+    "E_PC": "其它电脑/工具失败。"
+  }
+}

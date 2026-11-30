@@ -1,0 +1,18 @@
+{
+  "meta": {
+    "title": "Company computers: LXC",
+    "description": "LXC/LXD computer backend for the simulated company: one container per role, registered with computerManager. The auto driver probes the LXD CLI first and classic lxc-* tools second; remote classic hosts use SSH, remote LXD uses a configured remote. The image (LXD) or distro/release/arch (classic), disk, memory, CPU, network profile and workdir are configurable. Commands run with timeouts and output caps; lifecycle supports start, stop, status, logs, destroy and copy. Capability probing reports the missing binary, daemon or SSH host instead of failing activation.",
+    "detail": "README.md"
+  },
+  "tools": {},
+  "errors": {
+    "E_BACKEND_MISSING": "The lxc/lxc-* binary is not installed or not on PATH.",
+    "E_BACKEND_UNAVAILABLE": "Neither LXD nor classic LXC is reachable.",
+    "E_BAD_ARGS": "Invalid backend settings or arguments.",
+    "E_SPAWN": "A backend command could not be started.",
+    "E_NOT_READY": "The role container is not running.",
+    "E_PATH": "A copied path escapes the container work directory.",
+    "E_LXC": "An LXC/LXD command failed.",
+    "E_UNSUPPORTED": "The operation is not supported by this driver/connection."
+  }
+}

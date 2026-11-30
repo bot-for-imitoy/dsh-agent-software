@@ -1,0 +1,35 @@
+{
+  "name": "agent-software-computer-docker",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: Docker computer backend — one container per role registered with computerManager, with image/disk/memory/CPU settings, start/stop/status/exec/logs/destroy and docker cp copy in/out.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "computer",
+    "docker",
+    "container"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

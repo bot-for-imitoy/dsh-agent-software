@@ -1,0 +1,15 @@
+- insert:
+    - id: agent-software-tools-pc
+      name: agent-software-tools-pc
+      config:
+        dangerPolicy: deny
+        allowlist: []
+        denylist: []
+        defaultTimeoutMs: 30000
+        maxTimeoutMs: 600000
+        maxCommandChars: 4000
+        maxOutputBytes: 65536
+        allowDestroy: true
+        destroyConfirmation: DELETE
+        audit: true
+        maxAuditChars: 1000

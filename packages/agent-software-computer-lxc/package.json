@@ -1,0 +1,36 @@
+{
+  "name": "agent-software-computer-lxc",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DSH plugin: LXC/LXD computer backend — one container per role, classic lxc-* or LXD CLI, local or SSH/LXD remote, with image/disk/memory/CPU settings, start/stop/status/exec/logs/destroy.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "computer",
+    "lxc",
+    "lxd",
+    "container"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

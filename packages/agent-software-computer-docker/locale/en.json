@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "Company computers: Docker",
+    "description": "Docker computer backend for the simulated company: one container per role, registered with computerManager. The role directory is bind-mounted at /work; image, memory, CPU, disk, network and pull policy are configurable. Commands run through docker exec with a timeout and output caps. Lifecycle: start, stop, status, logs and destroy. Activation does not require a Docker daemon: an unavailable Docker is reported as unavailable, and the manager's local backend remains available.",
+    "detail": "README.md"
+  },
+  "tools": {},
+  "errors": {
+    "E_BACKEND_MISSING": "The docker CLI is not installed or not on PATH.",
+    "E_BACKEND_UNAVAILABLE": "The Docker daemon is not reachable.",
+    "E_BAD_ARGS": "Invalid backend settings or arguments.",
+    "E_SPAWN": "The docker CLI could not be started.",
+    "E_NOT_READY": "The role container is not running.",
+    "E_PATH": "A copied path escapes the role work directory.",
+    "E_DOCKER": "A docker command failed.",
+    "E_DOCKER_PULL": "The configured image could not be pulled.",
+    "E_UNSUPPORTED": "The operation is not supported by this backend."
+  }
+}

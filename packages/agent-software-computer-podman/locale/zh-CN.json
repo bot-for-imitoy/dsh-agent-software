@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "公司电脑：Podman",
+    "description": "模拟公司的 Podman 电脑后端：每个角色一个容器，通过 computerManager 注册。角色目录 bind mount 到 /work；镜像、内存、CPU、磁盘、网络与拉取策略均可配置。命令经 podman exec 执行，带超时与输出上限。生命周期支持 start、stop、status、logs、destroy。激活不要求 Podman 服务：Podman 不可用时如实标记为不可用，manager 的 local 后端仍然可用。",
+    "detail": "README.md"
+  },
+  "tools": {},
+  "errors": {
+    "E_BACKEND_MISSING": "找不到 podman CLI，或它不在 PATH 上。",
+    "E_BACKEND_UNAVAILABLE": "Podman 服务不可达。",
+    "E_BAD_ARGS": "后端配置或参数不合法。",
+    "E_SPAWN": "podman CLI 无法启动。",
+    "E_NOT_READY": "角色容器未运行。",
+    "E_PATH": "复制路径越出了角色工作目录。",
+    "E_PODMAN": "podman 命令执行失败。",
+    "E_PODMAN_PULL": "配置的镜像拉取失败。",
+    "E_UNSUPPORTED": "该后端不支持此操作。"
+  }
+}
