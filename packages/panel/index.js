@@ -1,0 +1,192 @@
+/**
+ * agent-software-panel — the unified 虚拟公司 panel for the AgentSoftware
+ * plugin family.
+ *
+ * Host half:
+ *  - `agentSoftwarePanel` Cordis service, exported to the browser as the
+ *    `agentSoftware` Remote namespace (source-mode Typert markers);
+ *  - `snapshot()` aggregates every family service's `panel()` read;
+ *  - `settings.*` is a whitelisted proxy over DSH's settings/config editor for
+ *    the eleven managed namespaces;
+ *  - `action()` runs safe operations (refresh/health/export/clock pause+resume);
+ *  - `dev()` runs developer-mode operations behind `devMode` + a confirmation
+ *    word + audit records.
+ *
+ * Client half: `client.js` registers one sidebar entry and the `main` panel
+ * with overview/clock/roles/computers/tools/settings/developer pages.
+ *
+ * @module agent-software-panel
+ */
+import { loadShipped } from './lib/shipped.js'
+import { Config, readPanelConfig } from './lib/config.js'
+import { createAudit } from './lib/audit.js'
+import { createSettingsProxy } from './lib/describe.js'
+import { createSnapshot } from './lib/snapshot.js'
+import { createTimeline } from './lib/timeline.js'
+import { createActions } from './lib/actions.js'
+import { createDev, CONFIRM_WORD } from './lib/dev.js'
+import { SERVICE_KEY, markRemoteMethods } from './lib/remote.js'
+
+const cordis = await loadShipped('@deepseek-ai/cordis')
+const protocol = await loadShipped('@deepseek-ai/dsh-typert-protocol')
+const { Service } = cordis
+const { RemoteError, bindTypertRemote } = protocol
+
+/** Cordis diagnostic name (must match the package name). */
+export const name = 'agent-software-panel'
+
+/** Required services: every family service is optional; the panel degrades. */
+export const inject = []
+
+export { Config, CONFIRM_WORD }
+
+/**
+ * The panel's Host service.
+ *
+ * Methods listed in `lib/remote.js` are exported to the browser. Parameter
+ * names matter: the Gateway's source-mode fallback reads them from the method
+ * source, so keep them plain identifiers matching the client descriptors.
+ */
+export class AgentSoftwarePanel extends Service {
+  /**
+   * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+   * @param {{ getConfig: () => object }} options live configuration reader
+   */
+  constructor(ctx, options) {
+    super(ctx, SERVICE_KEY)
+    this.typertRemote = bindTypertRemote(this, SERVICE_KEY, { namespace: 'agentSoftware' })
+    this.timeline = createTimeline()
+    this.audit = createAudit({ getStore: () => ctx.get('agentSoftwareStore') })
+    this.settingsProxy = createSettingsProxy(ctx)
+    this.reader = createSnapshot(ctx, { getConfig: options.getConfig, timeline: this.timeline })
+    this.actions = createActions(ctx, {
+      snapshot: () => this.reader.snapshot(null),
+      describe: () => this.settingsProxy.describe(),
+      audit: this.audit,
+      timeline: this.timeline,
+      getConfig: options.getConfig,
+    })
+    this.developer = createDev(ctx, {
+      getConfig: options.getConfig,
+      snapshot: () => this.reader.snapshot(null),
+      describe: () => this.settingsProxy.describe(),
+      audit: this.audit,
+      timeline: this.timeline,
+    })
+    // The clock may appear after the panel; bind whenever it exists and drop the
+    // subscription when it goes away, so the panel never holds a dead listener.
+    ctx.inject(['companyClock'], clockCtx => this.timeline.bind(clockCtx.companyClock))
+  }
+
+  /**
+   * Aggregate snapshot of the whole company.
+   *
+   * @param {string|null} roleId role scope for todo/note/time panels; null picks the first role
+   * @returns {object} snapshot
+   */
+  snapshot(roleId) {
+    return this.reader.snapshot(typeof roleId === 'string' && roleId !== '' ? roleId : null)
+  }
+
+  /**
+   * Read one note's full body on demand (expanded in the note browser).
+   *
+   * @param {string} roleId role id
+   * @param {string} name note file name
+   * @returns {object} `{ ok, note }` or `{ ok: false, error }`
+   */
+  'note.read'(roleId, name) {
+    return this.reader.readNote(roleId, name)
+  }
+
+  /** @returns {object} whitelisted settings description */
+  'settings.describe'() {
+    return this.settingsProxy.describe()
+  }
+
+  /**
+   * @param {string} ns namespace
+   * @param {Array<object>} ops path edits
+   * @param {number|null} revision expected revision
+   * @returns {Promise<object>} fresh namespace view
+   */
+  'settings.mutate'(ns, ops, revision) {
+    return this.settingsProxy.mutate(ns, ops, revision)
+  }
+
+  /**
+   * @param {string} ns namespace
+   * @param {object} patch fields
+   * @param {number|null} revision expected revision
+   * @returns {Promise<object>} fresh namespace view
+   */
+  'settings.update'(ns, patch, revision) {
+    return this.settingsProxy.update(ns, patch, revision)
+  }
+
+  /**
+   * @param {string} ns namespace
+   * @param {object} section complete values
+   * @param {number|null} revision expected revision
+   * @returns {Promise<object>} fresh namespace view
+   */
+  'settings.replace'(ns, section, revision) {
+    return this.settingsProxy.replace(ns, section, revision)
+  }
+
+  /**
+   * @param {string} ns namespace
+   * @param {number|null} revision expected revision
+   * @returns {Promise<object>} fresh namespace view
+   */
+  'settings.reset'(ns, revision) {
+    return this.settingsProxy.reset(ns, revision)
+  }
+
+  /**
+   * Run one safe action.
+   *
+   * @param {string} action action name
+   * @param {object} payload payload
+   * @returns {Promise<object>} result
+   */
+  action(action, payload) {
+    return this.actions.dispatch(action, payload ?? {})
+  }
+
+  /**
+   * Run one developer operation.
+   *
+   * @param {string} op operation name
+   * @param {object} payload payload
+   * @returns {Promise<object>} result
+   */
+  dev(op, payload) {
+    return this.developer.dispatch(op, payload ?? {})
+  }
+}
+
+markRemoteMethods(AgentSoftwarePanel.prototype)
+
+/**
+ * Main plugin entry.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {Record<string, unknown>} config live plugin configuration
+ * @returns {void}
+ * @throws {Error} when another panel instance already provides the service
+ */
+export function apply(ctx, config) {
+  if (ctx.get(SERVICE_KEY) !== undefined) {
+    throw new Error('agentSoftwarePanel 已被另一个插件注册；请只启用一个 agent-software-panel。')
+  }
+  new AgentSoftwarePanel(ctx, { getConfig: () => readPanelConfig(config) })
+  try {
+    ctx.logger?.info?.(
+      `[agent-software-panel] ready; namespace=agentSoftware, devMode=${readPanelConfig(config).devMode}, hidden=${JSON.stringify(readPanelConfig(config).hiddenPanels)}`,
+    )
+  } catch {}
+}
+
+/** Re-exported so tests and callers can name the refusal code. */
+export { RemoteError }

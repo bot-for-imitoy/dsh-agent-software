@@ -42,6 +42,7 @@ export const Config = z.object({
  * @returns {void}
  */
 export function apply(ctx, config) {
+  ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const log = (level, message, error) => {
     const sink = ctx.logger?.[level]
     if (typeof sink === 'function') sink.call(ctx.logger, `[tools-talk] ${message}`, error)

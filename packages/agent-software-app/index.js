@@ -29,6 +29,7 @@ export { Config, COMPANIONS }
  * @throws {AgentSoftwareError} `E_CONFIG`, `E_SERVICE_EXISTS`, or `E_COMPANIONS` in strict mode
  */
 export function apply(ctx, config) {
+  ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settings = readConfig(config)
 
   if (ctx.get('agentSoftwareApp') !== undefined) {

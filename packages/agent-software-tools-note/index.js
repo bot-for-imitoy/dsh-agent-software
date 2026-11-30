@@ -11,7 +11,7 @@
  */
 import { loadShipped } from './lib/shipped.js'
 import { createTools } from './lib/tools.js'
-import { listNoteNames } from './lib/note.js'
+import { listNoteNames, noteDetail, noteIndex, ROLE_ID_PATTERN } from './lib/note.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
 const z = schemastery.default ?? schemastery
@@ -40,6 +40,7 @@ export const Config = z.object({
  * @returns {void}
  */
 export function apply(ctx, config) {
+  ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const log = (level, message, error) => {
     const sink = ctx.logger?.[level]
     if (typeof sink === 'function') sink.call(ctx.logger, `[tools-note] ${message}`, error)
@@ -59,7 +60,9 @@ export function apply(ctx, config) {
   }
 
   // Optional provider service: the roles plugin probes `agentSoftwareNote`
-  // when it resolves a role's tool set; panel() lists one role's note names.
+  // when it resolves a role's tool set; the company panel uses `panel()` for
+  // note counts, `list()` for metadata + summaries (no bodies), and `read()`
+  // only when the user expands one note.
   const provider = {
     plugin: name,
     tools: ['note_write', 'note_read', 'note_list', 'note_search'],
@@ -76,6 +79,53 @@ export function apply(ctx, config) {
         return { ok: true, count: notes.length, notes }
       } catch (error) {
         return { ok: false, code: 'E_STORE', error: error instanceof Error ? error.message : String(error), notes: [] }
+      }
+    },
+    /**
+     * Read-only note index for the company panel.
+     *
+     * @param {string} roleId role id
+     * @param {{ limit?: number, summaryChars?: number }} [options] page and summary sizes
+     * @returns {object} `{ ok, count, notes }`, never throws
+     */
+    list(roleId, options = {}) {
+      if (typeof roleId !== 'string' || !ROLE_ID_PATTERN.test(roleId)) {
+        return { ok: false, code: 'E_BAD_ARGS', error: 'roleId 不是合法的角色 id', notes: [], count: 0 }
+      }
+      const store = ctx.get('agentSoftwareStore')
+      if (store === undefined || store === null) {
+        return { ok: false, code: 'E_NO_STORE', error: 'agentSoftwareStore 不可用', notes: [], count: 0 }
+      }
+      try {
+        return { ok: true, ...noteIndex(store, roleId, options) }
+      } catch (error) {
+        return { ok: false, code: 'E_STORE', error: error instanceof Error ? error.message : String(error), notes: [], count: 0 }
+      }
+    },
+    /**
+     * Read one note's full body on demand.
+     *
+     * @param {string} roleId role id
+     * @param {string} name note file name
+     * @returns {object} `{ ok, name, title, tags, created, updated, content, bytes }`, never throws
+     */
+    read(roleId, name) {
+      if (typeof roleId !== 'string' || !ROLE_ID_PATTERN.test(roleId)) {
+        return { ok: false, code: 'E_BAD_ARGS', error: 'roleId 不是合法的角色 id' }
+      }
+      const store = ctx.get('agentSoftwareStore')
+      if (store === undefined || store === null) {
+        return { ok: false, code: 'E_NO_STORE', error: 'agentSoftwareStore 不可用' }
+      }
+      try {
+        return { ok: true, ...noteDetail(store, roleId, name) }
+      } catch (error) {
+        return {
+          ok: false,
+          code: error?.code ?? 'E_STORE',
+          error: error instanceof Error ? error.message : String(error),
+          ...(error?.extra ?? {}),
+        }
       }
     },
   }

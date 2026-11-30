@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "title": "Virtual company",
+    "description": "One sidebar panel for the AgentSoftware plugin family: aggregated company status, editable configuration for every family plugin, page visibility, and a developer area with audited dangerous actions. Serves as the family settings surface; see docs/MIGRATION.md for what the generated pages did in this DSH version."
+  },
+  "settings": {
+    "title": "Virtual company panel",
+    "hiddenPanels": {
+      "label": "Hidden pages",
+      "description": "Page ids to hide (empty hides nothing): overview, clock, roles, computers, tools. The settings and developer pages cannot be hidden."
+    },
+    "devMode": {
+      "label": "Developer mode",
+      "description": "Show the developer page and allow the Host-side developer operations. Dangerous actions still require a confirmation word."
+    }
+  },
+  "panel": {
+    "title": "Virtual company",
+    "overview": "Overview",
+    "clock": "Clock",
+    "roles": "Roles",
+    "computers": "Computers",
+    "tools": "Tools",
+    "settings": "Settings",
+    "dev": "Developer",
+    "hide": "Hide this page",
+    "showAll": "Show all",
+    "refresh": "Refresh",
+    "health": "Health check",
+    "export": "Export configuration",
+    "conflict": "This configuration changed elsewhere.",
+    "overwrite": "Overwrite",
+    "discard": "Discard my changes",
+    "save": "Save all changes",
+    "saved": "Saved",
+    "reset": "Reset to defaults",
+    "secretSet": "Set",
+    "secretUnset": "Not set",
+    "secretClear": "Clear",
+    "addLine": "Add line",
+    "rawHint": "This value is shown as raw JSON because the form model does not flatten it; no field is hidden.",
+    "devRequired": "Turn on developer mode in Settings to open this page.",
+    "confirmWord": "Type CONFIRM to continue",
+    "emptyPage": "This page is hidden. Use Settings to show it again."
+  }
+}

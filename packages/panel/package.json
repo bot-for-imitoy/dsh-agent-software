@@ -1,0 +1,53 @@
+{
+  "name": "agent-software-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Unified 虚拟公司 panel for the AgentSoftware plugin family: one sidebar entry with overview, clock, roles, computers, tools, settings and developer pages; it reads and writes every family plugin's configuration and hosts the family's settings-page migration.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "panel",
+    "ui"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "scripts"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dump:describe": "node scripts/dump-describe.js",
+    "diff:config": "node scripts/diff-config.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}

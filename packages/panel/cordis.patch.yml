@@ -1,0 +1,6 @@
+- insert:
+    - id: agent-software-panel
+      name: 'agent-software-panel'
+      config:
+        hiddenPanels: []
+        devMode: false

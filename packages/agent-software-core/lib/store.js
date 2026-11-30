@@ -50,6 +50,68 @@ export function localStamp(at = new Date()) {
 }
 
 /**
+ * Collapse a journal body into a single-line excerpt.
+ *
+ * @param {string} body journal body
+ * @param {number} [maxChars] excerpt length cap
+ * @returns {string} excerpt
+ */
+export function journalExcerpt(body, maxChars = 240) {
+  const flat = String(body ?? '').replace(/\s+/g, ' ').trim()
+  const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 240
+  if ([...flat].length <= limit) return flat
+  return `${[...flat].slice(0, limit).join('').trimEnd()}…`
+}
+
+/**
+ * Parse one journal Markdown file into entry sections.
+ *
+ * The writer (`store.journal`) emits `## HH:MM title` sections with an optional
+ * `标签：a, b` line and the body; hand-edited files are tolerated. The full body
+ * stays on the Host: the panel receives an excerpt.
+ *
+ * @param {string} text journal file contents
+ * @param {{ date?: string, roleId?: string, excerptChars?: number }} [meta] file metadata
+ * @returns {Array<{ date: string, time: string, title: string, tags: string[], excerpt: string, chars: number }>} entries
+ */
+export function parseJournalText(text, meta = {}) {
+  const date = typeof meta.date === 'string' ? meta.date : ''
+  const excerptChars = Number.isInteger(meta.excerptChars) && meta.excerptChars > 0 ? meta.excerptChars : 240
+  const entries = []
+  let current = null
+  const push = () => {
+    if (current === null) return
+    const body = current.body.join('\n').trim()
+    entries.push({
+      date,
+      time: current.time,
+      title: current.title,
+      tags: current.tags,
+      excerpt: journalExcerpt(body, excerptChars),
+      chars: body.length,
+    })
+    current = null
+  }
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const heading = /^##[ \t]+([0-9]{1,2}:[0-9]{2})[ \t]*(.*)$/.exec(line)
+    if (heading !== null) {
+      push()
+      current = { time: heading[1].length === 4 ? `0${heading[1]}` : heading[1], title: heading[2].trim(), tags: [], body: [] }
+      continue
+    }
+    if (current === null) continue
+    const tagLine = /^(?:标签|Tags)[：:][ \t]*(.*)$/.exec(line)
+    if (tagLine !== null && current.body.every(part => part.trim() === '')) {
+      current.tags = tagLine[1].split(',').map(tag => tag.trim()).filter(tag => tag !== '')
+      continue
+    }
+    current.body.push(line)
+  }
+  push()
+  return entries
+}
+
+/**
  * Normalize one relative path into safe segments.
  *
  * @param {unknown} rel relative path
@@ -345,6 +407,49 @@ export function createStore(options) {
       if (tags.length > 0) parts.push(`${language === 'en' ? 'Tags' : '标签'}：${tags.join(', ')}\n\n`)
       if (body !== '') parts.push(`${body.replace(/\n{3,}/g, '\n\n')}\n\n`)
       appendTextDurably(file, parts.join(''))
+    },
+
+    /**
+     * Read one role's recent journal entries (newest first).
+     *
+     * This is the panel's read-only journal adapter: it lists the journal dates,
+     * opens at most `maxDays` newest files, and returns entry excerpts — never a
+     * full document — so a 4-second snapshot poll cannot grow without bound.
+     *
+     * @param {string} roleId role id
+     * @param {{ limit?: number, maxDays?: number, excerptChars?: number }} [journalOptions] page and excerpt sizes
+     * @returns {{ roleId: string, dates: string[], entries: Array<{ date: string, time: string, title: string, tags: string[], excerpt: string, chars: number }> }} entries
+     * @throws {AgentSoftwareError} `E_BAD_ROLE_ID` for an unsafe role id
+     */
+    journalEntries(roleId, journalOptions = {}) {
+      assertRoleId(roleId)
+      const limit = Number.isInteger(journalOptions.limit) && journalOptions.limit >= 0 ? journalOptions.limit : 10
+      const maxDays = Number.isInteger(journalOptions.maxDays) && journalOptions.maxDays > 0 ? journalOptions.maxDays : 7
+      const excerptChars = Number.isInteger(journalOptions.excerptChars) && journalOptions.excerptChars > 0
+        ? journalOptions.excerptChars
+        : 240
+      const dates = service.list('journals', { suffix: '' })
+        .filter(entry => /^\d{4}-\d{2}-\d{2}$/.test(entry))
+        .sort()
+        .reverse()
+      const entries = []
+      for (const date of dates.slice(0, maxDays)) {
+        const file = resolveRelative(`journals/${date}/${roleId}.md`)
+        let text
+        try {
+          text = readFileSync(file, 'utf8')
+        } catch (error) {
+          if (error?.code === 'ENOENT') continue
+          throw new AgentSoftwareError(CODES.IO, `读取期刊失败：${file}：${messageOf(error)}`, { cause: error })
+        }
+        entries.push(...parseJournalText(text, { date, roleId, excerptChars }))
+      }
+      entries.sort((left, right) => {
+        const leftKey = `${left.date} ${left.time}`
+        const rightKey = `${right.date} ${right.time}`
+        return leftKey < rightKey ? 1 : leftKey > rightKey ? -1 : 0
+      })
+      return { roleId, dates: dates.slice(0, maxDays), entries: entries.slice(0, limit) }
     },
 
     /**

@@ -41,6 +41,7 @@ export { Config }
  * @throws {AgentSoftwareError} `E_CONFIG`, `E_TEMPLATE`, or `E_SERVICE_EXISTS`
  */
 export function apply(ctx, config) {
+  ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settings = readConfig(config)
   const templates = loadTemplates(settings.templateDir)
   if (templates.length !== 55 && settings.templateDir === defaultTemplateDir()) {

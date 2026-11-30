@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "title": "虚拟公司",
+    "description": "AgentSoftware 插件族的统一侧栏面板：聚合公司状态、编辑每个家族插件的配置、控制页面可见性，并提供带审计的危险操作开发者区。作为插件族的统一设置入口；这些插件在 DSH 0.2.2-rc.5 上的自动设置页情况见 docs/MIGRATION.md。"
+  },
+  "settings": {
+    "title": "虚拟公司面板",
+    "hiddenPanels": {
+      "label": "隐藏的页面",
+      "description": "要隐藏的页面 id（空表示谁都不隐藏）：overview、clock、roles、computers、tools。设置页与开发者页不可隐藏。"
+    },
+    "devMode": {
+      "label": "开发者模式",
+      "description": "显示开发者页，并允许 Host 侧开发者操作。危险操作仍需确认词。"
+    }
+  },
+  "panel": {
+    "title": "虚拟公司",
+    "overview": "总览",
+    "clock": "时钟",
+    "roles": "角色",
+    "computers": "电脑",
+    "tools": "工具",
+    "settings": "设置",
+    "dev": "开发者",
+    "hide": "隐藏此页",
+    "showAll": "全部显示",
+    "refresh": "刷新",
+    "health": "健康检查",
+    "export": "导出配置",
+    "conflict": "这个配置已在别处修改。",
+    "overwrite": "覆盖",
+    "discard": "放弃我的修改",
+    "save": "保存全部变更",
+    "saved": "已保存",
+    "reset": "恢复默认",
+    "secretSet": "已设置",
+    "secretUnset": "未设置",
+    "secretClear": "清除",
+    "addLine": "添加一行",
+    "rawHint": "表单模型没有拆分这个值，因此用原始 JSON 显示；不会隐藏任何字段。",
+    "devRequired": "请在设置里打开开发者模式后再进入此页。",
+    "confirmWord": "输入 CONFIRM 继续",
+    "emptyPage": "这一页被隐藏了。可在设置里重新显示。"
+  }
+}

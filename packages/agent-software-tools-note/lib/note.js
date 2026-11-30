@@ -455,6 +455,110 @@ function readResult(name, source, parsed = parseNoteText(source.text)) {
 }
 
 /**
+ * Turn a note body into a single-line summary.
+ *
+ * The panel shows summaries by default; the full body is only read on demand
+ * (`noteDetail`). Whitespace is collapsed and long bodies are cut at a word-ish
+ * boundary so a snapshot stays small and never carries a whole document.
+ *
+ * @param {string} content note body
+ * @param {number} [maxChars] summary length cap
+ * @returns {string} summary
+ */
+export function summarizeNote(content, maxChars = 160) {
+  const flat = String(content ?? '')
+    .replace(/^#{1,6}[ \t]*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 160
+  if ([...flat].length <= limit) return flat
+  return `${[...flat].slice(0, limit).join('').trimEnd()}…`
+}
+
+/**
+ * Read one role's note index: file names plus frontmatter metadata and a short
+ * summary, newest first.
+ *
+ * Only the newest `limit` files are opened; the directory listing and `stat`
+ * calls produce the ordering, so a role with many notes does not pay for
+ * parsing every body on each panel refresh. The body itself is never included.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {string} roleId safe role id
+ * @param {{ limit?: number, summaryChars?: number }} [options] page and summary size
+ * @returns {{ count: number, notes: Array<{ name: string, title: string, tags: string[], updated: string, created: string, bytes: number, summary: string }> }} index
+ */
+export function noteIndex(store, roleId, options = {}) {
+  const limit = Number.isInteger(options.limit) && options.limit >= 0 ? options.limit : 10
+  const summaryChars = Number.isInteger(options.summaryChars) && options.summaryChars > 0 ? options.summaryChars : 160
+  const names = listNoteNames(store, roleId)
+  const entries = []
+  for (const name of names) {
+    let stamp = 0
+    try {
+      stamp = statSync(noteFilePath(store, roleId, name)).mtimeMs
+    } catch {
+      // A note deleted between list() and stat() must not hide the rest.
+      continue
+    }
+    entries.push({ name, stamp })
+  }
+  entries.sort((left, right) => right.stamp - left.stamp || left.name.localeCompare(right.name))
+  const notes = []
+  for (const entry of entries.slice(0, limit)) {
+    let source
+    try {
+      source = readNoteSource(store, roleId, entry.name)
+    } catch {
+      // Deletion race: skip the unreadable note.
+      continue
+    }
+    const parsed = parseNoteText(source.text)
+    const body = parsed.ok === true ? parsed.content : source.text
+    notes.push({
+      name: entry.name,
+      title: parsed.ok === true ? parsed.title : entry.name.slice(0, -3),
+      tags: parsed.ok === true ? parsed.tags : [],
+      created: parsed.ok === true ? isoOr(parsed.created, source.mtime) : source.mtime,
+      updated: parsed.ok === true ? isoOr(parsed.updated, source.mtime) : source.mtime,
+      bytes: Buffer.byteLength(body, 'utf8'),
+      summary: summarizeNote(body, summaryChars),
+    })
+  }
+  return { count: names.length, notes }
+}
+
+/**
+ * Read one note with its full body. This is the on-demand half of the panel
+ * note browser; callers must pass an explicit name.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {string} roleId safe role id
+ * @param {string} name note file name (`*.md` or the bare title slug)
+ * @returns {{ name: string, title: string, tags: string[], created: string, updated: string, content: string, bytes: number }} note
+ * @throws {NoteError} `E_NO_NOTE` when the note is missing, `E_PATH`/`E_BAD_ARGS` for an illegal name
+ */
+export function noteDetail(store, roleId, name) {
+  let normalized
+  try {
+    normalized = normalizeNoteName(name)
+  } catch (error) {
+    if (error instanceof NoteError) throw error
+    throw new NoteError(CODES.PATH, `非法笔记名：${messageOf(error)}`)
+  }
+  let source
+  try {
+    source = readNoteSource(store, roleId, normalized)
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new NoteError(CODES.NO_NOTE, `笔记不存在：${normalized}`, { available: listNoteNames(store, roleId).slice(0, 10) })
+    }
+    throw error
+  }
+  return { name: normalized, ...readResult(normalized, source) }
+}
+
+/**
  * Resolve the two optional services plus the caller identity, in the same
  * order as the `talk` plugin: store first, then roles.
  *

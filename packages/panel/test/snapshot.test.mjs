@@ -1,0 +1,123 @@
+/**
+ * snapshot.test.mjs — aggregate snapshot behaviour and failure isolation.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createSnapshot } from '../lib/snapshot.js'
+import { fakeCtx } from './helpers.mjs'
+
+/**
+ * Build a fake company context.
+ *
+ * @param {object} [overrides] service overrides
+ * @returns {object} fake context
+ */
+function company(overrides = {}) {
+  const store = {
+    panel: () => ({ dataDir: '/tmp/data', language: 'zh-CN', backupFormat: 'tar.gz', backupDir: '', templateCount: 55, roles: 2, journalDays: 1, eventFiles: 3 }),
+  }
+  const clock = {
+    panel: () => ({
+      now: { date: '2026-01-05', time: '09:00', iso: '2026-01-05T09:00:00.000Z', phase: 'working' },
+      running: true, paused: false, timers: [{ id: 1 }],
+    }),
+  }
+  const roles = {
+    panel: () => ({
+      roles: [
+        { id: 'alice', name: 'Alice', state: 'working', wakeCount: 2 },
+        { id: 'bob', name: 'Bob', state: 'idle', wakeCount: 0 },
+      ],
+      count: 2,
+      budget: { dailyLimitUsd: 0, wakesToday: 2 },
+    }),
+  }
+  const computers = { panel: () => ({ ok: true, backends: [{ id: 'local', available: true }], priority: ['local'], instances: [{ roleId: 'alice', backend: 'local' }] }) }
+  const talk = { panel: () => ({ ok: true, dedupeWindowMs: 60000, wakeMaxChars: 2000, groups: [{ name: 'team', members: ['alice'], description: '' }] }) }
+  const client = { panel: () => ({ ok: true, total: 3, unread: 1, awaitingReply: 1, recentUnread: [] }) }
+  const todo = { panel: roleId => ({ counts: { open: 2, done: 1, overdue: 0 }, items: [{ id: `${roleId}-1`, title: 'write', done: false }] }) }
+  const note = { panel: roleId => ({ ok: true, count: 1, notes: [`${roleId}.md`] }) }
+  const time = { panel: () => ({ ok: true, now: { time: '09:00' }, shift: null, reminders: [{ at: '2026-01-05T10:00:00Z' }] }) }
+  const app = { check: () => ({ ok: true, missing: [], summary: 'all good' }) }
+  const services = {
+    agentSoftwareStore: store,
+    companyClock: clock,
+    agentSoftwareRoles: roles,
+    computerManager: computers,
+    agentSoftwareTalk: talk,
+    agentSoftwareClientInbox: client,
+    agentSoftwareTodo: todo,
+    agentSoftwareNote: note,
+    agentSoftwareTime: time,
+    agentSoftwareApp: app,
+    ...overrides,
+  }
+  return { ctx: fakeCtx(services), services }
+}
+
+test('snapshot aggregates all ten services and counts', () => {
+  const { ctx } = company()
+  const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['tools'], devMode: true }) })
+  const snapshot = reader.snapshot()
+  assert.equal(snapshot.services.length, 10)
+  assert.ok(snapshot.services.every(row => row.ok === true))
+  assert.equal(snapshot.roleId, 'alice', 'first role is the default scope')
+  assert.equal(snapshot.counts.roles, 2)
+  assert.equal(snapshot.counts.busyRoles, 1)
+  assert.equal(snapshot.counts.templates, 55)
+  assert.equal(snapshot.counts.timers, 1)
+  assert.equal(snapshot.counts.computers, 1)
+  assert.equal(snapshot.counts.groups, 1)
+  assert.equal(snapshot.counts.clientUnread, 1)
+  assert.equal(snapshot.counts.todosOpen, 2)
+  assert.equal(snapshot.counts.notes, 1)
+  assert.equal(snapshot.counts.reminders, 1)
+  assert.deepEqual(snapshot.panel.hiddenPanels, ['tools'])
+  assert.equal(snapshot.panel.devMode, true)
+  assert.ok(snapshot.panel.pages.some(page => page.id === 'settings' && page.hideable === false))
+  assert.deepEqual(snapshot.roleIds, ['alice', 'bob'])
+})
+
+test('every service row carries its page and bilingual label', () => {
+  const { ctx } = company()
+  const reader = createSnapshot(ctx, { getConfig: () => ({}) })
+  for (const row of reader.snapshot().services) {
+    assert.ok(row.entryId && row.service && row.page)
+    assert.ok(row.zh && row.en)
+  }
+})
+
+test('an explicit roleId scopes role-taking services', () => {
+  const { ctx } = company()
+  const reader = createSnapshot(ctx, { getConfig: () => ({}) })
+  const snapshot = reader.snapshot('bob')
+  assert.equal(snapshot.roleId, 'bob')
+  const todo = snapshot.services.find(row => row.service === 'agentSoftwareTodo')
+  assert.equal(todo.value.items[0].id, 'bob-1')
+})
+
+test('missing and throwing services become labelled error rows', () => {
+  const { ctx } = company({ companyClock: undefined })
+  const reader = createSnapshot(ctx, { getConfig: () => ({}) })
+  const snapshot = reader.snapshot()
+  const clock = snapshot.services.find(row => row.service === 'companyClock')
+  assert.equal(clock.present, false)
+  assert.equal(clock.ok, false)
+  assert.equal(clock.error.code, 'E_NO_SERVICE')
+  const others = snapshot.services.filter(row => row.service !== 'companyClock')
+  assert.ok(others.every(row => row.ok === true), 'one missing service must not fail the snapshot')
+
+  const throwing = createSnapshot(fakeCtx({
+    agentSoftwareRoles: { panel: () => { throw Object.assign(new Error('boom'), { code: 'E_BOOM' }) } },
+  }), { getConfig: () => ({}) })
+  const report = throwing.snapshot()
+  const roles = report.services.find(row => row.service === 'agentSoftwareRoles')
+  assert.equal(roles.ok, false)
+  assert.equal(roles.error.code, 'E_BOOM')
+})
+
+test('hiddenPanels is normalized: unknown ids and settings are dropped', () => {
+  const { ctx } = company()
+  const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['clock', 'settings', 'nope', 'clock'], devMode: false }) })
+  assert.deepEqual(reader.snapshot().panel.hiddenPanels, ['clock'])
+})

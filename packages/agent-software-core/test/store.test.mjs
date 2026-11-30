@@ -204,3 +204,27 @@ test('panel reports the layout and template count', () => {
     cleanup()
   }
 })
+
+test('journalEntries reads recent sections newest first with excerpts', () => {
+  const { store, cleanup } = fixture()
+  try {
+    store.journal('architect', { title: '早会', body: '讨论接口。', tags: ['会议'] })
+    store.writeJson('roles/architect/state.json', {})
+    store.journalEntries('architect')
+    const day = new Date().toISOString().slice(0, 10)
+    const file = path.join(store.root, 'journals', day, 'architect.md')
+    const text = readFileSync(file, 'utf8')
+    assert.match(text, /## /)
+    const result = store.journalEntries('architect', { limit: 5, excerptChars: 4 })
+    assert.equal(result.roleId, 'architect')
+    assert.deepEqual(result.dates, [day])
+    assert.equal(result.entries.length, 1)
+    assert.equal(result.entries[0].title, '早会')
+    assert.deepEqual(result.entries[0].tags, ['会议'])
+    assert.equal(result.entries[0].excerpt, '讨论接口…')
+    assert.throws(() => store.journalEntries('../escape'), error => error.code === 'E_BAD_ROLE_ID')
+    assert.deepEqual(store.journalEntries('nobody', { limit: 5 }).entries, [])
+  } finally {
+    cleanup()
+  }
+})
