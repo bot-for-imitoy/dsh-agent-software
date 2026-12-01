@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+/**
+ * setup-company-profile.mjs — build the company's headless profile from scratch.
+ *
+ * The first trial's profile was assembled by hand (copy the shipped `headless`
+ * template, add `link:` dependencies, write a patch). That worked, but it is not
+ * reproducible from the repo. This script does the same steps in the open:
+ *
+ *   1. scaffold `<DSH_HOME>/profiles/<profile>` from the shipped headless template;
+ *   2. `dsh plugin add` every AgentSoftware package (local `link:` dependencies);
+ *   3. **fix the bundle order** — `dsh plugin add` sorts bundles alphabetically, so
+ *      core ends up *after* clock/roles; the family requires core → clock → roles;
+ *   4. write `cordis.patch.yml` (core dataDir, clock shift window, model route).
+ *
+ * It never overwrites an existing profile unless `--force` is given, and it only
+ * prints the resulting `--dump-config` head so a human can see the order.
+ *
+ * Usage:
+ *   node scripts/setup-company-profile.mjs --home ~/.dsh-as-home --profile asrun \
+ *     [--data-dir ~/.dsh-as-home/agent-software] [--force]
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const PACKAGES_DIR = path.join(REPO, 'packages')
+
+/** Load order matters: core first, then clock, then roles, then the rest. */
+const ORDER = [
+  'agent-software-core',
+  'agent-software-clock',
+  'agent-software-roles',
+  'agent-software-computers',
+  'agent-software-app',
+  'agent-software-tools-talk',
+  'agent-software-tools-client',
+  'agent-software-tools-todo',
+  'agent-software-tools-note',
+  'agent-software-tools-time',
+  'agent-software-tools-hr',
+  'agent-software-tools-skill',
+  'agent-software-tools-taskview',
+  'agent-software-tools-memory',
+  'agent-software-tools-email',
+]
+
+/**
+ * Parse `--key value` / `--flag` arguments.
+ *
+ * @param {string[]} argv arguments
+ * @returns {Record<string, string | boolean>} parsed
+ */
+function parseArgs(argv) {
+  const args = {}
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index]
+    if (!token.startsWith('--')) continue
+    const key = token.slice(2)
+    const next = argv[index + 1]
+    if (next !== undefined && !next.startsWith('--')) {
+      args[key] = next
+      index += 1
+    } else {
+      args[key] = true
+    }
+  }
+  return args
+}
+
+/**
+ * Run one command with the company DSH_HOME.
+ *
+ * @param {string} home company home
+ * @param {string[]} argv dsh arguments
+ * @returns {number} exit code
+ */
+function dsh(home, argv) {
+  const result = spawnSync('dsh', argv, {
+    stdio: 'inherit',
+    env: { ...process.env, DSH_HOME: home },
+  })
+  return result.status ?? 1
+}
+
+const args = parseArgs(process.argv.slice(2))
+const home = path.resolve(String(args.home ?? path.join(homedir(), '.dsh-as-home')))
+const profile = String(args.profile ?? 'asrun')
+const dataDir = path.resolve(String(args['data-dir'] ?? path.join(home, 'agent-software')))
+const profileDir = path.join(home, 'profiles', profile)
+
+if (existsSync(profileDir) && args.force !== true) {
+  console.error(`✗ ${profileDir} 已存在；加 --force 才会重建（会先删掉它）`)
+  process.exit(2)
+}
+if (args.force === true && existsSync(profileDir)) rmSync(profileDir, { recursive: true, force: true })
+mkdirSync(path.join(home, 'profiles'), { recursive: true })
+mkdirSync(dataDir, { recursive: true })
+
+console.log(`1/4 从 shipped headless 模板生成 profile：${profileDir}`)
+if (dsh(home, ['--profile', profile, '--from-default-profile', 'headless', '--dump-config']) !== 0) {
+  console.error('✗ 生成 profile 失败')
+  process.exit(1)
+}
+
+const dirs = readdirSync(PACKAGES_DIR, { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && entry.name.startsWith('agent-software-'))
+  .map(entry => entry.name)
+const wanted = ORDER.filter(name => dirs.includes(name))
+const paths = wanted.map(name => path.join(PACKAGES_DIR, name))
+
+console.log(`2/4 dsh plugin add：${wanted.join(', ')}`)
+if (dsh(home, ['plugin', '--profile', profile, 'add', ...paths]) !== 0) {
+  console.error('✗ 安装插件失败')
+  process.exit(1)
+}
+
+console.log('3/4 修正 bundle 顺序（dsh plugin add 会按字母序排，core 会排到 clock 后面）')
+const manifestPath = path.join(profileDir, 'package.json')
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+const current = manifest?.dsh?.profile?.bundles ?? []
+const fixed = [
+  ...current.filter(name => !name.startsWith('agent-software-')),
+  ...wanted,
+]
+manifest.dsh = manifest.dsh ?? {}
+manifest.dsh.profile = manifest.dsh.profile ?? {}
+manifest.dsh.profile.bundles = fixed
+writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+console.log(`    ${fixed.join(' → ')}`)
+
+console.log('4/4 写 cordis.patch.yml（dataDir / 班次 / 模型路由）')
+const patch = `# Generated by scripts/setup-company-profile.mjs — company trial runner.
+- id: agent-software-core
+  name: agent-software-core
+  config:
+    dataDir: ${dataDir}
+- id: agent-software-clock
+  config:
+    tickMs: 1000
+    startHour: 8
+    endHour: 18
+    timezone: Asia/Shanghai
+    autoStart: true
+    initializeAtShiftStart: true
+    autoAdvanceDay: true
+    idlePollMs: 5000
+    maxWaitMs: 600000
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      new-api:
+        apiKeyEnv: NEW_API_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:8009/v1
+        models:
+          - id: mimo-v2.6-pro
+            name: mimo-v2.6-pro
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: new-api
+    model: mimo-v2.6-pro
+    reasoningEffort: high
+`
+writeFileSync(path.join(profileDir, 'cordis.patch.yml'), patch)
+
+// Report the composed order so a human can confirm core comes before clock.
+const dump = spawnSync('dsh', ['--profile', profile, '--dump-config'], {
+  env: { ...process.env, DSH_HOME: home },
+  encoding: 'utf8',
+})
+const order = (dump.stdout ?? '')
+  .split('\n')
+  .filter(line => line.startsWith('- id: agent-software-') || line.startsWith('- id: llm-pi-ai'))
+  .map(line => line.slice(6).trim())
+console.log(`\n组合顺序：${order.join(' → ')}`)
+console.log(`\n完成。跑公司：DSH_HOME=${home} dsh --profile ${profile} headless "<任务>"`)
+console.log(`模型凭据：export NEW_API_API_KEY=...（或写 ${path.join(home, '.env-asrun')}）`)
