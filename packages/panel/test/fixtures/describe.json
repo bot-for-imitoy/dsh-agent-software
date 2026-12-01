@@ -1305,7 +1305,7 @@
       "service": "agentSoftwareMcp",
       "page": "tools",
       "schema": {
-        "uid": 420,
+        "uid": 423,
         "refs": {
           "377": {
             "type": "const",
@@ -1434,13 +1434,20 @@
             }
           },
           "419": {
+            "type": "boolean",
+            "meta": {
+              "default": false,
+              "description": "是否允许明文 http 到公网地址。默认 false：公网 http 一律拒绝（参数会明文传输）。到 loopback/私网的 http 始终允许但会告警。"
+            }
+          },
+          "422": {
             "type": "number",
             "meta": {
               "default": 20,
               "description": "servers 的最大条目数；超出的条目被忽略并告警。"
             }
           },
-          "420": {
+          "423": {
             "type": "object",
             "meta": {
               "default": {}
@@ -1451,7 +1458,8 @@
               "callTimeoutMs": 410,
               "maxOutputBytes": 413,
               "autoApproveWrite": 416,
-              "maxServers": 419
+              "allowInsecureHttp": 419,
+              "maxServers": 422
             }
           }
         }
@@ -1462,6 +1470,7 @@
         "callTimeoutMs": 30000,
         "maxOutputBytes": 65536,
         "autoApproveWrite": false,
+        "allowInsecureHttp": false,
         "maxServers": 20
       }
     },
@@ -1470,44 +1479,44 @@
       "service": "agentSoftwareApp",
       "page": "overview",
       "schema": {
-        "uid": 429,
+        "uid": 432,
         "refs": {
-          "421": {
+          "424": {
             "type": "const",
             "meta": {},
             "value": "zh-CN"
           },
-          "422": {
+          "425": {
             "type": "const",
             "meta": {},
             "value": "en"
           },
-          "425": {
+          "428": {
             "type": "union",
             "meta": {
               "default": "zh-CN",
               "description": "自检报告使用的语言。"
             },
             "list": [
-              421,
-              422
+              424,
+              425
             ]
           },
-          "428": {
+          "431": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "为 true 时，缺少任一元包视为必需的包就拒绝激活；默认只记录警告并在面板/日志里报告影响。"
             }
           },
-          "429": {
+          "432": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "language": 425,
-              "strict": 428
+              "language": 428,
+              "strict": 431
             }
           }
         }
@@ -1522,22 +1531,22 @@
       "service": "agentSoftwarePanel",
       "page": "settings",
       "schema": {
-        "uid": 439,
+        "uid": 442,
         "refs": {
-          "430": {
+          "433": {
             "type": "string",
             "meta": {}
           },
-          "434": {
+          "437": {
             "type": "array",
             "meta": {
               "default": [],
               "volatile": true,
               "description": "隐藏的面板页 id（默认 [] 表示谁都不隐藏）。可选：overview、clock、roles、computers、tools。设置页与开发者页不受此字段影响。"
             },
-            "inner": 430
+            "inner": 433
           },
-          "438": {
+          "441": {
             "type": "boolean",
             "meta": {
               "default": false,
@@ -1545,14 +1554,14 @@
               "description": "开发者模式：显示开发者页，并允许面板调用 Host 的 dev() 危险操作。关闭时 Host 直接拒绝 dev()。"
             }
           },
-          "439": {
+          "442": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "hiddenPanels": 434,
-              "devMode": 438
+              "hiddenPanels": 437,
+              "devMode": 441
             }
           }
         }

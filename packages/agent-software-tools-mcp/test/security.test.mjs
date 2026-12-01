@@ -324,10 +324,19 @@ describe('config validation fails closed', () => {
     assert.ok(settings.warnings.some(warning => /凭据/.test(warning)))
   })
 
-  it('warns about plaintext http to a non-local host', () => {
-    const settings = normalizeConfig({ servers: { web: { transport: 'http', url: 'http://example.com/mcp' } } })
-    assert.equal(settings.servers.has('web'), true)
-    assert.ok(settings.warnings.some(warning => /明文 http/.test(warning)))
+  it('refuses plaintext http to a public host unless the operator opts in', () => {
+    // Graded rather than banned: loopback/RFC1918 warn, public is refused.
+    // See http-scope.test.mjs for the full matrix and the bypass cases.
+    const refused = normalizeConfig({ servers: { web: { transport: 'http', url: 'http://example.com/mcp' } } })
+    assert.equal(refused.servers.has('web'), false)
+    assert.ok(refused.warnings.some(warning => /公网地址/.test(warning)))
+
+    const optedIn = normalizeConfig({
+      servers: { web: { transport: 'http', url: 'http://example.com/mcp' } },
+      allowInsecureHttp: true,
+    })
+    assert.equal(optedIn.servers.has('web'), true)
+    assert.ok(optedIn.warnings.some(warning => /⚠ 明文 http 到公网/.test(warning)))
   })
 
   it('rejects an illegal server name', () => {

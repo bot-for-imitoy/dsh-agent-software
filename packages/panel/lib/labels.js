@@ -704,6 +704,12 @@ export const LABELS = {
         "en": "Server count limit",
         "zhDescription": "servers 的最大条目数；超出的条目被忽略并告警。",
         "enDescription": "Maximum entries in servers; extra entries are ignored with a warning."
+      },
+      "allowInsecureHttp": {
+        "zh": "允许公网明文 http",
+        "en": "Allow public plaintext http",
+        "zhDescription": "是否允许明文 http 到公网地址。默认 false：公网 http 一律拒绝（参数会明文传输）。到 loopback/私网的 http 始终允许但会告警。",
+        "enDescription": "Whether plaintext http to a public address is allowed. False by default: public http is refused because arguments travel in the clear. Loopback/private http is always allowed with a warning."
       }
     }
   },

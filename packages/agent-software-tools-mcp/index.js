@@ -63,6 +63,8 @@ export const Config = z.object({
     .description('单次调用结果的字节上限；超出截断并标记 truncated:true。'),
   autoApproveWrite: z.boolean().default(false)
     .description('是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。'),
+  allowInsecureHttp: z.boolean().default(false)
+    .description('是否允许明文 http 到公网地址。默认 false：公网 http 一律拒绝（参数会明文传输）。到 loopback/私网的 http 始终允许但会告警。'),
   maxServers: z.number().default(DEFAULTS.maxServers)
     .description('servers 的最大条目数；超出的条目被忽略并告警。'),
 })

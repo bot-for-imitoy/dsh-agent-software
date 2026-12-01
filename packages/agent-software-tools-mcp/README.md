@@ -46,6 +46,7 @@
 | `callTimeoutMs` | `30000` | 单次调用超时 |
 | `maxOutputBytes` | `65536` | 单次结果字节上限，超出截断并标 `truncated:true` |
 | `autoApproveWrite` | `false` | 写类工具是否可在提供正确 `confirm` 时执行 |
+| `allowInsecureHttp` | `false` | 是否允许明文 http 到公网地址 |
 | `maxServers` | `20` | `servers` 条目上限 |
 
 ### `servers` 每一项
@@ -53,7 +54,20 @@
 - `transport`：`stdio` 或 `http`
 - `argv`（stdio）：**命令与参数的数组**，逐项传给 `spawn`，**不经 shell**。
   要用 shell 必须显式写 `["sh","-c","…"]`——意图可见。
-- `url`（http）：必须 `http(s)`，且**不能内嵌凭据**（会被拒绝）。
+- `url`（http）：必须 `http(s)`，且**不能内嵌凭据**（会被拒绝）。明文 http 分三档：
+
+  | 目标 | 结果 |
+  | --- | --- |
+  | `https://` | 放行 |
+  | `http://` 到 loopback（`127.0.0.1`/`::1`/`localhost`）或 RFC1918 私网（`10.`/`172.16-31.`/`192.168.`） | 放行 + 告警 |
+  | `http://` 到公网地址 | **默认拒绝**，需 `allowInsecureHttp: true` 才放行（放行时打醒目告警） |
+
+  分级而非一刀切：内网自建 MCP 很常见，全部拒绝会把实际场景堵死；而明文到公网
+  意味着参数里的路径、标识、业务内容全裸传输，风险不同。
+
+  判定基于 `new URL(...).hostname`，**不是字符串前缀**——`http://127.0.0.1.evil.com`
+  是公网名字，会被拒绝。`127.0.0.1.evil.com`、`10.0.0.1.evil.com`、
+  `192.168.1.1.nip.io` 这类变体都有测试。
 - `envAllowlist`：转发给子进程的宿主环境变量名。**默认不转发任何变量**；
   `DSH_*`、`*_KEY`、`*_TOKEN`、`*_SECRET`、`AWS_*`、`SSH_*` 等即使列在这里
   也永不转发，并产生一条告警。
@@ -87,7 +101,7 @@
   放进容器，或用电脑后端。
 - 本包实现的是**策略层**；MCP 线路协议由 DSH 的 `mcp-client` 负责，测试用
   fake `callTool` 驱动策略，不启真实 server。
-- `http` 明文到非本机地址会告警但不阻止（内网场景常见）。
+- `http` 明文到公网地址默认拒绝（见上表）；到 loopback/私网放行但告警。
 
 ## 测试
 

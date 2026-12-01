@@ -178,6 +178,7 @@ const OVERRIDES = {
     roleAllowlist: ['可用角色', 'Allowed roles', '允许使用 MCP 工具的角色 id。默认为空：谁都不能用。', 'Role ids allowed to use MCP tools. Empty by default: nobody.'],
     callTimeoutMs: ['调用超时', 'Call timeout', '单次 MCP 工具调用的超时（毫秒）。', 'Timeout for one MCP tool call, in milliseconds.'],
     maxOutputBytes: ['输出上限', 'Output cap', '单次调用结果的字节上限；超出截断并标记 truncated:true。', 'Byte cap for one call result; longer output is truncated and marked truncated:true.'],
+    allowInsecureHttp: ['允许公网明文 http', 'Allow public plaintext http', '是否允许明文 http 到公网地址。默认 false：公网 http 一律拒绝（参数会明文传输）。到 loopback/私网的 http 始终允许但会告警。', 'Whether plaintext http to a public address is allowed. False by default: public http is refused because arguments travel in the clear. Loopback/private http is always allowed with a warning.'],
     autoApproveWrite: ['自动批准写操作', 'Auto-approve writes', '是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。', 'Whether write-class tools may run when the caller supplies the right confirm. False by default: writes are always refused.'],
     maxServers: ['server 数量上限', 'Server count limit', 'servers 的最大条目数；超出的条目被忽略并告警。', 'Maximum entries in servers; extra entries are ignored with a warning.'],
   },

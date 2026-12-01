@@ -749,3 +749,62 @@ server 以 Host 账户权限运行，能做的事和 Host 进程一样多。
   什么"；
 - 面板 catalog 加第 17 条（PANEL-2 的机制：加 catalog 即出现），
   `dump-describe` / `gen-labels` 同步重跑。
+
+## P3-3 收尾：明文 http 分级与输出下限
+
+### ① 明文 http 分三档
+
+一刀切（全拒或全放）都不对：内网自建 MCP 很常见，全部拒绝会把实际场景堵死；
+而明文到公网意味着参数里的路径、标识、业务内容**全裸传输**，风险不同。
+
+| 目标 | 结果 |
+| --- | --- |
+| `https://` | 放行 |
+| `http://` 到 loopback / RFC1918 | 放行 + 告警 |
+| `http://` 到公网 | **默认拒绝**，需 `allowInsecureHttp: true`（放行时 ⚠ 告警） |
+
+**判定必须基于 `new URL(...).hostname`，不能用字符串前缀**——这是最容易写错的
+地方：`http://127.0.0.1.evil.com` 前缀是 `127.0.0.1`，但它是个公网 DNS 名。
+
+`hostScope()` 的判定规则：
+- IPv4 字面量必须**恰好四段十进制**，`127.0.0.1.evil.com` 有五段，不是地址；
+- IPv6 从 `URL` 拿到的是带方括号的（`[::1]`），先去括号；`fc00::/7`、`fe80::/10`
+  算私网；
+- 任何无法证明是私网的，一律按公网处理（fail closed）。
+
+绕过用例（全部有测试）：`127.0.0.1.evil.com`、`10.0.0.1.evil.com`、
+`192.168.1.1.nip.io`、`localhost.evil.com`、`http://127.0.0.1@evil.com/`、
+`http://evil.com/127.0.0.1/mcp`、`localhost.`（尾点，按公网 fail closed）。
+
+反向验证 1（公网 http 改回只告警）：
+```
+✖ http to a public address is refused by default
+✖ http://127.0.0.1.evil.com/mcp is treated as public and refused
+✖ http://10.0.0.1.evil.com/mcp is treated as public and refused
+✖ http://192.168.1.1.nip.io/mcp is treated as public and refused
+✖ http://localhost.evil.com/mcp is treated as public and refused
+✖ a url with a path that looks like a host is judged by its real host
+ℹ tests 36 / pass 30 / fail 6
+```
+反向验证 2（`hostScope` 改成前缀匹配）：
+```
+✖ 127.0.0.1 -> loopback
+✖ 127.0.0.53 -> loopback
+✖ a public name that merely starts with a private range is public
+✖ an octet above 255 is not a private address
+✖ http://127.0.0.1.evil.com/mcp is treated as public and refused
+ℹ tests 36 / pass ...
+```
+
+### ② `MIN_MAX_OUTPUT_BYTES = 1024` 常量化
+
+下限**保持 1 KiB**：配一个 64 字节的输出上限连一条错误消息都放不下，只会让人
+以为"限制了但没生效"。
+
+但下限不该约束测试。改法：
+- 抽成 `export const MIN_MAX_OUTPUT_BYTES = 1_024`，配置校验用它；
+- **测试构造大 payload，而不是压低上限**；
+- 需要更小的值做单元测试时，**直接测 `capText()`**（传参不经 schema）。
+
+现在 `http-scope.test.mjs` 有一条断言两者一致（下限是 1 KiB、低于它的配置被抬到
+下限），`security.test.mjs` 的大结果用例用 50 000 字节的 payload 配 1 KiB 上限。

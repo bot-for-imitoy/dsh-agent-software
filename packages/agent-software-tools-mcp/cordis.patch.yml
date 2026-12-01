@@ -9,4 +9,5 @@
         callTimeoutMs: 30000
         maxOutputBytes: 65536
         autoApproveWrite: false
+        allowInsecureHttp: false
         maxServers: 20

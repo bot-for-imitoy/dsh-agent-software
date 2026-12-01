@@ -62,6 +62,15 @@ export const NEVER_FORWARD_PATTERNS = Object.freeze([
   /^NPM_TOKEN$/i,
 ])
 
+/**
+ * Smallest accepted `maxOutputBytes`.
+ *
+ * A cap below 1 KiB cannot hold a normal error message, so it would look like a
+ * limit while behaving like a bug. Tests that need a tiny cap call `capText()`
+ * directly instead of lowering this.
+ */
+export const MIN_MAX_OUTPUT_BYTES = 1_024
+
 /** Defaults for the limits; all of them are about not being drowned or hung. */
 export const DEFAULTS = Object.freeze({
   callTimeoutMs: 30_000,
@@ -184,14 +193,75 @@ function stdioEntry(name, raw, settings) {
   }
 }
 
+/** Hostnames that always mean "this machine". */
+const LOOPBACK_NAMES = new Set(['localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback'])
+
+/**
+ * Classify one already-parsed hostname for the plaintext-HTTP decision.
+ *
+ * **`new URL()` has already normalized the hostname**, which is the whole point:
+ * a string prefix test would accept `http://127.0.0.1.evil.com` as loopback.
+ * The classifier works on the parsed host, not on the URL text, and it rejects
+ * anything it cannot prove is private.
+ *
+ * - IPv4 literals are parsed into four octets; anything that is not exactly
+ *   four decimal octets is **not** private (`127.0.0.1.evil.com` is a DNS name,
+ *   not an address, and falls through to public).
+ * - IPv6 literals arrive bracketed from `URL` (`[::1]`), so the brackets are
+ *   stripped before the loopback check.
+ * - A hostname that merely *starts* with a private range (`10.0.0.1.evil.com`)
+ *   is a public name and is treated as public.
+ *
+ * @param {string} hostname `URL#hostname` (IPv6 keeps its brackets)
+ * @returns {'loopback' | 'private' | 'public'} scope
+ */
+export function hostScope(hostname) {
+  const raw = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
+  if (raw === '') return 'public'
+  // URL keeps IPv6 in brackets: `[::1]`, `[fe80::1]`.
+  if (raw.startsWith('[') && raw.endsWith(']')) {
+    const inner = raw.slice(1, -1)
+    if (inner === '::1' || inner === '0:0:0:0:0:0:0:1') return 'loopback'
+    // Unique-local (fc00::/7) and link-local (fe80::/10) are private ranges.
+    if (/^f[cd][0-9a-f]{2}:/.test(inner)) return 'private'
+    if (/^fe[89ab][0-9a-f]:/.test(inner)) return 'private'
+    return 'public'
+  }
+  if (LOOPBACK_NAMES.has(raw)) return 'loopback'
+  // Only a bare dotted-quad is an address. `127.0.0.1.evil.com` has five labels
+  // and fails this test, which is exactly the bypass to avoid.
+  const octets = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw)
+  if (octets !== null) {
+    const parts = octets.slice(1).map(Number)
+    if (parts.some(part => part > 255)) return 'public'
+    const [a, b] = parts
+    if (a === 127) return 'loopback'
+    if (a === 10) return 'private'
+    if (a === 172 && b >= 16 && b <= 31) return 'private'
+    if (a === 192 && b === 168) return 'private'
+    // 169.254/16 is link-local; it is not public either, but it is also not a
+    // place an MCP server normally lives, so it stays "public" to fail closed.
+    return 'public'
+  }
+  return 'public'
+}
+
 /**
  * Validate one http entry.
  *
+ * Plaintext HTTP is graded rather than banned: `https` is always fine,
+ * `http` to loopback/RFC1918 is allowed with a warning (self-hosted MCP is
+ * common), and `http` to a public address is **refused** unless the operator
+ * sets `allowInsecureHttp`. Sending tool arguments — which routinely carry
+ * paths, identifiers and business content — in the clear to a public endpoint
+ * is a different risk from talking to a service on the same host.
+ *
  * @param {string} name server name
  * @param {any} raw entry
+ * @param {Record<string, any>} settings plugin settings
  * @returns {{ ok: true, entry: object, warnings: string[] } | { ok: false, code: string, error: string }} result
  */
-function httpEntry(name, raw) {
+function httpEntry(name, raw, settings) {
   const warnings = []
   const url = text(raw?.url)
   if (url === '') return fail('E_MCP_CONFIG', `server ${name} 的 http 需要非空 url`)
@@ -208,8 +278,18 @@ function httpEntry(name, raw) {
     // Credentials in a URL end up in logs, error messages and the audit trail.
     return fail('E_MCP_CONFIG', `server ${name} 的 url 不能内嵌凭据`)
   }
-  if (parsed.protocol === 'http:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1' && parsed.hostname !== '::1') {
-    warnings.push(`server ${name}：明文 http 且目标不是本机（${parsed.hostname}）`)
+  const scope = hostScope(parsed.hostname)
+  if (parsed.protocol === 'http:') {
+    if (scope === 'public' && settings.allowInsecureHttp !== true) {
+      return fail(
+        'E_MCP_INSECURE_HTTP',
+        `server ${name} 的 url 是明文 http 且目标是公网地址（${parsed.hostname}）：参数会以明文传输。`
+        + '请改用 https，或由运维显式设置 allowInsecureHttp: true 承担该风险。',
+      )
+    }
+    warnings.push(scope === 'public'
+      ? `server ${name}：⚠ 明文 http 到公网地址 ${parsed.hostname}（allowInsecureHttp 已开启，参数明文传输）`
+      : `server ${name}：明文 http 到内网地址 ${parsed.hostname}（仅建议用于自建/本机服务）`)
   }
   return {
     ok: true,
@@ -218,6 +298,7 @@ function httpEntry(name, raw) {
       name,
       transport: 'http',
       url,
+      scope,
       description: text(raw?.description),
     },
   }
@@ -239,11 +320,12 @@ export function normalizeConfig(raw = {}) {
   const warnings = []
   const settings = {
     callTimeoutMs: intIn(source.callTimeoutMs, DEFAULTS.callTimeoutMs, 1_000, 600_000),
-    maxOutputBytes: intIn(source.maxOutputBytes, DEFAULTS.maxOutputBytes, 1_024, 4 * 1024 * 1024),
+    maxOutputBytes: intIn(source.maxOutputBytes, DEFAULTS.maxOutputBytes, MIN_MAX_OUTPUT_BYTES, 4 * 1024 * 1024),
     maxServers: intIn(source.maxServers, DEFAULTS.maxServers, 1, 200),
     maxArgvEntries: intIn(source.maxArgvEntries, DEFAULTS.maxArgvEntries, 1, 1_024),
     maxArgChars: intIn(source.maxArgChars, DEFAULTS.maxArgChars, 1, 65_536),
     autoApproveWrite: source.autoApproveWrite === true,
+    allowInsecureHttp: source.allowInsecureHttp === true,
   }
 
   const servers = new Map()
@@ -266,7 +348,7 @@ export function normalizeConfig(raw = {}) {
     }
     const result = transport === 'stdio'
       ? stdioEntry(String(name), entry, settings)
-      : httpEntry(String(name), entry)
+      : httpEntry(String(name), entry, settings)
     if (result.ok !== true) {
       warnings.push(result.error)
       continue
