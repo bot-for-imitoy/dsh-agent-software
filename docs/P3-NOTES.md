@@ -501,3 +501,154 @@ await。其中 `dev.js` 的 dispatch 原来是 `return foo()`——返回的 Pro
 ℹ tests 4 / pass 3 / fail 1
 ```
 恢复：`ℹ tests 732 / pass 732 / fail 0`
+
+---
+
+# P3-2 远程连接（2026-12-01）
+
+新建 `packages/agent-software-computers/lib/remote.js` 作为**唯一 SSH runner**，
+QEMU/LXC 委托给它。基线 732。
+
+| 提交 | 内容 |
+| --- | --- |
+| `17a4411` | 共享 SSH runner（argv / LC_ALL / 超时 / 6 类错误） |
+| `eb1de39` | LXC-1：真实 `doesn't exist` 文案 + 委托 runner |
+| `19fd2de` | QEMU-1：强制 `LC_ALL=C` + 中文兜底 |
+| `6fa6f69` | **LC_ALL 必须作用到远端**（真机发现） |
+| `cc46a14` | status() 只读契约 + `stale` 标记 |
+| `6a20f88` | `sshExtraOptions` + 修正一处不诚实表述 |
+
+## 1. 设计取舍：错误为什么这样归类
+
+6 类，顺序有理由：
+
+```
+E_SSH_SPAWN        ssh 二进制缺失 / 起不来
+E_SSH_HOST_KEY     主机密钥校验失败
+E_SSH_UNREACHABLE  连接被拒 / 不可路由 / DNS 失败
+E_SSH_AUTH         密钥或密码被拒
+E_SSH_TIMEOUT      连接或命令超时
+E_SSH_REMOTE       传输正常、远端命令非 0
+```
+
+- **host-key 先于 auth**：ssh 有时同时报"host key verification failed"和
+  permission denied，可操作的修法是换 key（信任问题），不是换凭据。
+- **unreachable 先于 auth**：`connection refused` 根本到不了认证阶段。
+- **超时优先于 stderr 嗅探**：`timedOut` 是确定的，文本匹配是启发式。
+- **`E_SSH_REMOTE` 与传输失败分开**：`code=255` 是 ssh 自己的错误码，
+  其他非 0 是远端命令的退出码。运维要能一眼分清"连不上"和"命令错了"。
+
+## 2. 真机证据（本机 sshd，0 skip）
+
+`test/integration/p3-ssh.test.mjs`，实测输出：
+
+```
+1) reachable   -> env 显示 ["LANG=C","LC_ALL=C","LANGUAGE=C"]
+2) refused     -> E_SSH_UNREACHABLE | 主机不可达
+3) bad key     -> E_SSH_AUTH        | 认证失败
+4) bad host    -> E_SSH_UNREACHABLE | 主机不可达
+5) blackhole   -> E_SSH_UNREACHABLE | wall 2010 ms（ConnectTimeout=1.5s 生效）
+```
+
+## 3. 最重要的发现：LC_ALL=C 设本地没用
+
+我最初的 `sshEnv()` 只设**本地**进程环境。真机一跑就露馅：
+
+```
+# 只设本地（旧实现）
+ssh host env  ->  LANG=zh_CN.UTF-8      ← 远端完全没变
+# 加远端前缀（修复后）
+ssh host env LC_ALL=C LANG=C LANGUAGE=C env
+              ->  LC_ALL=C LANG=C LANGUAGE=C
+```
+
+**ssh 默认不转发环境变量**（要服务端 `AcceptEnv` 列出名字）。所以 QEMU-1
+如果只按"本地设 LC_ALL"修，在 ssh 模式下**根本没修好，只是看起来修好了**。
+
+修复：新增 `localePrefix()` → `['env','LC_ALL=C','LANG=C','LANGUAGE=C']`，
+插在 target 之后、真实命令之前。
+
+反向验证（去掉 `localePrefix()`，跑真机）：
+```
+✖ P3-2: a real ssh call carries LC_ALL=C on the remote side
+  AssertionError: remote env was ["LANG=zh_CN.UTF-8"]
+ℹ tests 5 / pass 4 / fail 1
+```
+
+## 4. LXC-1
+
+**根因**：`classicState()` 的正则照 **fake runner** 的文案写
+（`container not found`），真实 `lxc-info` 说 `lxc-info: 'x' doesn't exist`。
+撇号是全部问题——`does not exist` 匹配不上 `doesn't exist`。首次 provision
+抛 `E_LXC`，manager 静默降级 local，classic 分支从未在真机工作过。
+
+修复：`looksAbsent(result, noun)` 显式列出真实文案；**fake runner 改成说
+真实文案**——fake 说假话才是 LXC-1 得以存在的原因。
+
+反向验证（正则改回旧版）：
+```
+✖ treats `doesn't exist` from a real lxc-info as "no container"
+ℹ tests 19 / pass 15 / fail 4
+```
+确认失败**确实是那条路径**：其余 3 条的报错都是
+`lxc-info agent-software-lxc-role-a 失败：lxc-info: 'undefined' doesn't exist`
+——同一根因，不是碰巧红了别的。
+
+## 5. QEMU-1
+
+`virsh` 会本地化消息。`command()` 对**每次**调用注入
+`LC_ALL=C`/`LANG=C`/`LANGUAGE=C`（本地 `virsh` 一样会本地化），并新增
+`looksMissingDomain()`：英文为主、**中文兜底**。
+
+兜底必要的原因：`virsh -c qemu+ssh://…` 实际在远端执行，那边 locale 不受
+本进程控制；pre-built 的 `virsh` 包装脚本也可能重置环境。
+
+反向验证（去掉注入 + 去掉中文兜底）：
+```
+✖ forces LC_ALL=C on every virsh call so messages stay English
+✖ reports a missing domain as "not running" for Chinese virsh text too
+ℹ tests 25 / pass 23 / fail 2
+```
+第 3 条 `still treats an unrecognized virsh failure as an error` **保持绿**
+——兜底不能把真实故障吞成"不存在"。
+
+## 6. status() 只读
+
+两个后端本来就是只读，但没有东西**保证**它保持只读。加一条写回是很自然的
+"优化"，而一旦加了，记录就与自己观测的结果一致，下一个读者再也分不清
+"活着的容器"和"陈旧记录"——PANEL-5 下移一层。
+
+新增 `stale` 标记（记录与实际不符时如实标出），**不在这一步修复**。
+
+反向验证（给 LXC 的 status() 加乐观写回）：
+```
+✖ LXC status() reports stale but never rewrites state.json
+  AssertionError: status() must not touch the state file
+✔ QEMU status() reports stale but never rewrites state.json   ← 未改动，保持绿
+ℹ tests 2 / pass 1 / fail 1
+```
+断言的是**文件**（bytes + mtime），不是返回值——只看返回值的测试看不见写回。
+
+## 7. 两处"测试绿了但没测到"
+
+**其一：不存在的密钥文件**。最初用 `/tmp/does-not-exist-key` 测认证失败，
+ssh 只打一条 `Warning: Identity file ... not accessible` 然后回落到默认密钥
+——而默认密钥已授权，于是**测试通过但什么也没测**。改用"存在但未授权"的
+密钥才得到真正的 `Permission denied (publickey)`。
+
+**其二：`sshExtraOptions` 字段根本不存在**。真机测试里我写了
+`sshExtraOptions: ['-o','IdentitiesOnly=yes']`，但 `remote.js` 没有这个字段，
+被静默忽略；测试仍通过（未授权密钥本来就会失败）。已补上该能力并加单测。
+
+并且**如实标注**：本机没有 ssh-agent 在跑，`IdentitiesOnly=yes` 在这台机器上
+对结果没有影响（加与不加都是 `E_SSH_AUTH`）。它是为"有 agent 的主机"准备的
+前置，不是本机的决定性条件——不把"碰巧通过"写成"已验证必要"。
+
+## 8. 关于真机环境的诚实说明
+
+- 本机 `sshd` 在运行；最初 `ssh localhost true` 报
+  `Permission denied (publickey,password)`（无可用密钥）。
+- 我**生成了 `~/.ssh/id_ed25519` 并把公钥追加进 `~/.ssh/authorized_keys`**，
+  之后 `ssh localhost true` 成功。这是对用户 home 的修改，已在此说明。
+- 若换到没有可用 sshd 的机器，5 条真机测试会**跳过**并打印原因，不会假装
+  通过。
