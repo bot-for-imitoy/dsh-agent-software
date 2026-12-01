@@ -406,3 +406,28 @@ stopped: {"state":"live","ready":false,"detail":"Docker 容器 ...（exited）"}
 ```
 
 另有两条只读断言：`panel()` 与 `status()` 都不改写 `computers.json`。
+
+## 5. PANEL-6 — P2 只读卡（两批）
+
+五个 P2 包的 `panel()` 早就在，但客户端 `ServiceCard` 的 switch 里没有它们，
+只能落到 `default` 分支显示 core 的通用统计——等于没卡。
+
+- **第一批**（本次）：邮箱、技能；
+- **第二批**（本次）：记忆、HR、看板。
+
+分两批是为了各自能单独验证与回滚；两批都只读 `panel()` 已返回的字段，
+**没有新增任何 service 调用面**（测试直接扫 `client.js` 里的 `call('...')`，
+只允许既有的 9 个 Host 方法）。
+
+反向验证（删掉五个 `case` 分支）：
+```
+✖ batch 1 (email, skill) has a card that reads only panel() fields
+✖ batch 2 (memory, hr, taskview) has a card that reads only panel() fields
+✖ batch 1 cards degrade to an empty card, never throw, on a bad payload
+ℹ tests 5 / pass 2 / fail 3
+```
+恢复：`ℹ tests 719 / pass 719 / fail 0`
+
+测试按字段断言而非快照：某个包改了 `panel()` 形状，这里会红，而不是在浏览器
+里渲染一张空卡。另有一条断言要求每张卡都用 `Array.isArray` 守卫并有
+`asp-empty` 空态。

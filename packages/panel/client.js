@@ -129,6 +129,16 @@ window.__ModuleLoader__.load({
         checkWarn: '警告',
         checkFail: '失败',
         noData: '暂无数据',
+        emailOutbox: '已发送',
+        emailInbound: '已接收',
+        emailBoxes: '收件箱文件',
+        skillCount: '技能数',
+        skillMax: '技能上限',
+        memoryTotal: '记忆总数',
+        memoryExportDir: '导出目录',
+        hrActive: '在职',
+        hrRetired: '已离职',
+        hrRoster: '花名册',
         errorTitle: '操作失败',
         retry: '重试',
         pageHidden: '这一页被隐藏了。',
@@ -321,6 +331,16 @@ window.__ModuleLoader__.load({
         checkWarn: 'Warning',
         checkFail: 'Failed',
         noData: 'No data',
+        emailOutbox: 'Sent',
+        emailInbound: 'Received',
+        emailBoxes: 'Inbox files',
+        skillCount: 'Skills',
+        skillMax: 'Skill limit',
+        memoryTotal: 'Memories',
+        memoryExportDir: 'Export dir',
+        hrActive: 'Active',
+        hrRetired: 'Retired',
+        hrRoster: 'Roster',
         errorTitle: 'Action failed',
         retry: 'Retry',
         pageHidden: 'This page is hidden.',
@@ -1645,6 +1665,84 @@ window.__ModuleLoader__.load({
               h('tbody', null, reminders.slice(0, 50).map((item, index) => h('tr', { key: `${index}` },
                 h('td', { className: 'asp-mono' }, item.at || item.due || '—'),
                 h('td', null, item.text || item.title || '—'))))),
+            h(RawDetails, { value }))
+        }
+        // PANEL-6 第一批：邮箱与技能，纯只读展示（不新增 service 调用，
+        // 只读 `panel()` 已经返回的字段）。
+        case 'agent-software-tools-email': {
+          const counts = value.counts !== null && typeof value.counts === 'object' ? value.counts : {}
+          const recent = Array.isArray(value.recent) ? value.recent : []
+          return h(Card, { title, actions: h(ServiceStatus, { row, t }) },
+            h('div', { className: 'asp-grid' },
+              h(Stat, { label: t.emailOutbox, value: counts.outbox == null ? '—' : counts.outbox }),
+              h(Stat, { label: t.emailInbound, value: counts.inbound == null ? '—' : counts.inbound }),
+              h(Stat, { label: t.emailBoxes, value: counts.boxes == null ? '—' : counts.boxes })),
+            recent.length === 0 ? h('div', { className: 'asp-empty' }, t.noData) : h('table', { className: 'asp-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, lang === 'en' ? 'At' : '时间'),
+                h('th', null, lang === 'en' ? 'To' : '收件人'),
+                h('th', null, lang === 'en' ? 'Subject' : '主题'),
+                h('th', null, lang === 'en' ? 'Status' : '状态'))),
+              h('tbody', null, recent.slice(0, 20).map((record, index) => h('tr', { key: record.id || `${index}` },
+                h('td', { className: 'asp-mono' }, stampText(record.at)),
+                h('td', { className: 'asp-mono' }, (record.to || []).join(', ') || '—'),
+                h('td', null, record.subject || '—'),
+                h('td', null, record.status || '—'))))),
+            h(RawDetails, { value }))
+        }
+        case 'agent-software-tools-skill': {
+          const skills = Array.isArray(value.skills) ? value.skills : []
+          return h(Card, { title, actions: h(ServiceStatus, { row, t }) },
+            h('div', { className: 'asp-grid' },
+              h(Stat, { label: t.skillCount, value: value.count == null ? skills.length : value.count }),
+              h(Stat, { label: t.skillMax, value: value.maxSkills == null ? '—' : value.maxSkills })),
+            skills.length === 0 ? h('div', { className: 'asp-empty' }, t.noData) : h('div', { className: 'asp-inline' },
+              skills.slice(0, 80).map(id => h(Pill, { key: String(id) }, String(id)))),
+            h(RawDetails, { value }))
+        }
+        // PANEL-6 第二批：记忆 / HR / 看板，同样只读 `panel()` 字段。
+        case 'agent-software-tools-memory': {
+          const roles = Array.isArray(value.roles) ? value.roles : []
+          return h(Card, { title, actions: h(ServiceStatus, { row, t }) },
+            h('div', { className: 'asp-grid' },
+              h(Stat, { label: t.memoryTotal, value: value.total == null ? '—' : value.total }),
+              h(Stat, { label: t.memoryExportDir, value: value.exportDir || '—', small: true })),
+            roles.length === 0 ? h('div', { className: 'asp-empty' }, t.noData) : h('table', { className: 'asp-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, lang === 'en' ? 'Role' : '角色'),
+                h('th', null, lang === 'en' ? 'Memories' : '记忆数'))),
+              h('tbody', null, roles.map(role => h('tr', { key: role.roleId },
+                h('td', null, role.name || role.roleId),
+                h('td', { className: 'asp-mono' }, String(role.count == null ? '—' : role.count)))))),
+            h(RawDetails, { value }))
+        }
+        case 'agent-software-tools-hr': {
+          const roster = Array.isArray(value.roster) ? value.roster : []
+          const active = roster.filter(role => role.retired !== true)
+          const retired = roster.filter(role => role.retired === true)
+          return h(Card, { title, actions: h(ServiceStatus, { row, t }) },
+            h('div', { className: 'asp-grid' },
+              h(Stat, { label: t.hrActive, value: value.active == null ? active.length : value.active }),
+              h(Stat, { label: t.hrRetired, value: retired.length })),
+            roster.length === 0 ? h('div', { className: 'asp-empty' }, t.noData) : h('table', { className: 'asp-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, lang === 'en' ? 'Name' : '名字'),
+                h('th', null, lang === 'en' ? 'Title' : '岗位'),
+                h('th', null, lang === 'en' ? 'State' : '状态'))),
+              h('tbody', null, roster.slice(0, 50).map(role => h('tr', { key: role.id },
+                h('td', null, role.name || role.id),
+                h('td', null, role.title || role.templateId || '—'),
+                h('td', null, role.retired === true ? t.hrRetired : (role.state || '—')))))),
+            h(RawDetails, { value }))
+        }
+        case 'agent-software-tools-taskview': {
+          const tools = Array.isArray(value.tools) ? value.tools : []
+          return h(Card, { title, actions: h(ServiceStatus, { row, t }) },
+            h('div', { className: 'asp-grid' },
+              h(Stat, { label: lang === 'en' ? 'Max rows' : '行数上限', value: value.maxRows == null ? '—' : value.maxRows }),
+              h(Stat, { label: lang === 'en' ? 'Include retired' : '含离职', value: value.includeRetired === true ? 'yes' : 'no' })),
+            tools.length === 0 ? h('div', { className: 'asp-empty' }, t.noData) : h('div', { className: 'asp-inline' },
+              tools.map(name => h(Pill, { key: String(name) }, String(name)))),
             h(RawDetails, { value }))
         }
         case 'agent-software-app': {
