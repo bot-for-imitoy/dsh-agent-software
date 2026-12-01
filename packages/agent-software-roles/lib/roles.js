@@ -616,6 +616,47 @@ export function createRolesService(options) {
   }
 
   /**
+   * Close every still-open task of one role.
+   *
+   * `assign()` records a task as `queued`; before this helper nothing ever
+   * moved it on, so after the first real trial the task board showed every
+   * delivered task as "queued" (front-end shipped the page, QA signed off, and
+   * both tasks still looked pending). The role's turn ending is the only signal
+   * the plugin has, so `done` means "the turn for this task ended" — it is not
+   * a verification result. `completedAt` records when that happened.
+   *
+   * @param {string} roleId role id
+   * @returns {number} how many tasks were closed
+   */
+  function completeOpenTasks(roleId) {
+    const file = pathsOf(roleId).tasks
+    let tasks
+    try {
+      tasks = store.readJson(file, [])
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 读取 ${file} 失败，跳过任务收口`, error)
+      return 0
+    }
+    if (!Array.isArray(tasks)) return 0
+    let closed = 0
+    for (const task of tasks) {
+      if (task === null || typeof task !== 'object' || task.status !== 'queued') continue
+      task.status = 'done'
+      task.completedAt = new Date().toISOString()
+      closed += 1
+    }
+    if (closed > 0) {
+      try {
+        store.writeJson(file, tasks)
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 写回 ${file} 失败（任务状态未更新）`, error)
+        return 0
+      }
+    }
+    return closed
+  }
+
+  /**
    * Register a task and wake the role.
    *
    * @param {string} roleId role id
@@ -924,6 +965,9 @@ export function createRolesService(options) {
     if (roleId === undefined) return
     const role = get(roleId)
     if (role?.state === 'working') patchState(roleId, { state: 'idle', currentTask: null })
+    // A turn ended: the task handed to this role is no longer "queued", even
+    // when the role failed — the failure is in the role's own report/inbox.
+    completeOpenTasks(roleId)
   })
   if (typeof offCreated === 'function') ctx.effect?.(() => offCreated)
   if (typeof offEnd === 'function') ctx.effect?.(() => offEnd)

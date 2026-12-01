@@ -70,6 +70,18 @@ function render(value) {
     if (typeof value.roleId === 'string') lines.push(`  已登记角色：${value.roleId}（offline）`)
     return [{ type: 'text', text: lines.join('\n') }]
   }
+  if (value.task !== undefined && value.ok === true) {
+    return [{
+      type: 'text',
+      text: [
+        `✓ 任务已派给 ${value.name}（${value.roleId}，${value.state ?? '?'}）`,
+        `  taskId: ${value.task.id}`,
+        `  标题: ${value.task.title}`,
+        `  状态: ${value.task.status}`,
+        '派活只是投递：wake() 只等到收件箱接收，不等对方做完。要验收就去看对方交付的文件 / talk 回信。',
+      ].join('\n'),
+    }]
+  }
   if (Array.isArray(value.templates)) {
     const lines = [`共 ${value.count} 个岗位模板：`]
     for (const template of value.templates) {
@@ -168,6 +180,88 @@ export function listTemplates(_args, env) {
   return { ok: true, count: templates.length, templates }
 }
 
+
+/**
+ * Resolve a role reference (role id or unique role name) to a role id.
+ *
+ * The human session knows roles by name ("前端工程师") as often as by id
+ * (`frontend_dev`), so `assign_task` accepts both. An ambiguous name is a
+ * failure, never a guess.
+ *
+ * @param {object} service `agentSoftwareRoles` service
+ * @param {string} ref role id or role name
+ * @returns {{ ok: true, roleId: string } | { ok: false, code: string, error: string }} resolution
+ */
+export function resolveRoleRef(service, ref) {
+  const wanted = String(ref ?? '').trim()
+  if (wanted === '') return failure('E_BAD_ARGS', 'assign_task 需要 roleId（角色 id 或角色名）。')
+  const roles = typeof service?.list === 'function' ? service.list() : []
+  const byId = roles.find(role => role.id === wanted)
+  if (byId !== undefined) return { ok: true, roleId: byId.id }
+  const byName = roles.filter(role => role.name === wanted)
+  if (byName.length === 1) return { ok: true, roleId: byName[0].id }
+  if (byName.length > 1) {
+    return failure(
+      'E_AMBIGUOUS_ROLE',
+      `角色名 ${JSON.stringify(wanted)} 匹配到多个角色（${byName.map(role => role.id).join(', ')}）；请改用 roleId。`,
+    )
+  }
+  return failure('E_ROLE_NOT_FOUND', `公司里没有 id 或名字为 ${JSON.stringify(wanted)} 的角色；先调用 list_roster 查。`)
+}
+
+/**
+ * Run one `assign_task` call.
+ *
+ * This is the missing human-session half of `roles.assign()`: `talk` and
+ * `todo_add` both require a role identity (`E_NO_ROLE`), so before this tool a
+ * freshly hired company could not be given its first task from the session that
+ * hired it. It stays out of the way of roles: a role can delegate to a *peer*
+ * (so a PM role can hand work down with a durable task record) but never to
+ * itself, and an unmapped human session can assign to anyone.
+ *
+ * @param {{ roleId?: unknown, title?: unknown, body?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} `{ ok: true, roleId, role, task }` or a failure value
+ */
+export async function assignTask(args = {}, exec, env) {
+  const ref = typeof args.roleId === 'string' ? args.roleId : String(args.roleId ?? '')
+  const target = resolveRoleRef(env.service, ref)
+  if (target.ok !== true) return target
+
+  const title = String(args.title ?? '').trim()
+  if (title === '') return failure('E_BAD_ARGS', 'assign_task 需要非空的 title（一句话说清要交付什么）。')
+  const body = typeof args.body === 'string' ? args.body : ''
+
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  if (callerRole !== undefined && callerRole === target.roleId) {
+    return failure('E_SELF_ASSIGN', `角色 ${callerRole} 不能给自己派活；请直接开始工作，或请人类主会话派发。`)
+  }
+
+  let task
+  try {
+    task = await env.service.assign(target.roleId, { title, body })
+  } catch (error) {
+    const code = String(error?.code ?? 'E_TASK')
+    return failure(code, messageOf(error), { roleId: target.roleId })
+  }
+
+  const role = typeof env.service.get === 'function' ? env.service.get(target.roleId) : undefined
+  return {
+    ok: true,
+    roleId: target.roleId,
+    name: role?.name ?? target.roleId,
+    state: role?.state ?? null,
+    assignedBy: callerRole ?? 'human',
+    task: { id: task.id, title: task.title, status: task.status, createdAt: task.createdAt },
+  }
+}
+
 /**
  * Create the two tool definitions.
  *
@@ -203,6 +297,31 @@ export function createRoleTools(env) {
       timeoutMs,
       async execute(args, exec) {
         return hireRole(args, exec, env)
+      },
+    }),
+    defineTool({
+      name: 'assign_task',
+      description: '给一个角色派活：登记任务（roles/<id>/tasks.json）并唤醒对方。人类主会话和角色会话都能调用（角色可给同伴派活，但不能派给自己）。只等到收件箱接收，不等对方做完——验收要自己看产物。先用 list_roster 查 roleId。',
+      parameters: {
+        roleId: {
+          type: 'string',
+          required: true,
+          description: '目标角色：roleId 或角色名（角色名重复时必须用 roleId）。',
+        },
+        title: {
+          type: 'string',
+          required: true,
+          description: '一句话说清要交付什么，例如"做网页版贪吃蛇"。',
+        },
+        body: {
+          type: 'string',
+          description: '详细要求（纯文本/Markdown）：交付路径、验收标准、技术约束。',
+        },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => render(value) },
+      timeoutMs: 60_000,
+      async execute(args, exec) {
+        return assignTask(args, exec, env)
       },
     }),
     defineTool({

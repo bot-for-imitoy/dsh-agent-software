@@ -161,6 +161,8 @@ export function makeAgent(id) {
   const agent = {
     id,
     calls: [],
+    steers: [],
+    status: 'idle',
     restrictions: [],
     releases: 0,
     failFollowup: false,
@@ -176,6 +178,10 @@ export function makeAgent(id) {
     async followup(options) {
       if (agent.failFollowup) throw new Error('followup failed')
       agent.calls.push(options)
+    },
+    async steer(options) {
+      if (agent.failFollowup) throw new Error('steer failed')
+      agent.steers.push(options)
     },
   }
   return agent

@@ -1,6 +1,6 @@
 # agent-software-tools-time
 
-给模拟公司里的角色看时间、休息和设提醒：`get_time`、`take_rest`、`set_reminder`。
+给模拟公司里的角色看时间、休息和设提醒：`get_time`、`take_rest`、`set_reminder`；另有一个只给人类主会话用的 `set_clock`（设定/跳班/暂停虚拟时间）。
 
 时间只来自 `companyClock`；提醒存在 `roles/<roleId>/reminders.json`，到点通过 `clock.scheduleTimer()` 触发，写入角色收件箱并唤醒对方。所有工具返回 `{ ok, ... }`，失败时是 `{ ok:false, code, error }`。
 
@@ -11,6 +11,7 @@
 | `get_time` | `{}` | 返回模拟时间 `now`、中文 `human`、班次 `shift` 和待触发提醒 `reminders`。**不要求角色身份**：`companyClock` 可用就成功；有角色时附带该角色的提醒，没有角色时 `roleId:null`、`reminders:[]`。 |
 | `take_rest` | `{ minutes }` | 把角色状态置为 `resting`，将模拟时钟直接推进到 `now + minutes`，结束后恢复休息前的状态。 |
 | `set_reminder` | `{ at, text }` | 在 `at`（ISO 时间）安排一条提醒；触发时标记 `firedAt`、写入收件箱、唤醒角色。 |
+| `set_clock` | `{ action, at? }` | **只允许人类主会话**（角色调用返回 `E_ROLE_CALLER`）。`action=set` 用 `at`（ISO/epoch）设定模拟时刻；`skipToShiftEnd` 跳到当天下班；`skipToNextShift` 跳到下一个上班（会跨天）；`pause` / `resume` 暂停或恢复计时。返回 `{ ok:true, action, target, before, after }`。 |
 
 `get_time` 的返回形状：
 

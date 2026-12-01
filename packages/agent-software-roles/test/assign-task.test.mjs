@@ -1,0 +1,140 @@
+/**
+ * assign-task.test.mjs — `assign_task`, the human-session dispatch tool.
+ *
+ * Before this tool, the only model-facing way to give work to a role was
+ * `talk`/`todo_add`, both of which require a role identity (`E_NO_ROLE`): a
+ * freshly hired company could not be told what to build from the session that
+ * hired it. `assign_task` wraps `roles.assign()` and stays "human first, roles
+ * can delegate to a peer but never to themselves".
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { assignTask, resolveRoleRef } from '../lib/tools.js'
+import { createHarness } from './helpers.mjs'
+
+test('a human session can assign the first task to a fresh role', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    const tool = h.tool('assign_task')
+    assert.ok(tool, 'assign_task was not registered')
+
+    const result = await tool.execute(
+      { roleId: 'ada', title: '写一个网页版贪吃蛇', body: '单文件 index.html，键盘控制，有分数/暂停/重开/结束判定。' },
+      { agent: h.parent },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.roleId, 'ada')
+    assert.equal(result.name, 'Ada')
+    assert.equal(result.assignedBy, 'human')
+    assert.match(result.task.id, /^task-/)
+    assert.equal(result.task.title, '写一个网页版贪吃蛇')
+    assert.equal(result.task.status, 'queued')
+
+    const tasks = h.store.readJson('roles/ada/tasks.json')
+    assert.equal(tasks.length, 1)
+    assert.equal(tasks[0].body, '单文件 index.html，键盘控制，有分数/暂停/重开/结束判定。')
+
+    const wakes = h.store.readJsonl('roles/ada/wakes.jsonl', {})
+    assert.ok(wakes.length >= 1, 'assign_task must wake the role')
+    const inbox = h.store.readJsonl('roles/ada/inbox.jsonl', {})
+    assert.equal(inbox.length, 1)
+    assert.equal(inbox[0].title, '写一个网页版贪吃蛇')
+    assert.equal(h.service.get('ada').state, 'working')
+    assert.ok(h.activations.length >= 1, 'the role session must have been started by the wake')
+    assert.equal(ada.id, 'ada')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('assign_task resolves a role by name and refuses ambiguity', async () => {
+  const h = createHarness()
+  try {
+    await h.service.hire('architect', { name: 'Ada' })
+    await h.service.hire('tester', { name: 'Eve' })
+
+    const byName = await h.tool('assign_task').execute(
+      { roleId: 'Eve', title: '跑一遍验收' },
+      { agent: h.parent },
+    )
+    assert.equal(byName.ok, true)
+    assert.equal(byName.roleId, 'eve')
+
+    const roles = h.service.list()
+    assert.deepEqual(roles.map(role => role.id).sort(), ['ada', 'eve'])
+    assert.equal(resolveRoleRef(h.service, 'nobody').code, 'E_ROLE_NOT_FOUND')
+    assert.equal(resolveRoleRef(h.service, '').code, 'E_BAD_ARGS')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('assign_task rejects empty titles and unknown roles without creating a task', async () => {
+  const h = createHarness()
+  try {
+    await h.service.hire('architect', { name: 'Ada' })
+
+    const empty = await h.tool('assign_task').execute({ roleId: 'ada', title: '   ' }, { agent: h.parent })
+    assert.equal(empty.ok, false)
+    assert.equal(empty.code, 'E_BAD_ARGS')
+
+    const missing = await h.tool('assign_task').execute({ roleId: 'ghost', title: 'x' }, { agent: h.parent })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.code, 'E_ROLE_NOT_FOUND')
+
+    assert.deepEqual(h.store.readJson('roles/ada/tasks.json', []), [])
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('a role can delegate to a peer but cannot assign to itself', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    await h.service.hire('tester', { name: 'Eve' })
+
+    const self = await h.tool('assign_task').execute(
+      { roleId: 'ada', title: '自己干' },
+      { agent: { id: ada.sessionId } },
+    )
+    assert.equal(self.ok, false)
+    assert.equal(self.code, 'E_SELF_ASSIGN')
+
+    const peer = await h.tool('assign_task').execute(
+      { roleId: 'eve', title: '做一次回归测试' },
+      { agent: { id: ada.sessionId } },
+    )
+    assert.equal(peer.ok, true)
+    assert.equal(peer.roleId, 'eve')
+    assert.equal(peer.assignedBy, 'ada')
+    assert.equal(h.store.readJson('roles/eve/tasks.json').length, 1)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('assign_task surfaces a failed wake instead of claiming success', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    h.service.suspend('ada')
+    const result = await h.tool('assign_task').execute({ roleId: 'ada', title: '写代码' }, { agent: h.parent })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'E_ROLE_RESTING')
+    assert.equal(result.roleId, 'ada')
+    const tasks = h.store.readJson('roles/ada/tasks.json')
+    assert.equal(tasks.length, 1, 'the task record stays for audit, marked failed')
+    assert.equal(tasks[0].status, 'failed')
+    assert.equal(ada.id, 'ada')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('assignTask reports E_ROLE_NOT_FOUND when called without the service', async () => {
+  const result = await assignTask({ roleId: 'x', title: 'y' }, {}, { service: {} })
+  assert.equal(result.ok, false)
+  assert.equal(result.code, 'E_ROLE_NOT_FOUND')
+})

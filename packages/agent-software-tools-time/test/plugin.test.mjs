@@ -88,7 +88,7 @@ describe('plugin', () => {
 
     plugin.apply(ctx, testConfig())
 
-    assert.deepEqual(ctx.registered.map(tool => tool.name), ['get_time', 'take_rest', 'set_reminder'])
+    assert.deepEqual(ctx.registered.map(tool => tool.name), ['get_time', 'take_rest', 'set_reminder', 'set_clock'])
     assert.equal(ctx.cleanups.length, 1)
 
     const setReminder = ctx.registered.find(tool => tool.name === 'set_reminder')
@@ -114,7 +114,7 @@ describe('plugin', () => {
     const tools = createTools(env)
     const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
 
-    assert.deepEqual(Object.keys(byName), ['get_time', 'take_rest', 'set_reminder'])
+    assert.deepEqual(Object.keys(byName), ['get_time', 'take_rest', 'set_reminder', 'set_clock'])
     assert.equal(byName.get_time.description.length > 0, true)
     assert.equal(byName.get_time.parameters.type, 'object')
     assert.deepEqual(byName.take_rest.parameters.required, ['minutes'])

@@ -31,6 +31,9 @@ export const CODES = Object.freeze({
   NO_CLOCK: 'E_NO_CLOCK',
   NO_STORE: 'E_NO_STORE',
   NO_ROLE: 'E_NO_ROLE',
+  // set_clock is a human-session control: a role moving global time would make
+  // every other role's shift/reminders jump without their knowing (CLOCK-1).
+  ROLE_CALLER: 'E_ROLE_CALLER',
   BAD_ARGS: 'E_BAD_ARGS',
   STORE: 'E_STORE',
   REMINDER_LIMIT: 'E_REMINDER_LIMIT',
@@ -41,6 +44,9 @@ export const CODES = Object.freeze({
   NO_STATE_SETTER: 'E_NO_STATE_SETTER',
   STATE_FAILED: 'E_STATE_FAILED',
 })
+
+/** Actions accepted by the human-only `set_clock` tool. */
+export const CLOCK_ACTIONS = Object.freeze(['set', 'skipToShiftEnd', 'skipToNextShift', 'pause', 'resume'])
 
 /** Default plugin limits; also the fallbacks when config is missing/invalid. */
 export const DEFAULT_LIMITS = Object.freeze({
@@ -949,4 +955,89 @@ export function resumeReminders(options) {
     }
   }
   return counts
+}
+
+/**
+ * Validate and normalize one `set_clock` request.
+ *
+ * `set_clock` is the only way for a human session to move the virtual calendar:
+ * simulated time is 1:1 with real time, so a "one virtual day" run needs a
+ * deterministic start instant plus a way to close the shift. It is refused for
+ * role sessions (`E_ROLE_CALLER`) because moving global time drags every other
+ * role's shift, reminders and day-end wrap with it.
+ *
+ * @param {{ action?: unknown, at?: unknown }} args tool arguments
+ * @returns {{ ok: true, action: string, target?: string } | { ok: false, code: string, error: string }} normalized request
+ */
+export function normalizeClockRequest(args = {}) {
+  const action = args?.action === undefined ? 'set' : String(args.action).trim()
+  if (!CLOCK_ACTIONS.includes(action)) {
+    return fail(CODES.BAD_ARGS, `action 必须是 ${CLOCK_ACTIONS.join('/')} 之一，收到 ${JSON.stringify(args?.action)}`)
+  }
+  if (action !== 'set') return { ok: true, action }
+  const raw = args?.at
+  const ms = raw instanceof Date ? raw.getTime() : typeof raw === 'number' ? raw : Date.parse(String(raw ?? ''))
+  if (!Number.isFinite(ms)) {
+    return fail(CODES.BAD_ARGS, `action=set 需要可解析的 at（ISO 8601 或 epoch 毫秒），收到 ${JSON.stringify(raw)}`)
+  }
+  return { ok: true, action, target: new Date(ms).toISOString() }
+}
+
+/**
+ * Run one `set_clock` call.
+ *
+ * @param {{ action?: unknown, at?: unknown }} args tool arguments
+ * @param {{ ctx: any, agent?: object, log?: (level: string, message: string, error?: unknown) => void }} env plugin environment
+ * @returns {Promise<OkResult | FailResult>} `{ ok:true, action, before, after }` or a failure value
+ */
+export async function setClock(args, env = {}) {
+  const request = normalizeClockRequest(args)
+  if (request.ok !== true) return request
+
+  const clock = serviceOf(env.ctx, 'companyClock')
+  if (!isClockUsable(clock)) {
+    return fail(CODES.NO_CLOCK, 'companyClock 服务不可用：无法设置模拟时间')
+  }
+
+  const roles = serviceOf(env.ctx, 'agentSoftwareRoles')
+  const roleId = callerRoleId(roles, env.agent)
+  if (roleId !== undefined) {
+    return fail(CODES.ROLE_CALLER, `角色 ${roleId} 不能改公司时钟；只有人类主会话可以（或让人类用面板/设置）。`)
+  }
+
+  let before
+  try {
+    before = clock.now()
+  } catch (error) {
+    return fail(CODES.NO_CLOCK, `companyClock.now() 失败：${messageOf(error)}`)
+  }
+
+  let after
+  try {
+    switch (request.action) {
+      case 'set':
+        after = clock.setTime(request.target)
+        break
+      case 'skipToShiftEnd':
+        after = clock.skipToShiftEnd()
+        break
+      case 'skipToNextShift':
+        after = clock.skipToNextShift()
+        break
+      case 'pause':
+        clock.pause()
+        after = clock.now()
+        break
+      case 'resume':
+        clock.resume()
+        after = clock.now()
+        break
+      default:
+        return fail(CODES.BAD_ARGS, `未知 action：${request.action}`)
+    }
+  } catch (error) {
+    return fail(CODES.NO_CLOCK, `设置模拟时间失败（${request.action}）：${messageOf(error)}`)
+  }
+
+  return { ok: true, action: request.action, target: request.target ?? null, before, after }
 }

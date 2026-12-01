@@ -8,7 +8,7 @@
  *
  * @module agent-software-tools-time/tools
  */
-import { getTime, setReminder, takeRest } from './time.js'
+import { getTime, setClock, setReminder, takeRest } from './time.js'
 import { loadShipped } from './shipped.js'
 
 const toolsModule = await loadShipped('@deepseek-ai/dsh-tools')
@@ -126,6 +126,37 @@ export function createTools(env) {
       timeoutMs: 15_000,
       async execute(args, exec) {
         return run(setReminder)(args, exec)
+      },
+    }),
+    defineTool({
+      name: 'set_clock',
+      description: '设置公司模拟时钟（只有人类主会话可调用，角色调用返回 E_ROLE_CALLER）：action=set 用 at 指定 ISO 时间；skipToShiftEnd 跳到当天下班；skipToNextShift 跳到下一个上班时刻（会跨天）；pause/resume 暂停或恢复计时。模拟时间按真实时间 1:1 流逝，所以"一天"的推进要靠这个工具，而不是真的等。',
+      parameters: {
+        action: {
+          type: 'string',
+          enum: ['set', 'skipToShiftEnd', 'skipToNextShift', 'pause', 'resume'],
+          description: 'set（默认）/ skipToShiftEnd / skipToNextShift / pause / resume。',
+        },
+        at: {
+          type: 'string',
+          description: 'action=set 时的目标时间，ISO 8601 字符串，例如 2026-12-01T08:00:00+08:00。',
+        },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return errorRender(value)
+        const before = value.before ?? {}
+        const after = value.after ?? {}
+        const lines = [
+          `✓ 时钟已更新（${value.action}）`,
+          `  ${before.date ?? '?'} ${before.time ?? '?'}（第 ${before.dayIndex ?? '?'} 天，${before.phase ?? '?'}）`,
+          `→ ${after.date ?? '?'} ${after.time ?? '?'}（第 ${after.dayIndex ?? '?'} 天，${after.phase ?? '?'}）`,
+        ]
+        if (value.action === 'set' && value.target !== null) lines.push(`  目标：${value.target}`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 15_000,
+      async execute(args, exec) {
+        return run(setClock)(args, exec)
       },
     }),
   ]

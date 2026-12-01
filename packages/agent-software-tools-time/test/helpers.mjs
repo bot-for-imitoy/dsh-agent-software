@@ -262,6 +262,24 @@ export function createFakeClock({
       fireDueTimers()
       return snapshot()
     },
+    skipToShiftEnd() {
+      simMs = Date.parse(nextBoundary(endHour))
+      fireDueTimers()
+      return snapshot()
+    },
+    skipToNextShift() {
+      simMs = Date.parse(nextBoundary(startHour))
+      fireDueTimers()
+      return snapshot()
+    },
+    pause() {
+      currentPhase = 'paused'
+      return snapshot()
+    },
+    resume() {
+      currentPhase = 'working'
+      return snapshot()
+    },
     panel() {
       return {
         now: snapshot(),

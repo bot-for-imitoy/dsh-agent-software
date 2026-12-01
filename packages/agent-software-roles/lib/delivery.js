@@ -5,7 +5,12 @@
  * tries them in order:
  *
  * 1. **resident**: `ctx.agents.get(sessionId)` is live → `followup()` queues a
- *    turn and wakes the loop. This is the common case.
+ *    turn and wakes the loop. This is the common case. If that session is
+ *    currently *running* (typically parked in `wait_agent`), `followup()` would
+ *    only land in `next-turn` and be read after the wait ends, so a blocking
+ *    wait can delay a task by up to its timeout; `steer()` is delivered at the
+ *    next step boundary and explicitly wakes `wait_agent`, so it is used while
+ *    `agent.status === 'running'`.
  * 2. **cold, same tree**: the hiring parent is still live → `subagents.sendMessage`
  *    resumes the child under the tree root.
  * 3. **cold, no parent**: `ctx.agents.resume()` reloads the session as an
@@ -80,10 +85,21 @@ export function createDelivery(options) {
    * @returns {Promise<void>} resolves when the inbox accepted the message
    */
   async function followup(agent, text) {
-    if (typeof agent.followup !== 'function') {
+    if (typeof agent.followup !== 'function' && typeof agent.steer !== 'function') {
       throw new AgentSoftwareError('E_SESSION_OFFLINE', `角色会话 ${agent.id} 没有 followup 方法，无法唤醒。`)
     }
-    await agent.followup(userMessage(text))
+    const message = userMessage(text)
+    // A role parked in `wait_agent` reports `status: 'running'`: `followup()`
+    // goes to next-turn and is only read once the wait ends. `steer()` is
+    // injected at the next step boundary, which is also what releases
+    // `wait_agent`, so a dispatched task is seen immediately instead of after
+    // the wait timeout. Older/ad-hoc agents without steer keep followup.
+    if (agent.status === 'running' && typeof agent.steer === 'function') {
+      await agent.steer(message)
+      return 'steer'
+    }
+    await agent.followup(message)
+    return 'followup'
   }
 
   const delivery = {
@@ -109,8 +125,7 @@ export function createDelivery(options) {
       const agents = ctx.get('agents')
       const live = agents?.get?.(sessionId)
       if (live !== undefined) {
-        await followup(live, text)
-        return { via: 'followup' }
+        return { via: await followup(live, text) }
       }
 
       const subagents = ctx.get('subagents')

@@ -42,12 +42,12 @@ const PACKAGES = [
 
 /** Tools the P1 packages must register, by owning package. */
 const EXPECTED_TOOLS = {
-  'agent-software-roles': ['hire_role', 'list_templates'],
+  'agent-software-roles': ['assign_task', 'hire_role', 'list_templates'],
   'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
   'agent-software-tools-client': ['talk_to_client'],
   'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
   'agent-software-tools-note': ['note_write', 'note_read', 'note_list', 'note_search'],
-  'agent-software-tools-time': ['get_time', 'take_rest', 'set_reminder'],
+  'agent-software-tools-time': ['get_time', 'take_rest', 'set_reminder', 'set_clock'],
 }
 
 /**

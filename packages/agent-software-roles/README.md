@@ -5,7 +5,7 @@ AgentSoftware 插件族的**角色实例层**，提供 Cordis 服务 `agentSoftw
 ## 它做什么
 
 - `hire(templateId, {name, model})`：按模板建一个角色目录，并创建**一个常驻子代理会话**；
-- `wake(roleId, message)`：把任务摘要投递给那个会话，**只等到收件箱接收，不等回合结束**，不阻塞调用方；
+- `wake(roleId, message)`：把任务摘要投递给那个会话，**只等到收件箱接收，不等回合结束**，不阻塞调用方；会话在线且正卡在 `wait_agent` 里（`status: 'running'`）时改用 `steer()`（下一步边界注入，能立刻解开等待），否则用 `followup()`；
 - `assign(roleId, {title, body})`：登记任务到 `roles/<id>/tasks.json`，然后唤醒；
 - 状态机：`idle`（在岗空闲）/ `working`（有任务）/ `resting`（手动休息）/ `offline`（下班/停用），落在 `roles/<id>/state.json`；
 - `suspend` / `resume` / `retire`；
@@ -49,6 +49,7 @@ P1 没有 HR 插件（P2 才有），而 `hire()` 需要一个"招聘方 Agent"�
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `hire_role` | `{ templateId, name?, modelProvider?, model? }` | `{ ok:true, roleId, name, template:{id,title,titleZh}, state, session:{id}\|null }` |
+| `assign_task` | `{ roleId, title, body? }` | `{ ok:true, roleId, name, state, assignedBy, task:{id,title,status,createdAt} }`；包装 `assign()`：登记任务 + 唤醒。人类主会话可派给任何人；角色可派给同伴但不能派给自己（`E_SELF_ASSIGN`），角色名重复时要求用 roleId（`E_AMBIGUOUS_ROLE`）|
 | `list_templates` | `{}` | `{ ok:true, count, templates:[{ id, title, titleZh, group }] }`（不返回模板正文） |
 
 `hire_role` 的语义：
@@ -57,6 +58,8 @@ P1 没有 HR 插件（P2 才有），而 `hire()` 需要一个"招聘方 Agent"�
 - **角色会话调用会被拒绝**：`resolveCaller` 能映射到角色时返回 `E_ROLE_CALLER`，避免角色自己扩编；
 - 错误码：`E_UNKNOWN_TEMPLATE`（模板不存在/为空）、`E_CONFIG`（model 与 modelProvider 未成对）、`E_HIRE_TIMEOUT`（子代理会话发布超时）、`E_NO_SUBAGENTS`、`E_NO_PARENT`、`E_SESSION_START`、`E_HIRE`（兜底）；失败时带 `roleId` 说明角色已登记为 `offline`；
 - `list_templates` 只返回选择所需的四个字段，55 条一次给全。
+
+`assign_task` 的存在理由（2026-12-01 第一次真实试运行发现）：`talk`/`todo_add`/`note_write` 等工具都要求"角色身份"（先 `resolveCaller`），人类主会话调用一律 `E_NO_ROLE`；如果只有 `hire_role`，人类雇完人就无法把第一件事派下去，公司永远停在"招了人没活干"。`assign_task` 补上这半条链路，并且派活失败时如实返回错误（任务记录保留并标 `failed`，不会假装成功）。
 
 `tools` 服务缺失（纯服务端场景）时：不注册这两个工具，`agentSoftwareRoles` 服务照常提供，并打一条 warn。工具重名/注册失败也只 warn，不影响服务。
 
