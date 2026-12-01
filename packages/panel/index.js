@@ -82,10 +82,14 @@ export class AgentSoftwarePanel extends Service {
    * Aggregate snapshot of the whole company.
    *
    * @param {string|null} roleId role scope for todo/note/time panels; null picks the first role
-   * @returns {object} snapshot
+   * @param {{ activityLimit?: number, activityCursor?: string }} [paging] activity page (PANEL-7)
+   * @returns {Promise<object>} snapshot
    */
-  snapshot(roleId) {
-    return this.reader.snapshot(typeof roleId === 'string' && roleId !== '' ? roleId : null)
+  snapshot(roleId, paging) {
+    return this.reader.snapshot(
+      typeof roleId === 'string' && roleId !== '' ? roleId : null,
+      paging !== null && typeof paging === 'object' ? paging : {},
+    )
   }
 
   /**

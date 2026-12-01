@@ -129,6 +129,7 @@ window.__ModuleLoader__.load({
         checkWarn: '警告',
         checkFail: '失败',
         noData: '暂无数据',
+        loadMore: '加载更多',
         emailOutbox: '已发送',
         emailInbound: '已接收',
         emailBoxes: '收件箱文件',
@@ -331,6 +332,7 @@ window.__ModuleLoader__.load({
         checkWarn: 'Warning',
         checkFail: 'Failed',
         noData: 'No data',
+        loadMore: 'Load more',
         emailOutbox: 'Sent',
         emailInbound: 'Received',
         emailBoxes: 'Inbox files',
@@ -983,7 +985,7 @@ window.__ModuleLoader__.load({
 
     /** Every Host method the panel calls. */
     const DESCRIPTORS = [
-      descriptor('snapshot', ['roleId']),
+      descriptor('snapshot', ['roleId', 'paging']),
       descriptor('note.read', ['roleId', 'name']),
       descriptor('settings.describe'),
       descriptor('settings.mutate', ['ns', 'ops', 'revision']),
@@ -1907,6 +1909,7 @@ window.__ModuleLoader__.load({
     function ActivityCard(props) {
       const { company, snapshot, t } = props
       const [filter, setFilter] = useState('all')
+      const page = snapshot && snapshot.activityPage ? snapshot.activityPage : null
       const activity = Array.isArray(company.activity) ? company.activity : []
       const sourcesLoaded = (snapshot && Array.isArray(snapshot.services) ? snapshot.services : [])
         .some(row => row.ok === true && ['agentSoftwareRoles', 'companyClock', 'agentSoftwareStore'].includes(row.service))
@@ -1941,6 +1944,13 @@ window.__ModuleLoader__.load({
               ' ',
               h('span', null, activitySummary(t, record)),
               record.detail ? h('span', { className: 'asp-muteditem' }, ` · ${record.type === 'shift' ? phaseText(t, record.detail) : record.detail}`) : null)))),
+        // PANEL-7: only offer the control when the server says there is more.
+        // `snapshot.activityPage` is absent on an older Host, which degrades to
+        // "no paging" rather than a broken button.
+        page && page.hasMore === true && typeof props.onLoadMore === 'function'
+          ? h('div', { className: 'asp-inline', style: { marginTop: '8px' } },
+            h(Btn, { onClick: () => props.onLoadMore(page.nextCursor) }, `${t.loadMore} (${page.total - (page.items ? page.items.length : 0)})`))
+          : null,
         )
     }
 
@@ -2231,7 +2241,7 @@ window.__ModuleLoader__.load({
         company.errors && company.errors.length > 0
           ? h(Banner, { tone: 'warn' }, `${t.loadFailed}: ${company.errors.slice(0, 3).map(entry => `${entry.source}${entry.roleId ? `/${entry.roleId}` : ''}: ${entry.message}`).join(' · ')}`)
           : null,
-        h(ActivityCard, { company, snapshot, t, lang }),
+        h(ActivityCard, { company, snapshot, t, lang, onLoadMore: props.onLoadMore }),
         h(Card, { title: t.services, subtitle: `${(snapshot && snapshot.services ? snapshot.services.filter(row => row.ok).length : 0)}/${snapshot && snapshot.services ? snapshot.services.length : 0}`,
           actions: h('div', { className: 'asp-inline' },
             h(Btn, { onClick: () => onAction('health') }, t.health),
@@ -2622,6 +2632,11 @@ window.__ModuleLoader__.load({
       // send unconditionally — that is why switching roles never changed any
       // data: the request never carried the selection.
       const [roleId, setRoleId] = useState(null)
+      // PANEL-7: the activity stream is paged. The cursor is opaque and only
+      // ever echoed back. It is held as a primitive string rather than an
+      // options object: an object literal in `reload`'s dependency array is a
+      // new reference on every render, which would refetch forever.
+      const [activityCursor, setActivityCursor] = useState('')
       const [banner, setBanner] = useState(null)
       const [actionBusy, setActionBusy] = useState('')
       const [resetToken, setResetToken] = useState(0)
@@ -2631,7 +2646,8 @@ window.__ModuleLoader__.load({
         if (busyRef.current) return
         busyRef.current = true
         if (quiet !== true) setState(previous => ({ ...previous, status: previous.snapshot ? 'ready' : 'loading' }))
-        const results = await Promise.all([call('snapshot', roleId), call('settings.describe')])
+        const paging = activityCursor === '' ? {} : { activityCursor }
+        const results = await Promise.all([call('snapshot', roleId, paging), call('settings.describe')])
         busyRef.current = false
         const [snapshotResult, describeResult] = results
         if (snapshotResult.ok !== true) {
@@ -2646,7 +2662,7 @@ window.__ModuleLoader__.load({
           return
         }
         setState({ status: 'ready', snapshot: snapshotResult.value, description: describeResult.value, error: '' })
-      }, [call, t, roleId])
+      }, [call, t, roleId, activityCursor])
 
       useEffect(() => {
         void reload(false)
@@ -2829,6 +2845,7 @@ window.__ModuleLoader__.load({
         onGoPage: id => setTab(id),
         roleId: activeRole,
         roleIds,
+        onLoadMore: cursor => setActivityCursor(typeof cursor === 'string' ? cursor : ''),
         onRoleChange: id => setRoleId(id === '' || id === null || id === undefined ? null : id),
       }
 

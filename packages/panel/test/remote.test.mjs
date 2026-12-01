@@ -82,7 +82,7 @@ test('marker descriptor exports exactly the documented methods', () => {
   // The Gateway's source-mode fallback reads parameter names from source; make
   // sure each method has the plain identifier parameters the client declares.
   const expected = {
-    snapshot: ['roleId'],
+    snapshot: ['roleId', 'paging'],
     'note.read': ['roleId', 'name'],
     'settings.describe': [],
     'settings.mutate': ['ns', 'ops', 'revision'],

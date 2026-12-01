@@ -127,9 +127,9 @@ export function createActions(ctx, deps) {
    * Pause or resume the clock.
    *
    * @param {'pause'|'resume'} mode action
-   * @returns {object} fresh snapshot
+   * @returns {Promise<object>} fresh snapshot
    */
-  function clockMode(mode) {
+  async function clockMode(mode) {
     const clock = ctx.get('companyClock')
     if (clock === undefined || clock === null) {
       throw new RemoteError('agentSoftware/not-available', 'companyClock 未加载，无法暂停/继续。', {})
@@ -142,7 +142,7 @@ export function createActions(ctx, deps) {
     // Some clock implementations return the new state; ignore it and report the
     // authoritative snapshot instead.
     void result
-    return snapshot()
+    return await snapshot()
   }
 
   /**
@@ -158,7 +158,7 @@ export function createActions(ctx, deps) {
     try {
       switch (action) {
         case 'refresh':
-          result = { snapshot: snapshot(), description: describe() }
+          result = { snapshot: await snapshot(), description: describe() }
           break
         case 'health':
           result = { health: health() }
@@ -167,10 +167,10 @@ export function createActions(ctx, deps) {
           result = exportConfig()
           break
         case 'clock.pause':
-          result = { snapshot: clockMode('pause') }
+          result = { snapshot: await clockMode('pause') }
           break
         case 'clock.resume':
-          result = { snapshot: clockMode('resume') }
+          result = { snapshot: await clockMode('resume') }
           break
         default:
           throw new RemoteError('agentSoftware/unknown-action', `未知的安全动作：${JSON.stringify(action)}`, { action })

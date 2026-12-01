@@ -138,10 +138,10 @@ export function createDev(ctx, deps) {
    * Read-only raw dump: raw panel JSON, environment, contracts and schema kinds
    * the form model does not flatten.
    *
-   * @returns {object} raw dump
+   * @returns {Promise<object>} raw dump
    */
-  function raw() {
-    const aggregate = snapshot()
+  async function raw() {
+    const aggregate = await snapshot()
     const description = describe()
     const kinds = []
     for (const view of description.namespaces) {
@@ -343,7 +343,7 @@ export function createDev(ctx, deps) {
    * @param {object} payload `{ previewId, confirm }`
    * @returns {object} write result
    */
-  function importApply(payload) {
+  async function importApply(payload) {
     requireConfirm('import.apply', payload)
     const previewId = payload?.previewId
     const preview = typeof previewId === 'string' ? previews.get(previewId) : undefined
@@ -364,7 +364,7 @@ export function createDev(ctx, deps) {
       detail: { previewId, backup: preview.backup?.path, bytes: Buffer.byteLength(JSON.stringify(preview.json), 'utf8') },
     })
     timeline?.push('panel', 'dev.import.apply')
-    return { file: preview.file, backup: preview.backup, writtenAt: new Date().toISOString(), snapshot: snapshot() }
+    return { file: preview.file, backup: preview.backup, writtenAt: new Date().toISOString(), snapshot: await snapshot() }
   }
 
   /**
@@ -373,7 +373,7 @@ export function createDev(ctx, deps) {
    * @param {object} payload `{ target, roleId?, confirm }`
    * @returns {object} reset result
    */
-  function reset(payload) {
+  async function reset(payload) {
     requireConfirm('reset', payload)
     const target = payload?.target
     if (typeof target !== 'string' || !RESET_TARGETS.some(row => row.id === target)) {
@@ -422,7 +422,7 @@ export function createDev(ctx, deps) {
     }
     audit.record({ action: 'dev.reset', target, outcome: 'ok', detail: { ...detail, backup: backup?.path } })
     timeline?.push('panel', `dev.reset:${target}`)
-    return { target, backup, detail, snapshot: snapshot() }
+    return { target, backup, detail, snapshot: await snapshot() }
   }
 
   /**
@@ -431,7 +431,7 @@ export function createDev(ctx, deps) {
    * @param {object} payload `{ confirm }`
    * @returns {object} tick result
    */
-  function tickForce(payload) {
+  async function tickForce(payload) {
     requireConfirm('tick.force', payload)
     const clock = requireClock()
     if (typeof clock.tick !== 'function') {
@@ -441,7 +441,7 @@ export function createDev(ctx, deps) {
     const now = typeof clock.now === 'function' ? clock.now() : null
     audit.record({ action: 'dev.tick.force', target: 'companyClock', outcome: 'ok' })
     timeline?.push('panel', 'dev.tick.force')
-    return { now, snapshot: snapshot() }
+    return { now, snapshot: await snapshot() }
   }
 
   /**
@@ -456,18 +456,20 @@ export function createDev(ctx, deps) {
     requireDev(name)
     try {
       switch (name) {
+        // These are awaited, not returned: a returned promise would escape the
+        // `catch` below and skip the audit record on failure.
         case 'raw':
-          return raw()
+          return await raw()
         case 'logTail':
           return { log: logTailView({ env }), audit: audit.list(100) }
         case 'tick.force':
-          return tickForce(payload)
+          return await tickForce(payload)
         case 'import.preview':
-          return importPreview(payload)
+          return await importPreview(payload)
         case 'import.apply':
-          return importApply(payload)
+          return await importApply(payload)
         case 'reset':
-          return reset(payload)
+          return await reset(payload)
         default:
           throw new RemoteError('agentSoftware/unknown-action', `未知的开发者操作：${JSON.stringify(name)}`, { op: name })
       }

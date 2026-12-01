@@ -509,7 +509,12 @@ export function createCompanyReader(ctx) {
     }
 
     records.sort((left, right) => right.sortAt - left.sortAt)
-    return records.slice(0, ACTIVITY_LIMIT).map((record, index) => ({ id: `${record.type}-${index}`, ...record }))
+    // PANEL-7: a stable identity per row, so the cursor can name the last item
+    // seen. The index alone would shift as records are appended.
+    return records.slice(0, ACTIVITY_LIMIT).map((record, index) => ({
+      id: `${record.type}-${record.sortAt}-${index}`,
+      ...record,
+    }))
   }
 
   /**

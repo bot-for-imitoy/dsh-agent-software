@@ -95,11 +95,11 @@ test('the client sends the selected role with every snapshot call', async () => 
   const source = await import('node:fs').then(fs => fs.readFileSync(
     new URL('../client.js', import.meta.url), 'utf8',
   ))
-  assert.match(source, /call\('snapshot', roleId\)/, 'the snapshot call must forward roleId')
+  assert.match(source, /call\('snapshot', roleId[,)]/, 'the snapshot call must forward roleId')
   assert.equal(
     /call\('snapshot', null\)/.test(source),
     false,
     'a hard-coded null would pin every card to the first role',
   )
-  assert.match(source, /\[call, t, roleId\]/, 'reload must re-run when the role changes')
+  assert.match(source, /\[call, t, roleId, activityCursor\]/, 'reload must re-run when the role changes')
 })

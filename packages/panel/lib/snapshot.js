@@ -9,6 +9,7 @@
  */
 import { PANEL_PAGES, HIDEABLE_PAGE_IDS, readPanelConfig } from './config.js'
 import { SNAPSHOT_TARGETS } from './catalog.js'
+import { paginate } from './page.js'
 import { createCompanyReader, readRoleRows } from './company.js'
 
 /**
@@ -144,15 +145,31 @@ export function createSnapshot(ctx, options) {
   }
 
   /**
+   * Slice the activity stream into one page.
+   *
+   * @param {object[]} activity ordered activity rows (newest first)
+   * @param {{ activityLimit?: number, activityCursor?: string }} [paging] paging options
+   * @returns {{ items: object[], nextCursor: string|null, total: number, hasMore: boolean }} page
+   */
+  function activityPageOf(activity, paging = {}) {
+    return paginate(activity, {
+      keyOf: item => String(item?.id ?? ''),
+      limit: paging?.activityLimit,
+      cursor: paging?.activityCursor,
+    })
+  }
+
+  /**
    * Build one aggregate snapshot.
    *
    * Asynchronous because `computerManager.panel()` is (PANEL-5): it probes each
    * instance's live state. Every other service stays synchronous.
    *
    * @param {string|null} [roleId] role scope for todo/note/time panels
+   * @param {{ activityLimit?: number, activityCursor?: string }} [paging] activity page (PANEL-7)
    * @returns {Promise<object>} aggregate snapshot
    */
-  async function snapshot(roleId = null) {
+  async function snapshot(roleId = null, paging = {}) {
     const generatedAt = new Date().toISOString()
     const rolesRead = readRoles()
     const roleRows = readRoleRows(rolesRead.service, rolesRead.roles)
@@ -192,6 +209,10 @@ export function createSnapshot(ctx, options) {
       },
       services,
       company,
+      // PANEL-7: the activity stream is the one list that can grow without
+      // bound, so it is the first one served a page at a time. `activityPage`
+      // carries the cursor the client sends back on the next request.
+      activityPage: activityPageOf(company.activity, paging),
       counts: {
         roles: roleIds.length,
         busyRoles: roleRows.rows.filter(role => role?.state === 'working').length,

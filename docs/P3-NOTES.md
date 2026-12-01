@@ -431,3 +431,45 @@ stopped: {"state":"live","ready":false,"detail":"Docker 容器 ...（exited）"}
 测试按字段断言而非快照：某个包改了 `panel()` 形状，这里会红，而不是在浏览器
 里渲染一张空卡。另有一条断言要求每张卡都用 `Array.isArray` 守卫并有
 `asp-empty` 空态。
+
+## 6. PANEL-7 — 游标分页
+
+活动流可能上千条，每 4s 轮询整份既贵又慢。新增 `lib/page.js`：
+
+- `pageSize()` 夹取到 `[1, 200]`（默认 25）——0 或负数不会被当成"无限"；
+- `paginate(items, { keyOf, limit, cursor })` 只切片**不排序**（顺序是调用方
+  的契约）；
+- 游标是**位置令牌**（编码"最后一条的 key"），不是"跳过 N 条"的偏移量。
+  这样两次轮询之间头部新增一条，不会让窗口错位重复下发；
+- 未知游标（锚点行被删）**从头开始**，而不是返回一个用户退不出去的空页。
+
+`snapshot()` 新增 `activityPage`（`items`/`nextCursor`/`total`/`hasMore`），
+`company.activity` 保持不变（旧客户端与开发者页仍在读它）。
+
+**坑一：`Buffer.from(x, 'base64url')` 遇到非法字符是静默跳过，不抛错**。
+于是垃圾游标会解出一串乱码并被当作真实 key。修法是先校验字母表，再比对
+`encodeCursor(decode(c)) === c` 往返一致。
+
+**坑二：客户端把分页参数放成对象会无限重取**。`useState({})` 每次渲染都是新
+引用，进了 `reload` 的依赖数组就等于每次渲染都重新拉取。改成原始值
+`activityCursor`（字符串）。
+
+反向验证（`paginate` 改回整份返回）：
+```
+✖ a page is bounded and reports the total
+✖ the cursor names the last row, so a new row at the head does not shift the window
+ℹ tests 11 / pass 9 / fail 2
+```
+再反向验证（游标改回偏移语义）：
+```
+✖ following the cursor walks the whole list exactly once
+✖ the cursor names the last row, so a new row at the head does not shift the window
+  AssertionError: expected row-5, got row-4
+ℹ tests 11 / pass 9 / fail 2
+```
+恢复：`ℹ tests 730 / pass 730 / fail 0`
+
+**顺带修的 async 传播**：`snapshot()` 变 async 后，`actions.js` 的 `refresh`/
+`clockMode` 与 `dev.js` 的 `raw`/`importApply`/`reset`/`tickForce` 都漏了
+await。其中 `dev.js` 的 dispatch 原来是 `return foo()`——返回的 Promise 会
+**绕过外层 catch**，失败时审计记录不会写。已全部改为 `await`。
