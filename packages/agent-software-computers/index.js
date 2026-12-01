@@ -36,6 +36,17 @@ export const Config = z.object({
     .description('单条命令的字符上限，超出直接拒绝（E_BAD_ARGS）。'),
   allowFallback: z.boolean().default(true)
     .description('首选后端不可用或启动/执行失败时是否降级到 local；关闭则直接报错。'),
+  local: z.object({
+    isolation: z.union([z.const('bwrap'), z.const('none')]).default('bwrap')
+      .description('local 后端的隔离方式：bwrap（默认，bubblewrap 沙箱；探测失败时降级为未沙箱执行并在每次执行时打醒目告警，不拒绝执行）或 none（不经沙箱裸执行，每次告警并标记 unsandboxed）。'),
+    etc: z.union([z.const('tmpfs'), z.const('bind')]).default('tmpfs')
+      .description('沙箱内 /etc 的提供方式：tmpfs（默认，空 tmpfs 后逐个只读 bind 必要文件，/etc/shadow 等不可见）或 bind（只读整棵 /etc，兼容性回退）。'),
+    network: z.boolean().default(true)
+      .description('沙箱是否保留宿主网络（--share-net）；关闭则不挂网络命名空间外的任何接口。'),
+    envPassthrough: z.array(z.string()).default([])
+      .description('显式白名单：这些宿主环境变量会注入沙箱。默认不注入任何变量，SSH_AUTH_SOCK、云凭据等也默认拒绝，只有列在这里才放行。'),
+  }).default({})
+    .description('local 后端的沙箱设置。'),
 })
 
 /**

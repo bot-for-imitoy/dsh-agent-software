@@ -93,6 +93,7 @@ export function normalizeExec(result) {
     ...(result?.timedOut === true ? { timedOut: true } : {}),
     ...(result?.truncated === true ? { truncated: true } : {}),
     ...(result?.fallback === true ? { fallback: true } : {}),
+    ...(result?.unsandboxed === true ? { unsandboxed: true } : {}),
   }
 }
 
@@ -152,7 +153,7 @@ export function createComputerManager(options) {
   const logger = options.logger ?? console
 
   const settings = () => getSettings() ?? {}
-  const local = createLocalBackend({ logger, spawn: options.spawn })
+  const local = createLocalBackend({ logger, spawn: options.spawn, getSettings })
   /** @type {Map<string, any>} */
   const registry = new Map()
   registry.set('local', local)
@@ -370,23 +371,28 @@ export function createComputerManager(options) {
       const ctx = { roleId: id, dir, store }
 
       let detail
+      let unsandboxed = false
       try {
         const result = await picked.backend.provision(ctx)
         detail = String(result?.detail ?? picked.detail ?? '')
+        unsandboxed = result?.unsandboxed === true
       } catch (error) {
         if (picked.backend.id !== 'local' && settings().allowFallback !== false) {
           logger.warn?.(`[agent-software-computers] 后端 ${picked.backend.id} 启动失败，降级到 local：${messageOf(error)}`)
           const fallback = await local.provision(ctx)
           const fallbackDetail = String(fallback?.detail ?? '')
+          const fallbackUnsandboxed = fallback?.unsandboxed === true
           writeInstance(store, id, {
             backend: 'local',
             detail: fallbackDetail,
             provisionedAt: new Date().toISOString(),
+            ...(fallbackUnsandboxed ? { unsandboxed: true } : {}),
           })
           return {
             backend: 'local',
             detail: fallbackDetail,
             fallback: true,
+            ...(fallbackUnsandboxed ? { unsandboxed: true } : {}),
             warning: `后端 ${picked.backend.id} 启动失败（${messageOf(error)}），已降级到 local`,
           }
         }
@@ -395,12 +401,18 @@ export function createComputerManager(options) {
           : new ComputerError(CODES.BACKEND_UNAVAILABLE, `后端 ${picked.backend.id} 启动失败：${messageOf(error)}`, { cause: error })
       }
 
-      writeInstance(store, id, { backend: picked.backend.id, detail, provisionedAt: new Date().toISOString() })
+      writeInstance(store, id, {
+        backend: picked.backend.id,
+        detail,
+        provisionedAt: new Date().toISOString(),
+        ...(unsandboxed ? { unsandboxed: true } : {}),
+      })
       logger.info?.(`[agent-software-computers] ${id} 就绪：${picked.backend.id}${picked.fallback ? '（降级）' : ''}`)
       return {
         backend: picked.backend.id,
         detail,
         ...(picked.fallback ? { fallback: true, warning: picked.warning } : {}),
+        ...(unsandboxed ? { unsandboxed: true } : {}),
       }
     },
 
@@ -482,6 +494,7 @@ export function createComputerManager(options) {
           backend: instance.backend,
           ready: result?.ready === true,
           detail: String(result?.detail ?? instance.detail ?? ''),
+          ...(result?.unsandboxed === true || instance.unsandboxed === true ? { unsandboxed: true } : {}),
         }
       } catch (error) {
         return { backend: instance.backend, ready: false, detail: messageOf(error) }

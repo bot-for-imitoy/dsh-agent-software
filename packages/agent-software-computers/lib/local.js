@@ -1,11 +1,15 @@
 /**
  * local.js — the always-available `local` backend.
  *
- * Commands run with `/bin/sh -c` inside `<root>/roles/<roleId>/computer`, with a
- * wall-clock timeout, a per-stream byte cap, and a minimal environment
- * (`HOME` points at the role directory, so tools do not write into the Host
- * home). A timeout kills the shell with `SIGKILL` and reports exit code 124,
- * the conventional timeout code.
+ * Commands run with `/bin/sh -c` inside a bubblewrap sandbox (see
+ * `sandbox.js`) whose cwd `/work` is the role directory
+ * `<root>/roles/<roleId>/computer`, with a wall-clock timeout, a per-stream
+ * byte cap, and a cleared environment whose `HOME` is a fresh per-run 0700
+ * directory (tools never write into the Host home). `local.isolation` selects
+ * `bwrap` (default; a failed probe downgrades to a bare run with a loud
+ * per-exec warning) or the explicitly unsafe `none`. A timeout
+ * kills the sandbox with `SIGKILL` and reports exit code 124, the conventional
+ * timeout code.
  *
  * @module agent-software-computers/local
  */
@@ -15,6 +19,7 @@ import {
 } from 'node:fs'
 import path from 'node:path'
 import { CODES, ComputerError, messageOf } from './errors.js'
+import { wrapCommand } from './sandbox.js'
 
 /**
  * Resolve a container-relative path and refuse to leave the role directory.
@@ -43,12 +48,33 @@ export function safeJoin(dir, relative) {
  * @param {object} options backend options
  * @param {() => number} [options.now] clock source (tests)
  * @param {typeof nodeSpawn} [options.spawn] process spawner (tests)
+ * @param {() => Record<string, any>} [options.getSettings] live plugin config
+ * @param {() => { ok: boolean, detail?: string, stderr?: string }} [options.probe] bwrap probe (tests)
  * @param {{ info: Function, warn: Function, error: Function }} [options.logger] logger
  * @returns {object} backend implementation
  */
 export function createLocalBackend(options = {}) {
   const spawn = options.spawn ?? nodeSpawn
   const logger = options.logger ?? console
+  const getSettings = options.getSettings ?? (() => ({}))
+
+  /**
+   * Read the `local` config block.
+   *
+   * @returns {Record<string, any>} local settings
+   */
+  const localSettings = () => {
+    const settings = getSettings() ?? {}
+    const local = settings.local
+    return local !== null && typeof local === 'object' && !Array.isArray(local) ? local : {}
+  }
+
+  /**
+   * Effective isolation mode; anything other than an explicit `none` means bwrap.
+   *
+   * @returns {'bwrap' | 'none'} mode
+   */
+  const isolation = () => (localSettings().isolation === 'none' ? 'none' : 'bwrap')
 
   /**
    * Resolve one role directory from the manager-supplied context.
@@ -72,35 +98,48 @@ export function createLocalBackend(options = {}) {
      * @returns {{ available: boolean, detail: string }} availability
      */
     available() {
-      return { available: true, detail: '本机 /bin/sh，角色目录内执行' }
+      return isolation() === 'none'
+        ? { available: true, detail: '本机 /bin/sh（isolation=none，未沙箱执行）' }
+        : { available: true, detail: 'bwrap 沙箱内的 /bin/sh，角色目录挂载为 /work' }
     },
 
     /**
      * Create the role computer directory.
      *
      * @param {{ roleId: string, dir: string }} ctx backend context
-     * @returns {Promise<{ detail: string }>} provision result
+     * @returns {Promise<{ detail: string, unsandboxed?: boolean }>} provision result
      */
     async provision(ctx) {
       const dir = dirOf(ctx)
+      const unsandboxed = isolation() === 'none'
       try {
         mkdirSync(dir, { recursive: true })
       } catch (error) {
         throw new ComputerError(CODES.STORE, `无法创建角色电脑目录 ${dir}：${messageOf(error)}`, { cause: error })
       }
-      return { detail: `本地目录 ${dir}` }
+      return {
+        detail: `本地目录 ${dir}${unsandboxed ? '（未沙箱执行）' : '（bwrap 沙箱）'}`,
+        ...(unsandboxed ? { unsandboxed: true } : {}),
+      }
     },
 
     /**
      * Whether the role directory exists.
      *
      * @param {{ roleId: string, dir: string }} ctx backend context
-     * @returns {Promise<{ ready: boolean, detail: string }>} status
+     * @returns {Promise<{ ready: boolean, detail: string, unsandboxed?: boolean }>} status
      */
     async status(ctx) {
       const dir = dirOf(ctx)
       const ready = existsSync(dir)
-      return { ready, detail: ready ? `本地目录 ${dir}` : `目录不存在：${dir}` }
+      const unsandboxed = isolation() === 'none'
+      return {
+        ready,
+        detail: ready
+          ? `本地目录 ${dir}${unsandboxed ? '（未沙箱执行）' : '（bwrap 沙箱）'}`
+          : `目录不存在：${dir}`,
+        ...(unsandboxed ? { unsandboxed: true } : {}),
+      }
     },
 
     /**
@@ -117,10 +156,10 @@ export function createLocalBackend(options = {}) {
     /**
      * Run one shell command in the role directory.
      *
-     * @param {{ roleId: string, dir: string }} ctx backend context
+     * @param {{ roleId: string, dir: string, store?: any }} ctx backend context
      * @param {string} command shell command
      * @param {{ timeoutMs: number, maxBytes: number, signal?: AbortSignal }} limits execution limits
-     * @returns {Promise<{ code: number, stdout: string, stderr: string, timedOut?: boolean, truncated?: boolean }>} result
+     * @returns {Promise<{ code: number, stdout: string, stderr: string, timedOut?: boolean, truncated?: boolean, unsandboxed?: boolean }>} result
      */
     async exec(ctx, command, limits) {
       const dir = dirOf(ctx)
@@ -132,21 +171,39 @@ export function createLocalBackend(options = {}) {
       const timeoutMs = Number.isFinite(limits?.timeoutMs) && limits.timeoutMs > 0 ? limits.timeoutMs : 30_000
       const maxBytes = Number.isFinite(limits?.maxBytes) && limits.maxBytes > 0 ? limits.maxBytes : 65_536
 
+      const local = localSettings()
+      const stateDir = typeof ctx?.store?.root === 'string' && ctx.store.root !== ''
+        ? ctx.store.root
+        : path.resolve(dir, '..', '..', '..')
+      let plan
+      try {
+        plan = wrapCommand(command, {
+          isolation: isolation(),
+          workdir: dir,
+          stateDir,
+          network: local.network !== false,
+          etcMode: local.etc === 'bind' ? 'bind' : 'tmpfs',
+          envPassthrough: local.envPassthrough,
+          logger,
+          probe: options.probe,
+        })
+      } catch (error) {
+        throw error instanceof ComputerError
+          ? error
+          : new ComputerError(CODES.SANDBOX, `无法准备沙箱执行环境：${messageOf(error)}`, { cause: error })
+      }
+
       return await new Promise((resolve, reject) => {
         let child
         try {
-          child = spawn('/bin/sh', ['-c', command], {
-            cwd: dir,
-            env: {
-              PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-              HOME: dir,
-              LANG: process.env.LANG ?? 'C.UTF-8',
-              TERM: 'dumb',
-            },
+          child = spawn(plan.command, plan.args, {
+            cwd: plan.cwd,
+            env: plan.env,
             stdio: ['ignore', 'pipe', 'pipe'],
           })
         } catch (error) {
-          reject(new ComputerError(CODES.SPAWN, `无法启动 /bin/sh：${messageOf(error)}`, { cause: error }))
+          plan.cleanup?.()
+          reject(new ComputerError(CODES.SPAWN, `无法启动 ${plan.command}：${messageOf(error)}`, { cause: error }))
           return
         }
 
@@ -202,6 +259,7 @@ export function createLocalBackend(options = {}) {
 
         const finish = () => {
           limits?.signal?.removeEventListener?.('abort', abort)
+          plan.cleanup?.()
         }
 
         child.on('error', error => {
@@ -226,6 +284,7 @@ export function createLocalBackend(options = {}) {
               : Buffer.concat(err).toString('utf8'),
             ...(timedOut ? { timedOut: true } : {}),
             ...(truncated ? { truncated: true } : {}),
+            ...(plan.unsandboxed === true ? { unsandboxed: true } : {}),
           })
         })
       })

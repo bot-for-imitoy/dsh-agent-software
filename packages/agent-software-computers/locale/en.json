@@ -18,6 +18,7 @@
     "E_SPAWN": "The command could not be started.",
     "E_PATH": "The path escapes the role computer directory.",
     "E_UNSUPPORTED": "The backend does not support this operation.",
-    "E_STORE": "The computers.json state file could not be read or written."
+    "E_STORE": "The computers.json state file could not be read or written.",
+    "E_SANDBOX": "Preparing or running inside the sandbox failed."
   }
 }

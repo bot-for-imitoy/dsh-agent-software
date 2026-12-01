@@ -18,6 +18,7 @@
     "E_SPAWN": "命令无法启动。",
     "E_PATH": "路径越出了角色电脑目录。",
     "E_UNSUPPORTED": "该后端不支持这个操作。",
-    "E_STORE": "computers.json 状态文件读写失败。"
+    "E_STORE": "computers.json 状态文件读写失败。",
+    "E_SANDBOX": "沙箱准备或沙箱执行失败。"
   }
 }

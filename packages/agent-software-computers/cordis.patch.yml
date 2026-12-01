@@ -8,3 +8,8 @@
         maxOutputBytes: 65536
         maxCommandChars: 4000
         allowFallback: true
+        local:
+          isolation: bwrap
+          etc: tmpfs
+          network: true
+          envPassthrough: []
