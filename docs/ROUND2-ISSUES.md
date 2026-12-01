@@ -49,7 +49,22 @@
 | 虚拟工期 | 1 天 | 估算 4.5 / 实际 3 | 见 R2-2 |
 | 测试数 | 915 全绿 | 915 全绿（本轮未改代码，跑的是同一套） | — |
 
-## 四、本轮结论
+## 四、修复阶段（2026-12-02 05:37–05:56，运行纪律已解除）
+
+| # | 处置 | 证据 |
+| --- | --- | --- |
+| R2-1 | **已修（公司自己修）** | 派 `assign_task`（body 内含 QA 的 T08 原命令）→ `frontend_dev_1` 改 `parseArgs`：字段条件分别传参做 AND，不再拼查询串。复验：`search --author Bryant --title 系统` **命中 1 条**（反序/三条件/`--q`+字段均命中）；公司自测 21 → **22 项 PASS 22/22**（新增 R2-1 回归）；我方外部验收 `PASS 21/21` |
+| R2-2 | **记录（不改）** | 已写入 `client/PROJECT-BOOKKEEPING.md` 的"已知模型偏差"：估算不含 agent 速度，下一轮按实测校准 |
+| R2-3 | **已修（选择"改文档"）** | 保持"成功 0 / 失败一律 1"，`DESIGN.md` v1.0.1 作废 2–8 分码映射；理由写进 `DELIVERY.md §7`（开发契约要求统一 1、QA 用例 8 处按 exit 1 断言）。实测 `add --title x` → exit 1 + `E_INVALID_ARG` |
+| R2-4 | **已修（选择"改文档"）** | `DESIGN.md` 对齐实现：`removeBook→deleteBook`、`findBooks→searchBooks`、`getStats→stats`，`total` 为数据字段、`copies` 为 CLI 参数/别名。留一条非阻断观察：DESIGN §3 的 `type Command` 内部 kind 仍写 `remove/find`（内部解析层，不影响对外 API） |
+| R2-5 | **已修（插件 A1）** | 新增 `reply_to_role(roleId, text, wake=false)`：默认只投递 `kind:'reply'` 进 inbox、不唤醒、不改状态；`wake=true` 才唤醒（running 会话走 steer）。实测：本轮 `woken=false`，前端开发 inbox 出现 `kind=reply, from=human` 的记录，角色状态未变 |
+| R2-6 | **记录（不改）** | 已写入 bookkeeping 的"已知模型偏差"：统一用"项目第 N 天（dayIndex=M）"口径 |
+| R2-7 | **已修（插件 A2，覆盖 complete_task 路径）** | `complete_task` 成功后若该角色无其它未收口任务 → `state=idle` 且记 `idleSince`；`panel()` 暴露。实测：`frontend_dev_1` 修完任务后 05:51 变为 `idle`，`idleSince=2026-12-01T21:51:04Z`。**限制**：若角色最后收到的是"知会"而不是任务（不经 `complete_task`），仍可能留在 `working`（本轮 `business_analyst` 即如此），需后续在收口信号上继续补 |
+| R2-8 | **记录（不改）** | 已写入 bookkeeping 的"已知模型偏差"：岗位模板只是提示，招聘按任务性质挑模板或在任务里写明忽略技能偏好 |
+
+修复阶段**没有新增阻断项**；插件侧改动（A1/A2）另有单测 4 条，全量 915 → **919 全绿**。
+
+## 五、本轮结论
 
 - **没有出现"不修就跑不下去"的情况**，未触发破例，也未修改任何代码。
 - 交付物可运行、可无浏览器验证：公司自测 `PASS 21/21`，QA 独立用例 `23/24`，我方外部验收脚本 `PASS 21/21`（21 项覆盖增删改查/借还/边界错误码/跨进程持久化/原子写残留）；唯一失败项是 R2-1 组合搜索（P2，有替代路径）。
