@@ -11,7 +11,7 @@
  * @module dsh-agent-software/integration/p2-pc
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -188,7 +188,15 @@ test('a hired role can run pc_exec through the local backend', async t => {
   assert.equal(result.code, 0)
   assert.equal(result.backend, 'local')
   assert.match(result.stdout, /pc-ok/)
-  assert.match(result.stdout, new RegExp(path.join('roles', 'ada', 'computer').replaceAll('/', '\\/')))
+  // The role directory is bound at /work inside the bwrap sandbox.
+  assert.match(result.stdout, /pc-ok\/work\n/)
+
+  const mapped = await host.tools.get('pc_exec').execute(
+    { command: 'echo mapped > mapped.txt' },
+    { agent: { id: session } },
+  )
+  assert.equal(mapped.code, 0, JSON.stringify(mapped))
+  assert.equal(existsSync(path.join(dataDir, 'roles', 'ada', 'computer', 'mapped.txt')), true)
 
   const denied = await host.tools.get('pc_exec').execute({ command: 'sudo ls' }, { agent: { id: session } })
   assert.equal(denied.ok, false)

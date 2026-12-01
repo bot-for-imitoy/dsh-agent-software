@@ -144,16 +144,17 @@ describe('exec', () => {
     const result = await manager.exec('role-a', 'pwd; printf hello')
 
     assert.equal(result.code, 0)
-    assert.equal(result.stdout, `${path.join(data.root, 'roles', 'role-a', 'computer')}\nhello`)
+    assert.equal(result.stdout, '/work\nhello')
     assert.equal(result.stderr, '')
     assert.equal(data.files.has('computers.json'), true)
   })
 
-  it('points HOME at the role directory', async () => {
+  it('points HOME into the per-run sandbox home, not the Host home', async () => {
     const data = store()
     const { manager } = createManager(data)
     const result = await manager.exec('role-a', 'printf %s "$HOME"')
-    assert.equal(result.stdout, path.join(data.root, 'roles', 'role-a', 'computer'))
+    assert.equal(result.stdout, '/home/agent')
+    assert.notEqual(result.stdout, path.join(data.root, 'roles', 'role-a', 'computer'))
   })
 
   it('returns the command exit code and stderr', async () => {
