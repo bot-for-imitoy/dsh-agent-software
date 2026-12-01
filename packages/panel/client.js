@@ -2177,21 +2177,33 @@ window.__ModuleLoader__.load({
         h(NamespaceBlock, { ns: 'agent-software-computers', description: props.description, t, lang, call: props.call, onSaved: props.onSaved, onConflict: props.onConflict }))
     }
 
+    /**
+     * Catalogue rows that belong on the tools page, in catalogue order.
+     *
+     * PANEL-3: the list is derived from the server's snapshot rows, each of
+     * which carries the catalogue `page` (PANEL-9), so adding a package to
+     * `catalog.js` makes it appear here with no client edit. The snapshot is
+     * already filtered to `SNAPSHOT_TARGETS`, so the panel's own namespace
+     * (which has no `panel()`) can never show up.
+     *
+     * @param {object} snapshot snapshot
+     * @param {string} [page] page id to select
+     * @returns {object[]} service rows for that page
+     */
+    function rowsForPage(snapshot, page) {
+      if (!snapshot || !Array.isArray(snapshot.services)) return []
+      return snapshot.services.filter(row => row && row.page === page)
+    }
+
     function ToolsPage(props) {
       const { snapshot, t, lang } = props
       const company = companyOf(snapshot)
-      const rows = [
-        ['agent-software-tools-talk', 'agentSoftwareTalk'],
-        ['agent-software-tools-client', 'agentSoftwareClientInbox'],
-        ['agent-software-tools-todo', 'agentSoftwareTodo'],
-        ['agent-software-tools-note', 'agentSoftwareNote'],
-        ['agent-software-tools-time', 'agentSoftwareTime'],
-      ]
+      const rows = rowsForPage(snapshot, 'tools')
       return h(PageFrame, { title: t.tools, t, onHide: () => onHide('tools') },
         h(NotesBrowser, { company, t, lang, call: props.call }),
-        rows.map(([entryId, service]) => h('div', { key: entryId, style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
-          h(ServiceCard, { row: serviceRow(snapshot, service), t, lang, snapshot, call: props.call, onAction: props.onAction }),
-          h(NamespaceBlock, { ns: entryId, description: props.description, t, lang, call: props.call, onSaved: props.onSaved, onConflict: props.onConflict }))))
+        rows.map(row => h('div', { key: row.entryId, style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
+          h(ServiceCard, { row, t, lang, snapshot, call: props.call, onAction: props.onAction }),
+          h(NamespaceBlock, { ns: row.entryId, description: props.description, t, lang, call: props.call, onSaved: props.onSaved, onConflict: props.onConflict }))))
     }
 
     // ---------------------------------------------------------------------
@@ -2828,6 +2840,7 @@ window.__ModuleLoader__.load({
       fieldsOf, fieldKind, resolveNode, rootNode, enumOptions, initialDraft, draftFor, fromDraft,
       opFor, buildOps, buildPatch, validateRegexLines, isRegexField, leafPaths, pathKey, samePath,
       labelFor, TEXT, companyOf, stampText, stateTone, stateText, modeText, computerStatusText, activityTypeText, activitySummary, phaseText,
+      rowsForPage,
     }
 
     return {
