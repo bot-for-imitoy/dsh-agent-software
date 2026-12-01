@@ -2510,6 +2510,11 @@ window.__ModuleLoader__.load({
       const { call, t, lang } = props
       const [state, setState] = useState({ status: 'loading', snapshot: null, description: null, error: '' })
       const [tab, setTab] = useState('overview')
+      // PANEL-4: the role the tool cards are scoped to. `null` means "let the
+      // Host pick" (it returns the first role), which is what the panel used to
+      // send unconditionally — that is why switching roles never changed any
+      // data: the request never carried the selection.
+      const [roleId, setRoleId] = useState(null)
       const [banner, setBanner] = useState(null)
       const [actionBusy, setActionBusy] = useState('')
       const [resetToken, setResetToken] = useState(0)
@@ -2519,7 +2524,7 @@ window.__ModuleLoader__.load({
         if (busyRef.current) return
         busyRef.current = true
         if (quiet !== true) setState(previous => ({ ...previous, status: previous.snapshot ? 'ready' : 'loading' }))
-        const results = await Promise.all([call('snapshot', null), call('settings.describe')])
+        const results = await Promise.all([call('snapshot', roleId), call('settings.describe')])
         busyRef.current = false
         const [snapshotResult, describeResult] = results
         if (snapshotResult.ok !== true) {
@@ -2534,7 +2539,7 @@ window.__ModuleLoader__.load({
           return
         }
         setState({ status: 'ready', snapshot: snapshotResult.value, description: describeResult.value, error: '' })
-      }, [call, t])
+      }, [call, t, roleId])
 
       useEffect(() => {
         void reload(false)
@@ -2694,11 +2699,30 @@ window.__ModuleLoader__.load({
               h(Btn, { onClick: () => reload(false) }, t.retry)))))
       }
 
+      // PANEL-4: the role selector. `snapshot.roleId` is the role the Host
+      // actually scoped this payload to, so the select reflects reality even
+      // before the user picks (first load, or a role that just retired).
+      const roleIds = Array.isArray(snapshot?.roleIds) ? snapshot.roleIds : []
+      const activeRole = typeof snapshot?.roleId === 'string' && snapshot.roleId !== ''
+        ? snapshot.roleId
+        : (roleId ?? '')
+      const rolePicker = roleIds.length === 0 ? null : h('label', { className: 'asp-inline' },
+        h('span', { className: 'asp-hint' }, t.selectRole),
+        h('select', {
+          className: 'asp-select',
+          style: { width: 'auto' },
+          value: activeRole,
+          onChange: event => setRoleId(event.target.value === '' ? null : event.target.value),
+        }, roleIds.map(id => h('option', { key: id, value: id }, id))))
+
       const common = {
         snapshot, description, t, lang, call, onSaved, onConflict, onAction,
         onRefresh: () => { void reload(false) },
         onHide: hidePage,
         onGoPage: id => setTab(id),
+        roleId: activeRole,
+        roleIds,
+        onRoleChange: id => setRoleId(id === '' || id === null || id === undefined ? null : id),
       }
 
       let page
@@ -2720,6 +2744,7 @@ window.__ModuleLoader__.load({
               h('p', { className: 'asp-sub' },
                 `${snapshot && snapshot.generatedAt ? snapshot.generatedAt : ''}${snapshot && snapshot.roleId ? ` · role=${snapshot.roleId}` : ''}`)),
             h('div', { className: 'asp-inline' },
+              rolePicker,
               h(Btn, { onClick: () => reload(false), disabled: actionBusy !== '' }, t.refresh))),
           state.error ? h(Banner, { tone: 'error' }, state.error) : null,
           banner ? h(Banner, { tone: banner.tone, actions: banner.actions }, banner.text) : null,
