@@ -1,0 +1,202 @@
+/**
+ * tasks.js — the role task record lifecycle.
+ *
+ * `assign()` used to write a task as `queued` and nothing ever moved it on: the
+ * first real trial delivered a whole page while the board still said "queued".
+ * The lesson is that completion cannot be *guessed* from a process event (the
+ * role session parks in `wait_agent` and the run may never tear down), so the
+ * model is now explicit:
+ *
+ *   in_progress --complete_task--> done
+ *   in_progress --staleAfterHours--> stale   (never counted as delivered)
+ *
+ * `done` is only ever written by an explicit `complete_task` call; the clock
+ * sweep only ever writes `stale`. Nothing in this module infers success.
+ *
+ * The functions are pure so the tests can drive the whole lifecycle without a
+ * DSH host.
+ *
+ * @module agent-software-roles/tasks
+ */
+
+/** Task statuses written by this module. */
+export const TASK_STATUSES = Object.freeze(['in_progress', 'done', 'stale', 'failed'])
+
+/** Default virtual hours before an open task is declared stale. */
+export const DEFAULT_STALE_HOURS = 2
+
+/** Legacy statuses that still mean "open". */
+const OPEN_STATUSES = new Set(['in_progress', 'queued'])
+
+/**
+ * Whether a status means the task is still open.
+ *
+ * @param {string} status task status
+ * @returns {boolean} open
+ */
+export function isOpenStatus(status) {
+  return OPEN_STATUSES.has(String(status))
+}
+
+/**
+ * Virtual hours between two ISO instants; `null` when unparsable.
+ *
+ * @param {unknown} fromIso earlier instant
+ * @param {unknown} toIso later instant
+ * @returns {number | null} hours
+ */
+export function hoursBetween(fromIso, toIso) {
+  const from = Date.parse(String(fromIso ?? ''))
+  const to = Date.parse(String(toIso ?? ''))
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null
+  return (to - from) / 3_600_000
+}
+
+/**
+ * Build a fresh task record.
+ *
+ * @param {{ id: string, roleId: string, title: string, body?: string, nowIso: string, clockIso?: string | null }} input fields
+ * @returns {object} task record
+ */
+export function createTaskRecord({ id, roleId, title, body = '', nowIso, clockIso = null }) {
+  return {
+    id,
+    roleId,
+    title,
+    body,
+    status: 'in_progress',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    startedAt: nowIso,
+    startedVirtual: typeof clockIso === 'string' ? clockIso : null,
+    completedAt: null,
+    completedVirtual: null,
+    staleAt: null,
+    result: null,
+    artifacts: [],
+  }
+}
+
+/**
+ * Read one task from a role's list by id.
+ *
+ * @param {object[]} tasks tasks
+ * @param {string} taskId task id
+ * @returns {object | undefined} task
+ */
+export function findTask(tasks, taskId) {
+  const wanted = String(taskId ?? '').trim()
+  if (wanted === '' || !Array.isArray(tasks)) return undefined
+  return tasks.find(task => task !== null && typeof task === 'object' && String(task.id) === wanted)
+}
+
+/**
+ * Mark one task done. Idempotent: a second completion keeps the first result.
+ *
+ * @param {object} task task record (mutated)
+ * @param {{ result?: unknown, artifacts?: unknown, by?: string, nowIso: string, clockIso?: string | null }} input completion
+ * @returns {{ changed: boolean, task: object }} outcome
+ */
+export function completeTaskRecord(task, { result, artifacts, by = 'unknown', nowIso, clockIso = null }) {
+  if (task === null || typeof task !== 'object') return { changed: false, task }
+  if (task.status === 'done') return { changed: false, task }
+  task.status = 'done'
+  task.completedAt = nowIso
+  task.completedVirtual = typeof clockIso === 'string' ? clockIso : null
+  task.completedBy = String(by)
+  task.result = result === undefined || result === null ? null : String(result).slice(0, 4_000)
+  if (Array.isArray(artifacts)) {
+    task.artifacts = artifacts.filter(item => typeof item === 'string' && item.trim() !== '').slice(0, 50)
+  } else if (typeof artifacts === 'string' && artifacts.trim() !== '') {
+    task.artifacts = artifacts.split(',').map(item => item.trim()).filter(Boolean).slice(0, 50)
+  }
+  task.updatedAt = nowIso
+  delete task.error
+  return { changed: true, task }
+}
+
+/**
+ * Age of one open task in the unit the sweep compares against.
+ *
+ * Both instants are virtual when the clock is available, so "2 hours" means two
+ * *company* hours and a sprint that runs in a few real minutes still trips the
+ * threshold exactly like a real workday would.
+ *
+ * @param {object} task task record
+ * @param {{ nowIso: string, clockIso?: string | null }} input now
+ * @returns {number | null} hours
+ */
+export function openTaskHours(task, { nowIso, clockIso = null }) {
+  const virtual = typeof task?.startedVirtual === 'string' && typeof clockIso === 'string'
+  const from = virtual ? task.startedVirtual : task?.startedAt ?? task?.createdAt
+  const to = virtual ? clockIso : nowIso
+  return hoursBetween(from, to)
+}
+
+/**
+ * Declare open tasks stale once they exceed the threshold.
+ *
+ * Only `stale` is ever written here: a timeout is *not* a delivery, and the
+ * panel must be able to show the difference.
+ *
+ * @param {object[]} tasks tasks (mutated)
+ * @param {{ nowIso: string, clockIso?: string | null, staleAfterHours?: number }} input sweep options
+ * @returns {{ changed: number }} how many tasks flipped
+ */
+export function sweepTaskList(tasks, { nowIso, clockIso = null, staleAfterHours = DEFAULT_STALE_HOURS }) {
+  const limit = Number(staleAfterHours)
+  if (!Array.isArray(tasks) || !Number.isFinite(limit) || limit <= 0) return { changed: 0 }
+  let changed = 0
+  for (const task of tasks) {
+    if (task === null || typeof task !== 'object' || !isOpenStatus(task.status)) continue
+    const hours = openTaskHours(task, { nowIso, clockIso })
+    if (hours === null || hours < limit) continue
+    task.status = 'stale'
+    task.staleAt = nowIso
+    task.staleAfterHours = limit
+    task.staleReason = `超过 ${limit} 个虚拟小时未收到 complete_task 收口`
+    task.updatedAt = nowIso
+    changed += 1
+  }
+  return { changed }
+}
+
+/**
+ * Summarize any task list into counts plus display rows.
+ *
+ * `stale` is counted separately from `done` on purpose: a stale task is **not**
+ * delivered, and dashboards must not add it to the delivered total.
+ *
+ * @param {{ roleId: string, roleName?: string, tasks: object[] }[]} perRole tasks per role
+ * @param {{ nowIso: string, clockIso?: string | null }} now current instants
+ * @returns {{ counts: Record<string, number>, rows: object[], delivered: number }} view
+ */
+export function summarizeTasks(perRole, { nowIso, clockIso = null }) {
+  const counts = { in_progress: 0, done: 0, stale: 0, failed: 0, total: 0 }
+  const rows = []
+  for (const entry of Array.isArray(perRole) ? perRole : []) {
+    const roleId = String(entry?.roleId ?? '')
+    for (const task of Array.isArray(entry?.tasks) ? entry.tasks : []) {
+      if (task === null || typeof task !== 'object') continue
+      const status = isOpenStatus(task.status) ? 'in_progress' : String(task.status)
+      counts.total += 1
+      if (status in counts) counts[status] += 1
+      rows.push({
+        id: String(task.id ?? ''),
+        roleId,
+        roleName: String(entry?.roleName ?? roleId),
+        title: String(task.title ?? ''),
+        status,
+        hoursOpen: status === 'in_progress' ? openTaskHours(task, { nowIso, clockIso }) : null,
+        startedVirtual: typeof task.startedVirtual === 'string' ? task.startedVirtual : null,
+        completedVirtual: typeof task.completedVirtual === 'string' ? task.completedVirtual : null,
+        completedAt: typeof task.completedAt === 'string' ? task.completedAt : null,
+        staleAt: typeof task.staleAt === 'string' ? task.staleAt : null,
+        result: typeof task.result === 'string' ? task.result : null,
+        artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
+      })
+    }
+  }
+  rows.sort((left, right) => String(left.completedVirtual ?? left.startedVirtual ?? '').localeCompare(String(right.completedVirtual ?? right.startedVirtual ?? '')))
+  return { counts, rows, delivered: counts.done }
+}

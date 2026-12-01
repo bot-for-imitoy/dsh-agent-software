@@ -195,7 +195,7 @@ test('assign stores a task before waking and marks it failed when the wake fails
     h.registerTool('talk')
     const role = await h.service.hire('architect', { name: 'Ada' })
     const task = await h.service.assign(role.id, { title: '写设计文档', body: '支付服务' })
-    assert.equal(task.status, 'queued')
+    assert.equal(task.status, 'in_progress')
     assert.equal(h.store.readJson('roles/ada/tasks.json').length, 1)
     assert.equal(h.store.readJsonl('roles/ada/inbox.jsonl').length, 1)
 

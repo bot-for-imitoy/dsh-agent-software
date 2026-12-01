@@ -65,11 +65,11 @@ export function createTools(env) {
         const todos = value.todos ?? {}
         const tasks = value.tasks ?? {}
         const lines = [
-          `🏢 ${value.company?.name ?? 'AgentSoftware'}${value.company?.dayIndex === null || value.company?.dayIndex === undefined ? '' : ` 第 ${value.company.dayIndex} 天`}`,
+          `🏢 ${value.company?.name ?? 'AgentSoftware'}${value.company?.day === null || value.company?.day === undefined ? '' : ` 第 ${value.company.day} 天`}`,
           `角色 ${roles.total ?? 0} 人：在岗 ${roles.active ?? 0}，离职 ${roles.retired ?? 0}；` +
             `idle ${roles.byState?.idle ?? 0} / working ${roles.byState?.working ?? 0} / resting ${roles.byState?.resting ?? 0} / offline ${roles.byState?.offline ?? 0}`,
           `待办 ${todos.total ?? 0} 条：未完成 ${todos.open ?? 0}，已完成 ${todos.done ?? 0}，逾期 ${todos.overdue ?? 0}`,
-          `任务 ${tasks.total ?? 0} 条：queued ${tasks.queued ?? 0}，working ${tasks.working ?? 0}，done ${tasks.done ?? 0}，failed ${tasks.failed ?? 0}`,
+          `任务 ${tasks.total ?? 0} 条：in_progress ${tasks.in_progress ?? 0}，done ${tasks.done ?? 0}（已交付 ${tasks.delivered ?? 0}），stale ${tasks.stale ?? 0}，failed ${tasks.failed ?? 0}`,
         ]
         const wakes = Array.isArray(value.recentWakes) ? value.recentWakes : []
         if (wakes.length > 0) {

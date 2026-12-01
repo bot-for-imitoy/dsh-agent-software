@@ -19,6 +19,7 @@ import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
 import { buildRolePrompt, buildWakePrompt } from './prompt.js'
 import { createDelivery } from './delivery.js'
 import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
+import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 
 /** The four role states from SPEC-P1 §2.3. */
 export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
@@ -616,50 +617,112 @@ export function createRolesService(options) {
   }
 
   /**
-   * Close every still-open task of one role.
-   *
-   * `assign()` records a task as `queued`; before this helper nothing ever
-   * moved it on, so after the first real trial the task board showed every
-   * delivered task as "queued" (front-end shipped the page, QA signed off, and
-   * both tasks still looked pending). The role's turn ending is the only signal
-   * the plugin has, so `done` means "the turn for this task ended" — it is not
-   * a verification result. `completedAt` records when that happened.
-   *
-   * Known limitation (measured 2026-12-01): resident role sessions park in
-   * `wait_agent` and the process usually exits before their activation
-   * teardown, so `subagent/end` does not fire for them and tasks stay `queued`.
-   * The hook is kept because it is correct whenever a run really ends (cold
-   * sessions), but it is **not** a reliable task-board fix yet.
+   * Read one role's task list, tolerating a missing/corrupt file.
    *
    * @param {string} roleId role id
-   * @returns {number} how many tasks were closed
+   * @returns {object[]} tasks
    */
-  function completeOpenTasks(roleId) {
-    const file = pathsOf(roleId).tasks
-    let tasks
+  function readTasks(roleId) {
     try {
-      tasks = store.readJson(file, [])
+      const tasks = store.readJson(pathsOf(roleId).tasks, [])
+      return Array.isArray(tasks) ? tasks : []
     } catch (error) {
-      logger.warn?.(`[agent-software-roles] 读取 ${file} 失败，跳过任务收口`, error)
-      return 0
+      logger.warn?.(`[agent-software-roles] 读取 roles/${roleId}/tasks.json 失败`, error)
+      return []
     }
-    if (!Array.isArray(tasks)) return 0
-    let closed = 0
-    for (const task of tasks) {
-      if (task === null || typeof task !== 'object' || task.status !== 'queued') continue
-      task.status = 'done'
-      task.completedAt = new Date().toISOString()
-      closed += 1
+  }
+
+  /**
+   * Write one role's task list back.
+   *
+   * @param {string} roleId role id
+   * @param {object[]} tasks tasks
+   * @returns {boolean} whether the write succeeded
+   */
+  function writeTasks(roleId, tasks) {
+    try {
+      store.writeJson(pathsOf(roleId).tasks, tasks)
+      return true
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 写回 roles/${roleId}/tasks.json 失败`, error)
+      return false
     }
-    if (closed > 0) {
-      try {
-        store.writeJson(file, tasks)
-      } catch (error) {
-        logger.warn?.(`[agent-software-roles] 写回 ${file} 失败（任务状态未更新）`, error)
-        return 0
+  }
+
+  /**
+   * Explicitly close one task as done.
+   *
+   * This is the only writer of `done`: completion is reported by the role (or
+   * by the human session), never inferred from a process event.
+   *
+   * @param {string} roleId role id
+   * @param {string} taskId task id
+   * @param {{ result?: unknown, artifacts?: unknown, by?: string }} [options] completion details
+   * @returns {object} the updated task
+   */
+  function completeTask(roleId, taskId, options = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    const tasks = readTasks(roleId)
+    const task = findTask(tasks, taskId)
+    if (task === undefined) {
+      throw new AgentSoftwareError('E_TASK_NOT_FOUND', `角色 ${roleId} 没有任务 ${JSON.stringify(taskId)}。`, {
+        details: { roleId, taskId, openTasks: tasks.filter(item => isOpenStatus(item?.status)).map(item => item.id) },
+      })
+    }
+    const current = stamp()
+    const outcome = completeTaskRecord(task, {
+      result: options.result,
+      artifacts: options.artifacts,
+      by: options.by ?? 'unknown',
+      nowIso: new Date().toISOString(),
+      clockIso: `${current.date}T${current.time}:00`,
+    })
+    if (outcome.changed === true && writeTasks(roleId, tasks) !== true) {
+      throw new AgentSoftwareError('E_STORE', `写回角色 ${roleId} 的任务失败。`)
+    }
+    return outcome.task
+  }
+
+  /**
+   * Declare overdue open tasks stale (never done).
+   *
+   * Runs on the panel read path and on the clock's hour tick, so a stuck task
+   * becomes visible without anyone having to call anything.
+   *
+   * @returns {{ changed: number }} sweep summary
+   */
+  function sweepStaleTasks() {
+    const current = stamp()
+    const clockIso = `${current.date}T${current.time}:00`
+    const nowIso = new Date().toISOString()
+    let changed = 0
+    for (const role of list()) {
+      const tasks = readTasks(role.id)
+      if (tasks.length === 0) continue
+      const result = sweepTaskList(tasks, { nowIso, clockIso, staleAfterHours: settings.staleAfterHours })
+      if (result.changed > 0) {
+        if (writeTasks(role.id, tasks) === true) changed += result.changed
+        else logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的 ${result.changed} 个超时任务未能落盘`)
       }
     }
-    return closed
+    return { changed }
+  }
+
+  /**
+   * Task board view for the panel and the taskview tools.
+   *
+   * @returns {{ counts: Record<string, number>, rows: object[], delivered: number, staleAfterHours: number }} view
+   */
+  function tasksView() {
+    const current = stamp()
+    sweepStaleTasks()
+    const perRole = list().map(role => ({ roleId: role.id, roleName: role.name, tasks: readTasks(role.id) }))
+    const view = summarizeTasks(perRole, {
+      nowIso: new Date().toISOString(),
+      clockIso: `${current.date}T${current.time}:00`,
+    })
+    return { ...view, staleAfterHours: settings.staleAfterHours }
   }
 
   /**
@@ -675,15 +738,16 @@ export function createRolesService(options) {
     const title = String(task.title ?? '').trim()
     if (title === '') throw new AgentSoftwareError('E_TASK', 'assign() 需要非空的 title。')
     const body = String(task.body ?? '').trim()
-    const record = {
+    const nowIso = new Date().toISOString()
+    const current = stamp()
+    const record = createTaskRecord({
       id: taskId(),
       roleId,
       title,
       body,
-      status: 'queued',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    }
+      nowIso,
+      clockIso: `${current.date}T${current.time}:00`,
+    })
     const tasks = store.readJson(pathsOf(roleId).tasks, [])
     const next = Array.isArray(tasks) ? tasks : []
     next.push(record)
@@ -914,6 +978,7 @@ export function createRolesService(options) {
       })),
       count: roles.length,
       recentWakes: recent.slice(0, 20),
+      tasks: tasksView(),
       budget: {
         dailyLimitUsd: settings.dailyBudgetUsd,
         wakesToday,
@@ -971,9 +1036,6 @@ export function createRolesService(options) {
     if (roleId === undefined) return
     const role = get(roleId)
     if (role?.state === 'working') patchState(roleId, { state: 'idle', currentTask: null })
-    // A turn ended: the task handed to this role is no longer "queued", even
-    // when the role failed — the failure is in the role's own report/inbox.
-    completeOpenTasks(roleId)
   })
   if (typeof offCreated === 'function') ctx.effect?.(() => offCreated)
   if (typeof offEnd === 'function') ctx.effect?.(() => offEnd)
@@ -993,6 +1055,16 @@ export function createRolesService(options) {
         })
     })
     const offStartShift = clock.on('shift-start', () => handleShiftStart())
+    // Every virtual hour is a chance to notice a task nobody closed. The sweep
+    // only ever writes `stale`, so it cannot fake a delivery.
+    const offHour = clock.on?.('hour', () => {
+      try {
+        const swept = sweepStaleTasks()
+        if (swept.changed > 0) logger.info?.(`[agent-software-roles] ${swept.changed} 个任务超时降级为 stale`)
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 超时任务扫描失败：${messageOf(error)}`, error)
+      }
+    })
     // The clock never depends on this service: roles installs a one-way probe
     // so the clock can ask "is anybody still working/resting?" without looking
     // up `agentSoftwareRoles`.
@@ -1000,6 +1072,7 @@ export function createRolesService(options) {
     return () => {
       offEndShift?.()
       offStartShift?.()
+      offHour?.()
       offProbe?.()
     }
   }
@@ -1017,6 +1090,9 @@ export function createRolesService(options) {
     hire,
     wake,
     assign,
+    completeTask,
+    tasks: tasksView,
+    sweepStaleTasks,
     suspend,
     resume,
     retire,

@@ -29,7 +29,7 @@ test('a human session can assign the first task to a fresh role', async () => {
     assert.equal(result.assignedBy, 'human')
     assert.match(result.task.id, /^task-/)
     assert.equal(result.task.title, '写一个网页版贪吃蛇')
-    assert.equal(result.task.status, 'queued')
+    assert.equal(result.task.status, 'in_progress')
 
     const tasks = h.store.readJson('roles/ada/tasks.json')
     assert.equal(tasks.length, 1)
@@ -137,4 +137,51 @@ test('assignTask reports E_ROLE_NOT_FOUND when called without the service', asyn
   const result = await assignTask({ roleId: 'x', title: 'y' }, {}, { service: {} })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'E_ROLE_NOT_FOUND')
+})
+
+test('complete_task closes a role task and refuses another role’s task', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    const eve = await h.service.hire('tester', { name: 'Eve' })
+    const task = await h.service.assign('ada', { title: '写设计文档' })
+
+    const ok = await h.tool('complete_task').execute(
+      { taskId: task.id, result: '写完了', artifacts: ['docs/design.md'] },
+      { agent: { id: ada.sessionId } },
+    )
+    assert.equal(ok.ok, true)
+    assert.equal(ok.status, 'done')
+    assert.deepEqual(ok.artifacts, ['docs/design.md'])
+    assert.equal(h.store.readJson('roles/ada/tasks.json')[0].status, 'done')
+    assert.equal(eve.id, 'eve')
+
+    const task2 = await h.service.assign('ada', { title: '第二件' })
+    const foreign = await h.tool('complete_task').execute({ taskId: task2.id }, { agent: { id: eve.sessionId } })
+    assert.equal(foreign.ok, false)
+    assert.equal(foreign.code, 'E_TASK_NOT_FOUND')
+
+    const empty = await h.tool('complete_task').execute({}, { agent: h.parent }).then(
+      () => assert.fail('expected the schema to reject an empty taskId'),
+      error => error,
+    )
+    assert.equal(empty.code, 'INVALID_ARGS')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('the human session can close any task', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    const task = await h.service.assign('ada', { title: '验收前的收口' })
+    const result = await h.tool('complete_task').execute({ taskId: task.id, result: '人工确认' }, { agent: h.parent })
+    assert.equal(result.ok, true)
+    assert.equal(result.status, 'done')
+    assert.equal(h.store.readJson('roles/ada/tasks.json')[0].completedBy, 'human')
+    assert.equal(ada.id, 'ada')
+  } finally {
+    h.cleanup()
+  }
 })

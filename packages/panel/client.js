@@ -129,6 +129,16 @@ window.__ModuleLoader__.load({
         checkWarn: '警告',
         checkFail: '失败',
         noData: '暂无数据',
+        tasks: '任务',
+        tasksDelivered: '已交付',
+        tasksStale: '超时未收口',
+        tasksOpen: '进行中',
+        tasksDone: '已完成',
+        tasksFailed: '失败',
+        tasksNone: '还没有任务',
+        tasksStaleHint: '超时任务不计入已交付',
+        companyDay: '虚拟第 %s 天',
+        companyAge: '公司第 %s 天',
         loadMore: '加载更多',
         doneTask: '已完成',
         openTask: '未完成',
@@ -334,6 +344,16 @@ window.__ModuleLoader__.load({
         checkWarn: 'Warning',
         checkFail: 'Failed',
         noData: 'No data',
+        tasks: 'Tasks',
+        tasksDelivered: 'Delivered',
+        tasksStale: 'Timed out',
+        tasksOpen: 'In progress',
+        tasksDone: 'Done',
+        tasksFailed: 'Failed',
+        tasksNone: 'No tasks yet',
+        tasksStaleHint: 'Timed-out tasks are not counted as delivered',
+        companyDay: 'Virtual day %s',
+        companyAge: 'Company day %s',
         loadMore: 'Load more',
         doneTask: 'Done',
         openTask: 'Open',
@@ -2221,6 +2241,68 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    // ---------------------------------------------------------------------
+    // Company identity + the explicit task board (done vs stale)
+    // ---------------------------------------------------------------------
+    /**
+     * One task status pill.
+     *
+     * `done` and `stale` must be distinguishable at a glance *and* in the DOM:
+     * a timeout is not a delivery, so the two never share a class or a label.
+     *
+     * @param {{ status: string, t: object }} props status + dictionary
+     * @returns {object} element
+     */
+    function TaskStatus(props) {
+      const { status, t } = props
+      const table = {
+        done: { tone: 'ok', cls: 'asp-status-done', label: t.tasksDone },
+        stale: { tone: 'warn', cls: 'asp-status-stale', label: t.tasksStale },
+        in_progress: { tone: '', cls: 'asp-status-open', label: t.tasksOpen },
+        failed: { tone: 'fail', cls: 'asp-status-failed', label: t.tasksFailed },
+      }
+      const entry = table[status] || { tone: '', cls: 'asp-status-unknown', label: String(status || 'unknown') }
+      return h('span', { className: `asp-pill ${entry.cls}`, 'data-task-status': status }, entry.label)
+    }
+
+    /**
+     * Company identity plus the task board.
+     *
+     * The day comes from the Host (`clock.json`), so an unknown clock renders as
+     * a placeholder instead of "day 0".
+     *
+     * @param {{ company: object, t: object }} props company view + dictionary
+     * @returns {object} element
+     */
+    function CompanyTasksCard(props) {
+      const { company, t } = props
+      const tasks = company.tasks || { rows: [], counts: {}, delivered: 0 }
+      const rows = Array.isArray(tasks.rows) ? tasks.rows : []
+      const counts = tasks.counts || {}
+      const day = Number.isInteger(company.day) ? String(company.day) : null
+      const name = company.name || 'AgentSoftware'
+      const title = day === null ? `${name} · ${t.tasks}` : `${name} · ${String(t.companyDay || '%s').replace('%s', day)}`
+      const subtitle = `${t.tasksDelivered} ${tasks.delivered == null ? (counts.done || 0) : tasks.delivered}` +
+        ` · ${t.tasksStale} ${counts.stale == null ? 0 : counts.stale}` +
+        (tasks.staleAfterHours == null ? '' : ` · >${tasks.staleAfterHours}h`)
+      const head = h('thead', null, h('tr', null,
+        h('th', null, '角色'), h('th', null, '任务'), h('th', null, '状态'), h('th', null, '时间')))
+      const body = h('tbody', null, rows.map(row => h('tr', {
+        key: row.id,
+        className: row.status === 'stale' ? 'asp-row-stale' : undefined,
+        'data-task-id': row.id,
+      },
+      h('td', null, row.roleName || row.roleId),
+      h('td', null, row.title || row.id),
+      h('td', null, h(TaskStatus, { status: row.status, t })),
+      h('td', { className: 'asp-mono' }, row.completedVirtual || row.staleAt || row.startedVirtual || '—'))))
+      const board = rows.length === 0
+        ? h('div', { className: 'asp-empty' }, t.tasksNone)
+        : h('table', { className: 'asp-table', 'data-table': 'company-tasks' }, head, body)
+      const hint = (counts.stale || 0) > 0 ? h('div', { className: 'asp-hint' }, t.tasksStaleHint) : null
+      return h(Card, { title, subtitle }, board, hint)
+    }
+
     function OverviewPage(props) {
       const { snapshot, description, t, lang, call, onSaved, onConflict, onAction, onRefresh } = props
       const counts = (snapshot && snapshot.counts) || {}
@@ -2242,6 +2324,7 @@ window.__ModuleLoader__.load({
             `${lang === 'en' ? 'total' : '共'} ${counts.todosTotal == null ? '—' : counts.todosTotal}`),
           statCard(t, t.unread, counts.clientUnread, lang === 'en' ? 'client inbox' : '客户收件箱'),
           statCard(t, t.latestActivity, latest, `${t.companyActivity}: ${counts.activity ?? 0}`, true)),
+        h(CompanyTasksCard, { company, t }),
         company.errors && company.errors.length > 0
           ? h(Banner, { tone: 'warn' }, `${t.loadFailed}: ${company.errors.slice(0, 3).map(entry => `${entry.source}${entry.roleId ? `/${entry.roleId}` : ''}: ${entry.message}`).join(' · ')}`)
           : null,
@@ -2990,6 +3073,7 @@ window.__ModuleLoader__.load({
 
     /** Pure helpers exposed to Node tests; the browser ignores unknown exports. */
     const __test = {
+      pages: { OverviewPage, CompanyTasksCard, TaskStatus, EmployeeRoster, RolesPage },
       fieldsOf, fieldKind, resolveNode, rootNode, enumOptions, initialDraft, draftFor, fromDraft,
       opFor, buildOps, buildPatch, validateRegexLines, isRegexField, leafPaths, pathKey, samePath,
       labelFor, TEXT, companyOf, stampText, stateTone, stateText, modeText, computerStatusText, activityTypeText, activitySummary, phaseText,

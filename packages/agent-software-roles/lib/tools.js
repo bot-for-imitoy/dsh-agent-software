@@ -262,6 +262,72 @@ export async function assignTask(args = {}, exec, env) {
   }
 }
 
+
+/**
+ * Run one `complete_task` call.
+ *
+ * Completion is explicit on purpose: the first trial's board said "queued"
+ * forever, and inferring "done" from a process event would have made the board
+ * lie instead. A role may only close its **own** task; the human main session
+ * may close any task (it is the reviewer). Closing a `stale` task is allowed and
+ * moves it to `done`.
+ *
+ * @param {{ taskId?: unknown, result?: unknown, artifacts?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} `{ ok:true, task, ... }` or a failure value
+ */
+export async function completeTaskTool(args = {}, exec, env) {
+  const taskId = String(args.taskId ?? '').trim()
+  if (taskId === '') return failure('E_BAD_ARGS', 'complete_task 需要 taskId（assign_task 返回的 id，或面板/任务列表里的 id）。')
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  const result = args.result === undefined ? undefined : String(args.result)
+  const artifacts = args.artifacts
+  let task
+  try {
+    task = callerRole === undefined
+      ? completeAsHuman(env.service, taskId, { result, artifacts })
+      : env.service.completeTask(callerRole, taskId, { result, artifacts, by: callerRole })
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_TASK'), messageOf(error), { taskId })
+  }
+  const role = typeof env.service.get === 'function' ? env.service.get(task.roleId) : undefined
+  return {
+    ok: true,
+    taskId: task.id,
+    roleId: task.roleId,
+    name: role?.name ?? task.roleId,
+    status: task.status,
+    completedVirtual: task.completedVirtual ?? null,
+    artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
+  }
+}
+
+/**
+ * Close a task on behalf of the human main session, which owns no role.
+ *
+ * @param {object} service `agentSoftwareRoles` service
+ * @param {string} taskId task id
+ * @param {{ result?: string, artifacts?: unknown }} options completion details
+ * @returns {object} the updated task
+ */
+export function completeAsHuman(service, taskId, options = {}) {
+  const roles = typeof service.list === 'function' ? service.list() : []
+  for (const role of roles) {
+    const candidates = typeof service.tasks === 'function' ? service.tasks().rows : []
+    for (const row of candidates) {
+      if (row.id !== taskId) continue
+      return service.completeTask(row.roleId, taskId, { ...options, by: 'human' })
+    }
+  }
+  throw Object.assign(new Error(`没有 id 为 ${JSON.stringify(taskId)} 的任务。`), { code: 'E_TASK_NOT_FOUND' })
+}
+
 /**
  * Create the two tool definitions.
  *
@@ -322,6 +388,42 @@ export function createRoleTools(env) {
       timeoutMs: 60_000,
       async execute(args, exec) {
         return assignTask(args, exec, env)
+      },
+    }),
+    defineTool({
+      name: 'complete_task',
+      description: '显式收口一个任务：调用即把任务置为 done 并记录 result/artifacts。角色只能收口自己的任务；人类主会话可以收口任何任务。没有调用就一直是 in_progress，超过 staleAfterHours（默认 2 个虚拟小时）会被降级为 stale（不等于交付）。',
+      parameters: {
+        taskId: {
+          type: 'string',
+          required: true,
+          description: '任务 id：assign_task 返回值里的 task.id。',
+        },
+        result: {
+          type: 'string',
+          description: '一句话结果（做了什么/交付了什么）。',
+        },
+        artifacts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '产物路径清单（可为空）。',
+        },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) {
+          return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        }
+        const lines = [
+          `✓ 任务已收口：${value.taskId} → ${value.status}`,
+          `  角色：${value.name}（${value.roleId}）`,
+        ]
+        if (value.completedVirtual !== null) lines.push(`  完成于：${value.completedVirtual}`)
+        for (const artifact of value.artifacts ?? []) lines.push(`  产物：${artifact}`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 20_000,
+      async execute(args, exec) {
+        return completeTaskTool(args, exec, env)
       },
     }),
     defineTool({

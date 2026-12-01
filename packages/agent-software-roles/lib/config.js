@@ -35,6 +35,8 @@ export const Config = z.object({
     .description('hire() 等待子代理会话发布完成的超时（毫秒）。'),
   autoDailyWrap: z.boolean().default(true)
     .description('收到 clock 的 shift-end 时，自动为在岗角色写日终总结并压缩上下文。'),
+  staleAfterHours: z.number().default(2)
+    .description('任务超过多少个**虚拟小时**没有 complete_task 收口，就降级为 stale（不是 done）。0 关闭。默认 2。'),
 })
 
 /**
@@ -87,7 +89,13 @@ export function readConfig(config = {}) {
     throw new AgentSoftwareError('E_CONFIG', `hireTimeoutMs 必须是 1000–600000 的整数，收到 ${JSON.stringify(setting(config.hireTimeoutMs))}。`)
   }
 
+  const staleAfterHours = Number(setting(config.staleAfterHours) ?? 2)
+  if (!Number.isFinite(staleAfterHours) || staleAfterHours < 0 || staleAfterHours > 720) {
+    throw new AgentSoftwareError('E_CONFIG', `staleAfterHours 必须 0–720 的数字，收到 ${JSON.stringify(setting(config.staleAfterHours))}。`)
+  }
+
   return {
+    staleAfterHours,
     subagentProvider,
     modelProvider,
     model,

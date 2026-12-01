@@ -62,19 +62,18 @@ test('an agent without a steer method still falls back to followup', async () =>
   }
 })
 
-test('a task stops being queued when the role turn ends', async () => {
+test('a turn ending does not pretend the task is done', async () => {
   const h = createHarness()
   try {
     const role = await h.service.hire('architect', { name: 'Ada' })
     await h.service.assign(role.id, { title: '写代码' })
     const before = h.store.readJson('roles/ada/tasks.json')
-    assert.equal(before[0].status, 'queued')
+    assert.equal(before[0].status, 'in_progress')
 
+    // A process event is *not* a delivery: only complete_task may write done.
     h.ctx.emit('subagent/end', { id: role.sessionId })
     const after = h.store.readJson('roles/ada/tasks.json')
-    assert.equal(after[0].status, 'done')
-    assert.equal(typeof after[0].completedAt, 'string')
-    assert.match(after[0].completedAt, /^\d{4}-\d{2}-\d{2}T/)
+    assert.equal(after[0].status, 'in_progress', 'no guessed completion')
     assert.equal(h.service.get('ada').state, 'idle')
   } finally {
     h.cleanup()

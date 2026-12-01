@@ -32,6 +32,10 @@
     "autoDailyWrap": {
       "label": "自动日终总结",
       "description": "下班时为每个在岗角色写期刊并压缩当天消息。"
+    },
+    "staleAfterHours": {
+      "label": "任务超时小时数",
+      "description": "任务超过多少个虚拟小时没有 complete_task 收口就降级为 stale（不是 done）；0 关闭。"
     }
   },
   "panel": {

@@ -30,7 +30,28 @@ export const ROLE_STATES = Object.freeze(['idle', 'working', 'resting', 'offline
 /** Todo filters. */
 export const TODO_STATUSES = Object.freeze(['open', 'done', 'all'])
 /** Task statuses the board knows about; unknown statuses are still reported. */
-export const TASK_STATUSES = Object.freeze(['queued', 'working', 'done', 'failed', 'cancelled'])
+/**
+ * Task statuses a caller may filter by.
+ *
+ * `in_progress`/`stale` come from the explicit lifecycle in
+ * `agent-software-roles/lib/tasks.js`; `queued`/`working`/`cancelled` are kept
+ * readable so older `tasks.json` files still render (normalized on read).
+ * `stale` is never folded into `done`: a timeout is not a delivery.
+ */
+export const TASK_STATUSES = Object.freeze(['in_progress', 'done', 'stale', 'failed', 'cancelled', 'queued', 'working'])
+
+/**
+ * Normalize a stored task status to the current vocabulary.
+ *
+ * @param {unknown} status stored status
+ * @returns {string} normalized status
+ */
+export function normalizeTaskStatus(status) {
+  const value = String(status ?? '').trim()
+  if (value === 'queued' || value === 'working') return 'in_progress'
+  if (value === 'stale' || value === 'done' || value === 'failed' || value === 'cancelled') return value
+  return 'unknown'
+}
 /** Role ids become path segments. */
 export const ROLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
@@ -360,7 +381,9 @@ export async function companyOverview(_args, env) {
   let active = 0
   let retired = 0
   const todoSummary = { total: 0, open: 0, done: 0, overdue: 0 }
-  const taskSummary = { total: 0, queued: 0, working: 0, done: 0, failed: 0, other: 0 }
+  // `stale` and `delivered` are deliberately separate counters: a timed-out
+  // task must never be added to the delivered total.
+  const taskSummary = { total: 0, in_progress: 0, done: 0, delivered: 0, stale: 0, failed: 0, other: 0 }
   const recentWakes = []
 
   for (const role of collected.roles) {
@@ -378,10 +401,13 @@ export async function companyOverview(_args, env) {
 
     for (const task of readTasks(store, role.id)) {
       taskSummary.total += 1
-      if (task.status === 'queued') taskSummary.queued += 1
-      else if (task.status === 'working') taskSummary.working += 1
-      else if (task.status === 'done') taskSummary.done += 1
-      else if (task.status === 'failed') taskSummary.failed += 1
+      const taskStatus = normalizeTaskStatus(task.status)
+      if (taskStatus === 'in_progress') taskSummary.in_progress += 1
+      else if (taskStatus === 'done') {
+        taskSummary.done += 1
+        taskSummary.delivered += 1
+      } else if (taskStatus === 'stale') taskSummary.stale += 1
+      else if (taskStatus === 'failed') taskSummary.failed += 1
       else taskSummary.other += 1
     }
   }
@@ -400,7 +426,10 @@ export async function companyOverview(_args, env) {
     company: {
       name: typeof company?.name === 'string' ? company.name : 'AgentSoftware',
       currency: typeof company?.currency === 'string' ? company.currency : 'USD',
-      dayIndex: typeof company?.dayIndex === 'number' ? company.dayIndex : null,
+      // `day` comes from clock.json (single source of truth); `null` means the
+      // clock has not run yet, and callers must not invent "day 0".
+      day: Number.isInteger(company?.day) ? company.day : null,
+      dayDate: typeof company?.dayDate === 'string' ? company.dayDate : null,
     },
     roles: {
       total: collected.roles.length,
@@ -453,8 +482,10 @@ export async function companyRoster(args, env) {
       todos: todoCounts(todos, now),
       tasks: {
         total: tasks.length,
-        open: tasks.filter(task => task.status === 'queued' || task.status === 'working').length,
-        failed: tasks.filter(task => task.status === 'failed').length,
+        open: tasks.filter(task => normalizeTaskStatus(task.status) === 'in_progress').length,
+        done: tasks.filter(task => normalizeTaskStatus(task.status) === 'done').length,
+        stale: tasks.filter(task => normalizeTaskStatus(task.status) === 'stale').length,
+        failed: tasks.filter(task => normalizeTaskStatus(task.status) === 'failed').length,
       },
     }
   })
@@ -575,19 +606,24 @@ export async function companyTasks(args, env) {
   }
 
   const rows = []
-  const byStatus = { queued: 0, working: 0, done: 0, failed: 0, cancelled: 0, unknown: 0 }
+  const byStatus = { in_progress: 0, done: 0, stale: 0, failed: 0, cancelled: 0, unknown: 0, delivered: 0 }
   for (const role of targets) {
     for (const task of readTasks(services.store, role.id)) {
-      byStatus[task.status] = (byStatus[task.status] ?? 0) + 1
-      if (status !== '' && status !== 'all' && task.status !== status) continue
+      const normalized = normalizeTaskStatus(task.status)
+      byStatus[normalized] = (byStatus[normalized] ?? 0) + 1
+      if (normalized === 'done') byStatus.delivered += 1
+      if (status !== '' && status !== 'all' && normalized !== normalizeTaskStatus(status)) continue
       rows.push({
         roleId: role.id,
         roleName: role.name,
         id: task.id,
         title: task.title,
-        status: task.status,
+        status: normalized,
         createdAt: task.createdAt,
         updatedAt: task.updatedAt,
+        completedVirtual: task.completedVirtual ?? null,
+        staleAt: task.staleAt ?? null,
+        staleReason: task.staleReason ?? null,
         error: task.error,
         current: role.currentTask?.title === task.title,
       })
