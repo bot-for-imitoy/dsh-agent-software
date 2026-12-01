@@ -473,3 +473,31 @@ stopped: {"state":"live","ready":false,"detail":"Docker 容器 ...（exited）"}
 `clockMode` 与 `dev.js` 的 `raw`/`importApply`/`reset`/`tickForce` 都漏了
 await。其中 `dev.js` 的 dispatch 原来是 `return foo()`——返回的 Promise 会
 **绕过外层 catch**，失败时审计记录不会写。已全部改为 `await`。
+
+## 7. PANEL-11 — 重跑标签生成 + i18n 覆盖
+
+`gen-labels.js` 与 `dump-describe.js` 重跑后**无 diff**（前面几步已经把 catalog
+与 locale 一起改到位），`labels.test.mjs` 的"生成器可复现"断言绿。
+
+真正有价值的补充是**双向 key 覆盖**：
+
+- `i18n.test.mjs` 原来只断言 zh/en 键集相同。这只防"漏翻"，不防"引用了一个
+  不存在的键"——那种情况浏览器会直接渲染出 `skillCount` 这样的原始标识符。
+- 新增：扫 `client.js` 里所有 `t.<key>`，逐个比对字典。**第一次跑就抓到两个
+  真 bug**：`doneTask` / `openTask` 在待办列表里被引用，但字典里从来没有，
+  一直是渲染原始 key。
+
+**两个测试写法上的坑**：
+
+1. 扫描前必须**先去掉注释**——文档里举例写 `t.foo`，不剥注释会误报。
+2. 不要写"字典里每个键都被用到"的反向断言：键会从子组件、动态查表等多处
+   进入，这条断言一次性报出 43 个假阳性。改为断言字典是扁平的、值是字符串、
+   且值不等于键名——这才是有意义的护栏。
+
+反向验证（删掉 `doneTask`/`openTask`）：
+```
+✖ every t.<key> the client renders exists in both dictionaries (PANEL-11)
+  AssertionError: client references unknown text keys: doneTask, openTask
+ℹ tests 4 / pass 3 / fail 1
+```
+恢复：`ℹ tests 732 / pass 732 / fail 0`
