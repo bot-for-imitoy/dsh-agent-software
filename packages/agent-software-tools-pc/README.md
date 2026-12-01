@@ -42,7 +42,13 @@ DSH_HOME=/tmp/dsh-as-home dsh plugin --profile web add /path/to/packages/agent-s
 
 切分器会去掉引号、识别 `env FOO=1 git status`、`timeout 5 rm …`、`find . -exec …`、`xargs …` 等常见包装，并把 `$(...)`/反引号里的命令也当作独立段检查（所以 allowlist 也要覆盖替换里的命令）；但**它不是完整的 shell 解析器**，不可能证明任意命令安全。真正的安全边界是电脑后端（容器/VM）本身。
 
-`pc_destroy` 另有两道门：`allowDestroy=true`（默认）且 `confirm` 必须等于 `destroyConfirmation`（默认 `DELETE`），否则 `E_PC_DENIED` / `E_PC_DESTROY_CONFIRM`。
+`pc_destroy` 另有两道门：`allowDestroy=true`（默认）且 `confirm` 必须等于 `destroyConfirmation`，否则 `E_PC_DENIED` / `E_PC_DESTROY_CONFIRM`。
+
+确认词的语义是**运维提供的口令**，不是人工审批：
+
+- 它由运维在插件配置里设定（`destroyConfirmation`），**不出现在工具描述、参数说明或错误信息里**——写进描述就等于把答案一起交给模型，`confirm` 会退化成走过场；
+- 因此调用方必须**在带外**拿到它（运维告知、或从运维维护的会话上下文里读取），`pc_destroy` 的描述只说“由运维在配置中提供”；
+- 同理，`pc_exec` 的 `confirm:true` 只是调用方自己的声明，没有任何审批环节参与。需要真正的人工把关，请把 `dangerPolicy` 设为 `deny`，只通过 `allowlist` 逐条放行。
 
 ## 输出与超时
 
@@ -106,7 +112,7 @@ node --test packages/agent-software-tools-pc/test/*.test.mjs   # 42 项
 ## 已知限制
 
 - 策略是**启发式 guardrail**，不是沙箱；不要把它当作对抗恶意模型的边界。真正的隔离在电脑后端。
-- `confirm:true` 是工具内确认，不是人工审批流；需要人工审批时把 `dangerPolicy` 设为 `deny` 并只通过 `allowlist` 放行。
+- `confirm:true` 是工具内确认，不是人工审批流；需要人工审批时把 `dangerPolicy` 设为 `deny` 并只通过 `allowlist` 放行。`pc_destroy` 的确认词同样由调用方提供，工具描述与错误信息都不含它。
 - 不解析完整 shell 语法（heredoc、复杂引用、`eval` 内的动态代码）；发现可疑但未覆盖的写法应补 denylist/allowlist。
 - 不提供 `pc_copy_in/out` 工具（后端 copy 能力已实现，但 Host 文件读写暴露面大，暂不开放给模型）。
 - 一次调用只执行一条命令；没有后台任务、交互式 shell、端口转发。

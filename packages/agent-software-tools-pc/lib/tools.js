@@ -69,7 +69,7 @@ export function createTools(env) {
         },
         confirm: {
           type: 'boolean',
-          description: 'dangerPolicy=confirm 时，核对危险原因后设为 true 才会执行；默认 false。',
+          description: '危险命令策略要求确认时，显式设为 true 才会执行；默认 false。这不是人工审批：确认由调用方自己给出，策略由运维在插件配置中设定。',
         },
       },
       output: { schema: { type: 'json' }, render: (_args, value) => {
@@ -174,12 +174,12 @@ export function createTools(env) {
     }),
     defineTool({
       name: 'pc_destroy',
-      description: '删除调用角色的电脑实例（容器/VM/记录）；文件是否保留由后端决定。必须提供 confirm，值等于配置的 destroyConfirmation（默认 DELETE）。allowDestroy=false 时直接拒绝。',
+      description: '删除调用角色的电脑实例（容器/VM/记录）；文件是否保留由后端决定。必须提供 confirm，其值由运维在插件配置中提供（不是默认写死、也不出现在本描述里）。allowDestroy=false 时直接拒绝。',
       parameters: {
         confirm: {
           type: 'string',
           required: true,
-          description: '确认词，默认 DELETE；与配置 destroyConfirmation 完全一致才会删除。',
+          description: '确认词，由运维在插件配置中提供；与配置值完全一致才会删除。',
         },
       },
       output: { schema: { type: 'json' }, render: (_args, value) => {

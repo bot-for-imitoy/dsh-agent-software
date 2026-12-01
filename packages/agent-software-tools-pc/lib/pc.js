@@ -416,7 +416,11 @@ export function createHandlers(options) {
       return fail(CODES.DENIED, '删除电脑被禁用（allowDestroy=false）。')
     }
     if (String(args.confirm ?? '').trim() !== settings.destroyConfirmation) {
-      return fail(CODES.DESTROY_CONFIRM, `删除电脑需要确认：confirm 必须等于 ${JSON.stringify(settings.destroyConfirmation)}。`)
+      // The expected word is deliberately not echoed: a description or error
+      // that spells it out makes `confirm` a formality the model can satisfy by
+      // reading rather than by being told (PC-2). It comes from the operator's
+      // config, so the caller has to obtain it out of band.
+      return fail(CODES.DESTROY_CONFIRM, '删除电脑需要确认：confirm 与运维配置的确认词不一致。')
     }
     const managerResult = managerOf()
     if (managerResult.failure !== undefined) return managerResult.failure

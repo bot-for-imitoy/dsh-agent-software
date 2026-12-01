@@ -111,4 +111,36 @@ describe('plugin', () => {
     assert.deepEqual(byName.pc_destroy.parameters.required, ['confirm'])
     assert.equal(byName.pc_status.parameters.type, 'object')
   })
+
+  it('never spells out the destroy confirmation word in a tool description', async t => {
+    if (plugin === undefined) return t.skip(skipMessage)
+    // PC-2: a description (or parameter help, or error text) that names the
+    // confirmation word hands the model the answer, so `confirm` stops being a
+    // check at all. The word is operator configuration; the tool surface must
+    // only say that it comes from configuration.
+    const { createTools } = await import('../lib/tools.js')
+    const config = plugin.Config({})
+    const word = typeof config.destroyConfirmation?.get === 'function'
+      ? config.destroyConfirmation.get()
+      : config.destroyConfirmation
+    assert.equal(typeof word, 'string')
+    assert.notEqual(word, '')
+    const tools = createTools({ ctx: { get: () => undefined }, getConfig: () => config })
+    const destroy = tools.find(tool => tool.name === 'pc_destroy')
+    const surface = JSON.stringify({
+      description: destroy.description,
+      parameters: destroy.parameters,
+    })
+    assert.equal(surface.includes(word), false, `pc_destroy schema leaks the confirmation word ${JSON.stringify(word)}`)
+    assert.match(destroy.description, /运维/, 'the description should point at operator configuration')
+
+    // The default must not be reachable by guessing either: a wrong word is
+    // rejected without echoing the expected one.
+    const { createHarness, createManager } = await import('./helpers.mjs')
+    const { handlers } = createHarness({ manager: createManager() })
+    const result = await handlers.pcDestroy({ confirm: 'definitely-wrong' }, { agent: { id: 'role-session' } })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'E_PC_DESTROY_CONFIRM')
+    assert.equal(String(result.error).includes(word), false, 'the error must not echo the confirmation word')
+  })
 })
