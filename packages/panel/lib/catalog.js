@@ -1,5 +1,5 @@
 /**
- * catalog.js — the sixteen namespaces the panel owns, and the service method
+ * catalog.js — the seventeen namespaces the panel owns, and the service method
  * that produces each one's snapshot.
  *
  * One row per AgentSoftware package plus the panel itself. Rows are the
@@ -92,6 +92,11 @@ export const CATALOG = Object.freeze([
     entryId: 'agent-software-tools-memory', service: 'agentSoftwareMemory', page: 'tools',
     method: 'panel', takesRole: false, packageName: 'agent-software-tools-memory',
     zh: '长期记忆', en: 'Memory',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-mcp', service: 'agentSoftwareMcp', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-mcp',
+    zh: 'MCP 接入', en: 'MCP attach',
   }),
   Object.freeze({
     entryId: 'agent-software-app', service: 'agentSoftwareApp', page: 'overview',

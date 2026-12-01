@@ -32,7 +32,7 @@ test('describe reads every non-volatile namespace from the live Loader entry', a
   assert.equal(description.writable, true)
   assert.equal(description.settingsAvailable, false)
   const byNs = new Map(description.namespaces.map(row => [row.ns, row]))
-  assert.equal(byNs.size, 16)
+  assert.equal(byNs.size, 17)
   for (const spec of specs.filter(spec => spec.id !== 'agent-software-panel')) {
     const view = byNs.get(spec.id)
     assert.equal(view.available, true, `${spec.id} should be available`)

@@ -39,6 +39,7 @@ const SOURCES = [
   'agent-software-tools-skill',
   'agent-software-tools-taskview',
   'agent-software-tools-memory',
+  'agent-software-tools-mcp',
   'agent-software-app',
   'panel',
 ]
@@ -172,6 +173,14 @@ const OVERRIDES = {
     includeRetired: ['包含离职角色', 'Include retired', '花名册/总览默认是否包含已离职角色；工具参数可以覆盖花名册。', 'Whether roster and overview include retired roles by default; the roster argument overrides it.'],
     todoPreviewChars: ['待办预览长度', 'Todo preview length', 'company_todos 里待办正文预览的最大字符数（0–2000）。', 'Maximum characters of a todo preview in company_todos (0–2000).'],
   },
+  'agent-software-tools-mcp': {
+    servers: ['MCP server allowlist', 'MCP server allowlist', '管理员维护的 server 列表。角色只能 attach 这里已声明的 server，不能自己新增。', 'The operator-maintained server list. A role may attach a server declared here and can never add one.'],
+    roleAllowlist: ['可用角色', 'Allowed roles', '允许使用 MCP 工具的角色 id。默认为空：谁都不能用。', 'Role ids allowed to use MCP tools. Empty by default: nobody.'],
+    callTimeoutMs: ['调用超时', 'Call timeout', '单次 MCP 工具调用的超时（毫秒）。', 'Timeout for one MCP tool call, in milliseconds.'],
+    maxOutputBytes: ['输出上限', 'Output cap', '单次调用结果的字节上限；超出截断并标记 truncated:true。', 'Byte cap for one call result; longer output is truncated and marked truncated:true.'],
+    autoApproveWrite: ['自动批准写操作', 'Auto-approve writes', '是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。', 'Whether write-class tools may run when the caller supplies the right confirm. False by default: writes are always refused.'],
+    maxServers: ['server 数量上限', 'Server count limit', 'servers 的最大条目数；超出的条目被忽略并告警。', 'Maximum entries in servers; extra entries are ignored with a warning.'],
+  },
   'agent-software-tools-memory': {
     maxEntries: ['记忆条数上限', 'Memory entry limit', '每个角色最多保留多少条记忆；达到上限后 remember 返回 E_MEMORY_LIMIT。', 'Maximum memories kept per role; remember returns E_MEMORY_LIMIT past it.'],
     maxTextChars: ['记忆正文上限', 'Memory text cap', '单条记忆正文的字符上限；超出返回 E_TOO_LARGE。', 'Character cap for one memory body; longer returns E_TOO_LARGE.'],
@@ -192,6 +201,7 @@ const TITLES = {
   'agent-software-tools-skill': ['技能', 'Skills'],
   'agent-software-tools-taskview': ['任务总览', 'Task view'],
   'agent-software-tools-memory': ['长期记忆', 'Memory'],
+  'agent-software-tools-mcp': ['MCP 接入', 'MCP attach'],
   'agent-software-computers': ['电脑后端', 'Computers'],
   'agent-software-tools-talk': ['角色对话', 'Role talk'],
   'agent-software-tools-client': ['客户频道', 'Client channel'],

@@ -1,0 +1,56 @@
+{
+  "meta": {
+    "title": "MCP 接入",
+    "description": "把管理员 allowlist 中声明的 MCP server 挂到公司角色上：mcp_attach、mcp_list、mcp_call。server 只能来自运维配置，角色不能自己新增；stdio 用 argv 数组启动（不经 shell），子进程环境按白名单注入且永不转发 DSH_* 与凭据；每次调用有超时与输出上限，写类工具默认拒绝，全部调用写入 roles/<id>/mcp-audit.jsonl。",
+    "detail": "README.md"
+  },
+  "tools": {
+    "mcp_attach": "把 allowlist 中的 MCP server 挂到当前角色。",
+    "mcp_list": "列出已挂载与可挂载的 server。",
+    "mcp_call": "调用已挂载 server 上的一个工具。"
+  },
+  "settings": {
+    "title": "MCP 接入",
+    "servers": {
+      "label": "MCP server allowlist",
+      "description": "管理员维护的 server 列表。角色只能 attach 这里已声明的 server，不能自己新增。"
+    },
+    "roleAllowlist": {
+      "label": "可用角色",
+      "description": "允许使用 MCP 工具的角色 id。默认为空：谁都不能用。"
+    },
+    "callTimeoutMs": {
+      "label": "调用超时",
+      "description": "单次 MCP 工具调用的超时（毫秒）。"
+    },
+    "maxOutputBytes": {
+      "label": "输出上限",
+      "description": "单次调用结果的字节上限；超出截断并标记 truncated:true。"
+    },
+    "autoApproveWrite": {
+      "label": "自动批准写操作",
+      "description": "是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。"
+    },
+    "maxServers": {
+      "label": "server 数量上限",
+      "description": "servers 的最大条目数；超出的条目被忽略并告警。"
+    }
+  },
+  "errors": {
+    "E_NO_ROLE": "调用方没有对应的公司角色。",
+    "E_NO_STORE": "公司数据存储服务不可用。",
+    "E_BAD_ARGS": "参数不合法。",
+    "E_MCP_ROLE": "该角色不在 roleAllowlist 中，不能使用 MCP 工具。",
+    "E_MCP_SERVER": "该 server 不在管理员 allowlist 中。",
+    "E_MCP_NOT_ALLOWED": "该 server 不在管理员 allowlist 中，角色不能自行引入。",
+    "E_MCP_NOT_ATTACHED": "该 server 尚未挂载。",
+    "E_MCP_WRITE_APPROVAL": "写类工具默认不自动批准，需要运维开启并确认。",
+    "E_MCP_TIMEOUT": "调用超过超时上限。",
+    "E_MCP_CALL": "工具调用失败。",
+    "E_MCP_SPAWN": "无法启动 server 子进程。",
+    "E_MCP_REGISTER": "向 mcpManager 注册 server 失败。",
+    "E_MCP_UNAVAILABLE": "mcpManager 或 MCP 客户端不可用。",
+    "E_MCP_CONFIG": "server 配置不合法。",
+    "E_STORE": "MCP 数据读写失败。"
+  }
+}

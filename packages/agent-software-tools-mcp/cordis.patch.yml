@@ -1,0 +1,12 @@
+- insert:
+    - id: agent-software-tools-mcp
+      name: agent-software-tools-mcp
+      config:
+        # 默认什么都不开：allowlist 为空 = 没有 server，roleAllowlist 为空 = 没有角色。
+        # 这个包等于「按配置执行命令 + 出网」，必须由运维显式配置后才生效。
+        servers: {}
+        roleAllowlist: []
+        callTimeoutMs: 30000
+        maxOutputBytes: 65536
+        autoApproveWrite: false
+        maxServers: 20

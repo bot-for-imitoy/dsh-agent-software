@@ -66,10 +66,66 @@ export const TOOL_PROVIDERS = [
     tools: ['remember', 'recall', 'memory_list', 'memory_export', 'forget'],
     always: true,
   },
+  {
+    service: 'agentSoftwareMcp',
+    plugin: 'agent-software-tools-mcp',
+    tools: ['mcp_attach', 'mcp_list', 'mcp_call'],
+    always: true,
+  },
 ]
 
 /** Every company tool name the role restriction knows about. */
 export const COMPANY_TOOL_NAMES = new Set(TOOL_PROVIDERS.flatMap(provider => provider.tools))
+
+/** Prefix the MCP client gives every server tool (`mcp__<server>__<tool>`). */
+export const MCP_TOOL_PREFIX = 'mcp__'
+
+/**
+ * Filter the `mcp__*` tool names a role may see.
+ *
+ * Every MCP tool is a spawn or a network call on the role's behalf, so the
+ * allow-list is computed from the administrator's `servers` map intersected
+ * with what the role actually attached — never from what is merely registered
+ * in `ctx.tools`. A tool that exists because some other role attached it must
+ * not become visible here.
+ *
+ * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
+ * @param {{ id?: string }} role role
+ * @returns {Set<string>} allowed `mcp__*` names (empty when MCP is unavailable)
+ */
+export function allowedMcpToolNames(ctx, role) {
+  const service = ctx.get('agentSoftwareMcp')
+  if (service === undefined || service === null || typeof service.panel !== 'function') return new Set()
+  let panel
+  try {
+    panel = service.panel()
+  } catch {
+    return new Set()
+  }
+  if (panel?.ok !== true) return new Set()
+  const roleId = typeof role?.id === 'string' ? role.id : ''
+  // The role must be allowed *and* have attached the server.
+  if (!Array.isArray(panel.roleAllowlist) || !panel.roleAllowlist.includes(roleId)) return new Set()
+  const attached = Array.isArray(panel.attached) ? panel.attached : []
+  const servers = new Set(attached.filter(name => typeof name === 'string' && name !== ''))
+  if (servers.size === 0) return new Set()
+  return new Set([...servers].map(server => `${MCP_TOOL_PREFIX}${server}__`))
+}
+
+/**
+ * Whether one tool name is an MCP tool the role may see.
+ *
+ * @param {string} name tool name
+ * @param {Set<string>} prefixes allowed `mcp__<server>__` prefixes
+ * @returns {boolean} allowed
+ */
+function mcpAllowed(name, prefixes) {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) return true
+  for (const prefix of prefixes) {
+    if (name.startsWith(prefix)) return true
+  }
+  return false
+}
 
 /**
  * Resolve which company tools a role may use right now.
@@ -127,11 +183,15 @@ export function allowedToolNames(ctx, role, assigned) {
   const tools = ctx.get('tools')
   const definitions = typeof tools?.definitions === 'function' ? tools.definitions() : []
   const keep = new Set(assigned)
+  // MCP tools are filtered by server, not by the company-tool list: their names
+  // are generated per server and cannot be enumerated in advance.
+  const mcpPrefixes = allowedMcpToolNames(ctx, role)
   const names = []
   for (const definition of definitions) {
     const name = definition?.name
     if (typeof name !== 'string') continue
     if (COMPANY_TOOL_NAMES.has(name) && !keep.has(name)) continue
+    if (!mcpAllowed(name, mcpPrefixes)) continue
     names.push(name)
   }
   return [...new Set(names)].sort()

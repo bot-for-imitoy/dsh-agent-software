@@ -665,6 +665,48 @@ export const LABELS = {
       }
     }
   },
+  "agent-software-tools-mcp": {
+    "zhTitle": "MCP 接入",
+    "enTitle": "MCP attach",
+    "fields": {
+      "servers": {
+        "zh": "MCP server allowlist",
+        "en": "MCP server allowlist",
+        "zhDescription": "管理员维护的 server 列表。角色只能 attach 这里已声明的 server，不能自己新增。",
+        "enDescription": "The operator-maintained server list. A role may attach a server declared here and can never add one."
+      },
+      "roleAllowlist": {
+        "zh": "可用角色",
+        "en": "Allowed roles",
+        "zhDescription": "允许使用 MCP 工具的角色 id。默认为空：谁都不能用。",
+        "enDescription": "Role ids allowed to use MCP tools. Empty by default: nobody."
+      },
+      "callTimeoutMs": {
+        "zh": "调用超时",
+        "en": "Call timeout",
+        "zhDescription": "单次 MCP 工具调用的超时（毫秒）。",
+        "enDescription": "Timeout for one MCP tool call, in milliseconds."
+      },
+      "maxOutputBytes": {
+        "zh": "输出上限",
+        "en": "Output cap",
+        "zhDescription": "单次调用结果的字节上限；超出截断并标记 truncated:true。",
+        "enDescription": "Byte cap for one call result; longer output is truncated and marked truncated:true."
+      },
+      "autoApproveWrite": {
+        "zh": "自动批准写操作",
+        "en": "Auto-approve writes",
+        "zhDescription": "是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。",
+        "enDescription": "Whether write-class tools may run when the caller supplies the right confirm. False by default: writes are always refused."
+      },
+      "maxServers": {
+        "zh": "server 数量上限",
+        "en": "Server count limit",
+        "zhDescription": "servers 的最大条目数；超出的条目被忽略并告警。",
+        "enDescription": "Maximum entries in servers; extra entries are ignored with a warning."
+      }
+    }
+  },
   "agent-software-app": {
     "zhTitle": "AgentSoftware 组合",
     "enTitle": "AgentSoftware composition",

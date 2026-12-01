@@ -44,6 +44,7 @@ function services() {
     agentSoftwareSkill: { panel: () => ({ ok: true, count: 0, skills: [] }) },
     agentSoftwareTaskview: { panel: () => ({ ok: true, readOnly: true }) },
     agentSoftwareMemory: { panel: () => ({ ok: true, total: 0, roles: [] }) },
+    agentSoftwareMcp: { panel: () => ({ ok: true, servers: [], roleAllowlist: [], attached: [] }) },
     agentSoftwareApp: { check: () => ({ ok: true, missing: [], summary: 'ok' }) },
     settings: {
       writable: true,
@@ -113,11 +114,11 @@ test('apply provides the service and its typert binding', async () => {
 
   const snapshot = await service.snapshot(null)
   assert.equal(snapshot.roleId, 'alice')
-  assert.equal(snapshot.services.length, 15)
+  assert.equal(snapshot.services.length, 16)
   assert.equal(snapshot.panel.devMode, false)
 
   const description = service['settings.describe']()
-  assert.equal(description.namespaces.length, 16)
+  assert.equal(description.namespaces.length, 17)
   const panelView = description.namespaces.find(row => row.ns === 'agent-software-panel')
   assert.equal(panelView.source, 'settings')
   assert.equal(panelView.revision, 3)

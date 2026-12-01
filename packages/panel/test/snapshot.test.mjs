@@ -44,6 +44,7 @@ function company(overrides = {}) {
   const skill = { panel: () => ({ ok: true, count: 4, skills: [{ id: 'deploy' }] }) }
   const taskview = { panel: () => ({ ok: true, plugin: 'agent-software-tools-taskview', readOnly: true }) }
   const memory = { panel: () => ({ ok: true, total: 5, roles: [{ roleId: 'alice', count: 5 }] }) }
+  const mcp = { panel: () => ({ ok: true, servers: [{ name: 'github', transport: 'stdio' }], roleAllowlist: ['alice'], attached: [] }) }
   const app = { check: () => ({ ok: true, missing: [], summary: 'all good' }) }
   const services = {
     agentSoftwareStore: store,
@@ -60,6 +61,7 @@ function company(overrides = {}) {
     agentSoftwareSkill: skill,
     agentSoftwareTaskview: taskview,
     agentSoftwareMemory: memory,
+    agentSoftwareMcp: mcp,
     agentSoftwareApp: app,
     ...overrides,
   }
@@ -70,7 +72,7 @@ test('snapshot aggregates all fifteen services and counts', async () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['tools'], devMode: true }) })
   const snapshot = await reader.snapshot()
-  assert.equal(snapshot.services.length, 15)
+  assert.equal(snapshot.services.length, 16)
   assert.ok(snapshot.services.every(row => row.ok === true))
   assert.equal(snapshot.roleId, 'alice', 'first role is the default scope')
   assert.equal(snapshot.counts.roles, 2)

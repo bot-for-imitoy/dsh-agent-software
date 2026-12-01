@@ -1,0 +1,56 @@
+{
+  "meta": {
+    "title": "MCP attach",
+    "description": "Attach administrator-allowlisted MCP servers to company roles: mcp_attach, mcp_list, mcp_call. Servers come only from operator configuration — a role can never introduce one. stdio servers start from an argv array (no shell); the child environment is an allowlist and never forwards DSH_* or credentials; every call has a timeout and an output cap, write tools are refused by default, and every call is audited to roles/<id>/mcp-audit.jsonl.",
+    "detail": "README.md"
+  },
+  "tools": {
+    "mcp_attach": "Attach an allowlisted MCP server to the current role.",
+    "mcp_list": "List attached and attachable servers.",
+    "mcp_call": "Call one tool on an attached server."
+  },
+  "settings": {
+    "title": "MCP attach",
+    "servers": {
+      "label": "MCP server allowlist",
+      "description": "The operator-maintained server list. A role may attach a server declared here and can never add one."
+    },
+    "roleAllowlist": {
+      "label": "Allowed roles",
+      "description": "Role ids allowed to use MCP tools. Empty by default: nobody."
+    },
+    "callTimeoutMs": {
+      "label": "Call timeout",
+      "description": "Timeout for one MCP tool call, in milliseconds."
+    },
+    "maxOutputBytes": {
+      "label": "Output cap",
+      "description": "Byte cap for one call result; longer output is truncated and marked truncated:true."
+    },
+    "autoApproveWrite": {
+      "label": "Auto-approve writes",
+      "description": "Whether write-class tools may run when the caller supplies the right confirm. False by default: writes are always refused."
+    },
+    "maxServers": {
+      "label": "Server count limit",
+      "description": "Maximum entries in servers; extra entries are ignored with a warning."
+    }
+  },
+  "errors": {
+    "E_NO_ROLE": "The caller has no company role.",
+    "E_NO_STORE": "The company data store is unavailable.",
+    "E_BAD_ARGS": "Invalid arguments.",
+    "E_MCP_ROLE": "This role is not in roleAllowlist and may not use MCP tools.",
+    "E_MCP_SERVER": "That server is not in the administrator allowlist.",
+    "E_MCP_NOT_ALLOWED": "That server is not in the administrator allowlist; a role cannot introduce one.",
+    "E_MCP_NOT_ATTACHED": "That server is not attached yet.",
+    "E_MCP_WRITE_APPROVAL": "Write-class tools are not auto-approved; the operator must enable them and confirm.",
+    "E_MCP_TIMEOUT": "The call exceeded its timeout.",
+    "E_MCP_CALL": "The tool call failed.",
+    "E_MCP_SPAWN": "Could not start the server process.",
+    "E_MCP_REGISTER": "Registering the server with mcpManager failed.",
+    "E_MCP_UNAVAILABLE": "mcpManager or the MCP client is unavailable.",
+    "E_MCP_CONFIG": "The server configuration is invalid.",
+    "E_STORE": "MCP data read/write failed."
+  }
+}
