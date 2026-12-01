@@ -625,6 +625,12 @@ export function createRolesService(options) {
    * the plugin has, so `done` means "the turn for this task ended" — it is not
    * a verification result. `completedAt` records when that happened.
    *
+   * Known limitation (measured 2026-12-01): resident role sessions park in
+   * `wait_agent` and the process usually exits before their activation
+   * teardown, so `subagent/end` does not fire for them and tasks stay `queued`.
+   * The hook is kept because it is correct whenever a run really ends (cold
+   * sessions), but it is **not** a reliable task-board fix yet.
+   *
    * @param {string} roleId role id
    * @returns {number} how many tasks were closed
    */

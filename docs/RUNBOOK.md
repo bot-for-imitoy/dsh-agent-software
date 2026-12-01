@@ -144,7 +144,7 @@ node scripts/verify-snake.mjs <目录或 index.html>     # 19 项检查；--json
 | 面板是空公司 | `dataDir` 配错（core 默认 `~/.dsh/agent-software`） | 核对 profile patch 的 `agent-software-core.config.dataDir` |
 | 角色之间来回"确认收到"，inbox 一直涨，公司进程不退出 | `talk` 只对完全相同的正文去重；不同措辞的回执照样互相唤醒 | 已加 `agent-software-tools-talk.maxPerPairPerHour`（默认 12）挡循环；角色提示里让它"结论落盘、别互确认"；编排脚本始终带 `--timeout` 兜底 |
 | 派活后角色过很久才动 | 角色会话卡在 `wait_agent`，旧版 `wake()` 用 `followup` 只进 next-turn | 已改为对 `status==='running'` 的会话用 `steer()`；`wakes.jsonl` 里的 `via` 字段可直接看出走的是 `followup`/`steer`/`resume` |
-| 任务看板永远 `queued` | 任务只在角色回合结束时收口（`subagent/end` → `done` + `completedAt`） | 已修；`done` 只代表"回合结束"，验收结论仍要看产物/报告 |
+| 任务看板永远 `queued` | `assign()` 只写 `queued`；已挂 `subagent/end` 收口，但常驻角色在进程退出前不触发该事件（实测无效） | **未修好**：验收以产物/报告为准，别把 `tasks.json` 的 `queued` 当"没干活"；要修需要拿到角色回合结束的可靠信号 |
 | 角色写文件被拒 | `workspace-write` 只允许客户区 | 让角色写 `<dataDir>/client/**`，或换 `danger-full-access` |
 
 ## 8. 本次实测记录（2026-12-01）

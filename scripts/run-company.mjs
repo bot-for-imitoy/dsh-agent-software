@@ -371,7 +371,7 @@ async function main() {
   writeFileSync(path.join(dataDir, 'last-run.json'), JSON.stringify({ ...summary, prompt: undefined }, null, 2))
 
   console.log('\n--- 公司快照 ---')
-  console.log(`  公司      ${snap.company?.name ?? '?'}（第 ${snap.company?.dayIndex ?? '?'} 天）`)
+  console.log(`  公司      ${snap.company?.name ?? '?'}`)
   console.log(`  时钟      ${snap.clock?.date ?? '?'} ${snap.clock?.time ?? '?'}（dayIndex ${snap.clock?.dayIndex ?? '?'}，phase ${snap.clock?.phase ?? '?'}）`)
   console.log(`  同一虚拟日 ${sameDay ? `是（第 ${snap.clock?.dayIndex} 天）` : `否（${before?.dayIndex} → ${snap.clock?.dayIndex}）`}`)
   for (const role of snap.roster) {
