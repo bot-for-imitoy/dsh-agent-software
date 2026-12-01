@@ -167,6 +167,42 @@ describe('LXD lifecycle', () => {
   })
 })
 
+describe('LXC-1: real not-found wording', () => {
+  it("treats `doesn't exist` from a real lxc-info as \"no container\", not as a failure", async () => {
+    // The audit's finding: the backend matched `container not found` (what the
+    // fake runner said) but the real tool says `doesn't exist`. The apostrophe
+    // is the whole bug — `does not exist` does not match `doesn't exist` — so
+    // first provision raised E_LXC and the manager silently fell back to local.
+    // These strings are copied verbatim from a real host.
+    const realMessages = [
+      "lxc-info: 'agent-software-lxc-role-a' doesn't exist",
+      'Error: Instance "agent-software-lxc-role-a" does not exist',
+      'lxc-info: container agent-software-lxc-role-a not found',
+    ]
+    for (const stderr of realMessages) {
+      const fixture = createFixture();
+      try {
+        const config = settings(fixture, { driver: 'classic', connection: 'local', sudo: false })
+        const backend = createLxcBackend({
+          getConfig: () => config,
+          logger: silentLogger,
+          run: async argv => {
+            if (argv[0] === 'lxc-info') return { code: 1, stdout: '', stderr }
+            return { code: 0, stdout: '', stderr: '' }
+          },
+          runSync: () => ({ code: 0, stdout: '', stderr: '' }),
+          sleep: async () => {},
+          now: () => 1_700_000_000_000,
+        })
+        const status = await backend.status(fixture.ctx)
+        assert.equal(status.ready, false, `should be "not running" for ${JSON.stringify(stderr)}, got ${JSON.stringify(status)}`)
+      } finally {
+        fixture.cleanup()
+      }
+    }
+  })
+})
+
 describe('classic lifecycle', () => {
   it('creates, starts and applies cgroup limits', async () => {
     const data = fixture()

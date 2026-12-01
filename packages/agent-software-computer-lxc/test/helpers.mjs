@@ -155,6 +155,7 @@ export function fakeHost(options = {}) {
       if (tool !== 'lxc') return { code: 0 }
       const [sub, ...rest] = args
       if (sub === 'info') {
+        // Real `lxc info <missing>` wording (verified on a real host).
         if (state.state === 'absent') return { code: 1, stderr: 'Error: Instance not found' }
         if (rest.includes('--show-log')) return { code: 0, stdout: 'serial log one\nserial log two\n' }
         return { code: 0, stdout: `Name: ${rest[0]}\nStatus: ${state.state === 'running' ? 'Running' : 'Stopped'}\n` }
@@ -194,7 +195,10 @@ export function fakeHost(options = {}) {
     }
 
     if (tool === 'lxc-info') {
-      if (state.state === 'absent') return { code: 1, stderr: 'container not found' }
+      // Real `lxc-info -n <missing> -s` wording. It used to be the invented
+      // `container not found`, which is what hid LXC-1: the backend's regex was
+      // written against this string, not against the tool.
+      if (state.state === 'absent') return { code: 1, stderr: `lxc-info: '${state.name}' doesn't exist` }
       return { code: 0, stdout: `State: ${state.state === 'running' ? 'RUNNING' : 'STOPPED'}\n` }
     }
     if (tool === 'lxc-create') {

@@ -32,6 +32,9 @@ import path from 'node:path'
 import { CODES, LxcError, commandFailure, messageOf } from './errors.js'
 import { lxdMemoryOf, parseSize, readConfig, setting } from './config.js'
 import { runProcess, runProcessSync, trimBytes } from './process.js'
+import {
+  createRemoteRunner, REMOTE_CODES, sshArgv, sshEnv, sshOptions as sharedSshOptions, sshTarget as sharedSshTarget,
+} from '../../agent-software-computers/lib/remote.js'
 
 /** State file inside the Host role computer directory. */
 export const STATE_FILE = 'lxc.json'
@@ -102,8 +105,7 @@ export function bytesOf(value) {
  * @returns {string} target
  */
 export function sshTarget(config) {
-  if (config.sshHost.includes('@') || config.sshUser === '') return config.sshHost
-  return `${config.sshUser}@${config.sshHost}`
+  return sharedSshTarget(config)
 }
 
 /**
@@ -151,17 +153,22 @@ export function createLxcBackend(options) {
   }
 
   /**
-   * SSH option list.
+   * SSH option list — delegated to the shared runner (P3-2).
    *
    * @param {any} cfg config
    * @returns {string[]} options
    */
   function sshOptions(cfg) {
-    const seconds = Math.max(1, Math.ceil(cfg.probeTimeoutMs / 1000))
-    const args = ['-p', String(cfg.sshPort), '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${seconds}`]
-    if (cfg.sshIdentityFile !== '') args.push('-i', cfg.sshIdentityFile)
-    return args
+    return sharedSshOptions({ ...cfg, sshConnectTimeoutMs: cfg.probeTimeoutMs })
   }
+
+  /**
+   * The shared SSH runner, bound to this backend's launcher.
+   *
+   * It owns argv construction, `LC_ALL=C`, and failure classification, so this
+   * backend and QEMU cannot drift apart again (QEMU-1 / LXC-1).
+   */
+  const remote = createRemoteRunner({ run })
 
   /**
    * Prefix one command with sudo and/or SSH.
@@ -172,8 +179,18 @@ export function createLxcBackend(options) {
    */
   function baseArgv(cfg, argv) {
     const local = cfg.sudo ? ['sudo', '-n', ...argv] : argv
-    if (cfg.connection === 'ssh') return [cfg.sshBinary, ...sshOptions(cfg), sshTarget(cfg), ...local]
+    if (cfg.connection === 'ssh') return sshArgv({ ...cfg, sshConnectTimeoutMs: cfg.probeTimeoutMs }, local)
     return local
+  }
+
+  /**
+   * Environment for one command: `LC_ALL=C` over ssh, host env otherwise.
+   *
+   * @param {any} cfg config
+   * @returns {Record<string, string> | undefined} environment
+   */
+  function envFor(cfg) {
+    return cfg.connection === 'ssh' ? sshEnv(process.env) : undefined
   }
 
   /**
@@ -191,6 +208,7 @@ export function createLxcBackend(options) {
         maxBytes: runOptions.maxBytes ?? cfg.maxOutputBytes,
         input: runOptions.input,
         signal: runOptions.signal,
+        env: envFor(cfg),
       })
     } catch (error) {
       throw new LxcError(CODES.SPAWN, `无法执行 ${argv[0]}：${messageOf(error)}`, { cause: error })
@@ -219,7 +237,7 @@ export function createLxcBackend(options) {
     const argv = driver === 'lxd'
       ? [cfg.binary, 'list', ...(cfg.remote === '' ? [] : [`${cfg.remote}:`]), '--format', 'csv']
       : ['lxc-create', '--version']
-    const result = runSync(baseArgv(cfg, argv), { timeoutMs: cfg.probeTimeoutMs })
+    const result = runSync(baseArgv(cfg, argv), { timeoutMs: cfg.probeTimeoutMs, env: envFor(cfg) })
     if (result.error !== undefined && result.error !== null) {
       return {
         ok: false,
@@ -348,6 +366,41 @@ export function createLxcBackend(options) {
   }
 
   /**
+   * Whether one tool's output says the object does not exist.
+   *
+   * LXC-1: this used to be `not found|does not exist|no such|container .* not`,
+   * which was written against the **fake** runner's wording (`container not
+   * found`). The real tools say `doesn't exist` (`lxc-info`) and
+   * `does not exist` (`lxc info`), and `lxc-info` exits 1 for both, so the
+   * classic branch reported a hard `E_LXC` and the manager fell back to local —
+   * the branch never actually worked on a real host.
+   *
+   * The apostrophe is the part that bit: `does not exist` does not match
+   * `doesn't exist`. Both forms are listed explicitly now, and the fake
+   * runners were updated to speak the real wording so the tests cannot hide
+   * this class of mismatch again.
+   *
+   * @param {{ stdout?: string, stderr?: string }} result command result
+   * @param {'container' | 'instance'} noun object noun in the tool's messages
+   * @returns {boolean} whether the object is reported absent
+   */
+  function looksAbsent(result, noun) {
+    const text = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`
+    return new RegExp(
+      [
+        `doesn'?t exist`,
+        `does not exist`,
+        `not found`,
+        `no such`,
+        `${noun} .* not`,
+        `unable to find`,
+        `no ${noun}`,
+      ].join('|'),
+      'i',
+    ).test(text)
+  }
+
+  /**
    * Classic container state.
    *
    * @param {any} cfg config
@@ -360,7 +413,7 @@ export function createLxcBackend(options) {
       const match = /State:\s*([A-Za-z]+)/i.exec(result.stdout)
       return match === null ? result.stdout.trim().toLowerCase() : match[1].toLowerCase()
     }
-    if (/not found|does not exist|no such|container .* not/i.test(`${result.stderr}\n${result.stdout}`)) return null
+    if (looksAbsent(result, 'container')) return null
     throw new LxcError(CODES.LXC, `lxc-info ${name} 失败：${commandFailure(result)}`)
   }
 
@@ -378,7 +431,7 @@ export function createLxcBackend(options) {
       const match = /Status:\s*([A-Za-z]+)/i.exec(result.stdout)
       return match === null ? null : match[1].toLowerCase()
     }
-    if (/not found|does not exist|no such|instance .* not/i.test(`${result.stderr}\n${result.stdout}`)) return null
+    if (looksAbsent(result, 'instance')) return null
     throw new LxcError(CODES.LXC, `lxc info ${target} 失败：${commandFailure(result)}`)
   }
 
