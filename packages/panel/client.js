@@ -2260,7 +2260,7 @@ window.__ModuleLoader__.load({
           h(Pill, { tone: view.available === true ? (view.source === 'settings' ? 'ok' : 'warn') : 'fail' },
             view.available === true ? (view.source === 'settings' ? t.sourceSettings : t.sourceConfig) : t.unavailable),
           props.onGoPage
-            ? h(Btn, { variant: 'ghost', onClick: () => props.onGoPage(pageOfNamespace(view.ns)) }, t.goPage)
+            ? h(Btn, { variant: 'ghost', onClick: () => props.onGoPage(pageOfNamespace(view.ns, view.page)) }, t.goPage)
             : null)))
 
       return h(PageFrame, { title: t.settings, t, hideable: false },
@@ -2294,17 +2294,24 @@ window.__ModuleLoader__.load({
     /**
      * Page that hosts one namespace's form.
      *
+     * PANEL-9: the page comes from the catalogue row the server sent with the
+     * description (`view.page`), so adding a package to `catalog.js` is enough
+     * to route it — the client keeps no table of its own. The fallback only
+     * covers a namespace whose row is missing the field (an older server or a
+     * hand-built view); `tools` is the catch-all because most tool packages
+     * live there.
+     *
      * @param {string} ns namespace
+     * @param {string} [page] server-supplied page id
      * @returns {string} page id
      */
-    function pageOfNamespace(ns) {
+    function pageOfNamespace(ns, page) {
+      if (typeof page === 'string' && page !== '') return page
       if (ns === 'agent-software-panel') return 'settings'
       if (ns === 'agent-software-core' || ns === 'agent-software-app') return 'overview'
       if (ns === 'agent-software-clock') return 'clock'
       if (ns === 'agent-software-roles') return 'roles'
       if (ns === 'agent-software-computers') return 'computers'
-      // hr / email / skill / taskview / memory all live on the tools page, and
-      // so does everything the catalogue adds later, so the fallback stands.
       return 'tools'
     }
 

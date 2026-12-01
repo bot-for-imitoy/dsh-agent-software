@@ -141,13 +141,13 @@ export function createSettingsProxy(ctx) {
     const schema = entry?.fiber?.runtime?.Config
     if (schema === undefined || typeof schema.toJSON !== 'function') {
       return {
-        ns: row.entryId, available: false, reason: 'no-config', source: 'config', applies: 'restart',
+        ns: row.entryId, page: row.page, available: false, reason: 'no-config', source: 'config', applies: 'restart',
         schema: undefined, value: undefined, base: undefined, user: undefined, secrets: [], revision: 0,
       }
     }
     if (entry.fiber?.state !== 2) {
       return {
-        ns: row.entryId, available: false, reason: 'inactive', source: 'config', applies: 'restart',
+        ns: row.entryId, page: row.page, available: false, reason: 'inactive', source: 'config', applies: 'restart',
         schema: schema.toJSON(), value: undefined, base: undefined, user: undefined, secrets: [], revision: revisionOf(row.entryId, entry),
       }
     }
@@ -158,6 +158,7 @@ export function createSettingsProxy(ctx) {
     const userRaw = layers.override ?? entry.options.config ?? {}
     return {
       ns: row.entryId,
+      page: row.page,
       available: true,
       source: 'config',
       applies: 'restart',
@@ -181,6 +182,7 @@ export function createSettingsProxy(ctx) {
   function settingsView(row, descriptor) {
     return {
       ns: row.entryId,
+      page: row.page,
       available: true,
       source: 'settings',
       applies: 'live',
@@ -258,14 +260,14 @@ export function createSettingsProxy(ctx) {
         const entry = findEntry(configEditor, ns)
         if (entry === undefined) {
           return withLabels(row, {
-            ns, available: false, reason: 'not-loaded', source: 'config', applies: 'restart',
+            ns, page: row.page, available: false, reason: 'not-loaded', source: 'config', applies: 'restart',
             schema: undefined, value: undefined, base: undefined, user: undefined, secrets: [], revision: 0,
           })
         }
         return withLabels(row, configView(row, entry, layers.get(ns)))
       } catch (error) {
         return withLabels(row, {
-          ns, available: false, reason: 'describe-failed', error: error instanceof Error ? error.message : String(error),
+          ns, page: row.page, available: false, reason: 'describe-failed', error: error instanceof Error ? error.message : String(error),
           source: 'config', applies: 'restart', schema: undefined, value: undefined,
           base: undefined, user: undefined, secrets: [], revision: 0,
         })

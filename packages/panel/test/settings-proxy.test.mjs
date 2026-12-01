@@ -7,6 +7,8 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { CATALOG } from '../lib/catalog.js'
+import { PANEL_PAGES } from '../lib/config.js'
 import { createSettingsProxy } from '../lib/describe.js'
 import { fakeCtx, fixtureOf, makeEditor, makeSettings, realConfig, realSpecs, secretConfig } from './helpers.mjs'
 
@@ -42,6 +44,27 @@ test('describe reads every non-volatile namespace from the live Loader entry', a
     assert.ok(view.title.zh && view.title.en, `${spec.id} title labels`)
   }
   assert.equal(byNs.get('agent-software-panel').available, false)
+})
+
+test('every described namespace carries the catalogue page (PANEL-9)', async () => {
+  // The client routes a namespace's "go to page" button from the server-sent
+  // `page`, so the catalogue stays the single source of truth: adding a package
+  // to `catalog.js` must be enough, with no second table in `client.js`.
+  const specs = await realSpecs()
+  const { editor } = makeEditor(specs.filter(spec => spec.id !== 'agent-software-panel'))
+  const { proxy } = proxyFixture({ services: { configEditor: editor } })
+  const description = proxy.describe()
+  const expected = new Map(CATALOG.map(row => [row.entryId, row.page]))
+  for (const view of description.namespaces) {
+    assert.equal(typeof view.page, 'string', `${view.ns}: no page`)
+    assert.notEqual(view.page, '', `${view.ns}: empty page`)
+    assert.equal(view.page, expected.get(view.ns), `${view.ns}: page drifted from the catalogue`)
+  }
+  // A page id the client knows how to render.
+  const known = new Set(PANEL_PAGES.map(page => page.id))
+  for (const view of description.namespaces) {
+    assert.ok(known.has(view.page), `${view.ns}: unknown page ${view.page}`)
+  }
 })
 
 test('mutate writes through configEditor and bumps the revision', async () => {
