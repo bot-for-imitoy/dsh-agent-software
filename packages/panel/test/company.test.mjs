@@ -79,7 +79,14 @@ function company(overrides = {}) {
         { id: 'local', available: true, detail: '本机 /bin/sh' },
         { id: 'docker', available: false, detail: 'Docker 守护进程不可用' },
       ],
-      instances: [{ roleId: 'alice', backend: 'local', detail: '/tmp/roles/alice/computer', provisionedAt: '2026-03-02T10:00:00.000Z' }],
+      instances: [{
+        roleId: 'alice',
+        backend: 'local',
+        detail: '/tmp/roles/alice/computer',
+        provisionedAt: '2026-03-02T10:00:00.000Z',
+        // PANEL-5: the manager now reports what the backend says right now.
+        live: { state: 'live', ready: true, detail: '本地目录 /tmp/roles/alice/computer（bwrap 沙箱）' },
+      }],
     }),
   }
   const notes = {
@@ -185,9 +192,9 @@ test('activity merges shift, hire, task, message and journal records newest firs
   assert.equal(message.detail, 'Bob')
 })
 
-test('snapshot exposes the company block and derived counts', () => {
+test('snapshot exposes the company block and derived counts', async () => {
   const { ctx } = company()
-  const snapshot = createSnapshot(ctx, { getConfig: () => ({}) }).snapshot()
+  const snapshot = await createSnapshot(ctx, { getConfig: () => ({}) }).snapshot()
   assert.ok(snapshot.company)
   assert.equal(snapshot.company.employees.length, 2)
   assert.equal(snapshot.counts.employees, 2)

@@ -465,7 +465,7 @@ describe('panel', () => {
     const data = store()
     const { manager } = createManager(data)
     await manager.provision('role-a')
-    const panel = manager.panel()
+    const panel = await manager.panel()
     assert.equal(panel.ok, true)
     assert.deepEqual(panel.backends.map(backend => backend.id), ['local'])
     assert.equal(panel.instances.length, 1)
@@ -473,9 +473,9 @@ describe('panel', () => {
     assert.deepEqual(panel.priority, ['local'])
   })
 
-  it('degrades to ok:false with E_NO_STORE but still lists backends', () => {
+  it('degrades to ok:false with E_NO_STORE but still lists backends', async () => {
     const manager = createComputerManager({ getStore: () => undefined, getSettings: () => ({}) })
-    const panel = manager.panel()
+    const panel = await manager.panel()
     assert.equal(panel.ok, false)
     assert.equal(panel.code, CODES.NO_STORE)
     assert.equal(panel.backends.length, 1)

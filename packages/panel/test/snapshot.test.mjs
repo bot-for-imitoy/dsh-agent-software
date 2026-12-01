@@ -66,10 +66,10 @@ function company(overrides = {}) {
   return { ctx: fakeCtx(services), services }
 }
 
-test('snapshot aggregates all fifteen services and counts', () => {
+test('snapshot aggregates all fifteen services and counts', async () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['tools'], devMode: true }) })
-  const snapshot = reader.snapshot()
+  const snapshot = await reader.snapshot()
   assert.equal(snapshot.services.length, 15)
   assert.ok(snapshot.services.every(row => row.ok === true))
   assert.equal(snapshot.roleId, 'alice', 'first role is the default scope')
@@ -89,28 +89,28 @@ test('snapshot aggregates all fifteen services and counts', () => {
   assert.deepEqual(snapshot.roleIds, ['alice', 'bob'])
 })
 
-test('every service row carries its page and bilingual label', () => {
+test('every service row carries its page and bilingual label', async () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({}) })
-  for (const row of reader.snapshot().services) {
+  for (const row of (await reader.snapshot()).services) {
     assert.ok(row.entryId && row.service && row.page)
     assert.ok(row.zh && row.en)
   }
 })
 
-test('an explicit roleId scopes role-taking services', () => {
+test('an explicit roleId scopes role-taking services', async () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({}) })
-  const snapshot = reader.snapshot('bob')
+  const snapshot = await reader.snapshot('bob')
   assert.equal(snapshot.roleId, 'bob')
   const todo = snapshot.services.find(row => row.service === 'agentSoftwareTodo')
   assert.equal(todo.value.items[0].id, 'bob-1')
 })
 
-test('missing and throwing services become labelled error rows', () => {
+test('missing and throwing services become labelled error rows', async () => {
   const { ctx } = company({ companyClock: undefined })
   const reader = createSnapshot(ctx, { getConfig: () => ({}) })
-  const snapshot = reader.snapshot()
+  const snapshot = await reader.snapshot()
   const clock = snapshot.services.find(row => row.service === 'companyClock')
   assert.equal(clock.present, false)
   assert.equal(clock.ok, false)
@@ -121,14 +121,14 @@ test('missing and throwing services become labelled error rows', () => {
   const throwing = createSnapshot(fakeCtx({
     agentSoftwareRoles: { panel: () => { throw Object.assign(new Error('boom'), { code: 'E_BOOM' }) } },
   }), { getConfig: () => ({}) })
-  const report = throwing.snapshot()
+  const report = await throwing.snapshot()
   const roles = report.services.find(row => row.service === 'agentSoftwareRoles')
   assert.equal(roles.ok, false)
   assert.equal(roles.error.code, 'E_BOOM')
 })
 
-test('hiddenPanels is normalized: unknown ids and settings are dropped', () => {
+test('hiddenPanels is normalized: unknown ids and settings are dropped', async () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['clock', 'settings', 'nope', 'clock'], devMode: false }) })
-  assert.deepEqual(reader.snapshot().panel.hiddenPanels, ['clock'])
+  assert.deepEqual((await reader.snapshot()).panel.hiddenPanels, ['clock'])
 })

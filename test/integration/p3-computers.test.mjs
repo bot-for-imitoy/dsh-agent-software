@@ -205,3 +205,48 @@ test('COMP-1: a real destroy failure keeps the record, and a retry removes it', 
   const status = await manager.status('p3-destroy')
   assert.equal(status.ready, false, JSON.stringify(status))
 })
+
+test('PANEL-5: a real stopped container reports live/not-ready, not "provisioned"', async t => {
+  // The audit's 3912 case: a Docker container had exited while the panel still
+  // showed "provisioned", because the panel derived state from backend
+  // availability. This drives the real daemon: provision, then stop the
+  // container out of band, and require the panel to notice.
+  if (!(await dockerAvailable())) return t.skip('docker 守护进程不可用，跳过真机检查')
+  const createDockerBackend = await dockerBackendFactory()
+  const computers = await load('agent-software-computers')
+  const { createComputerManager } = await import(
+    pathToFileURL(path.join(repo, 'packages', 'agent-software-computers', 'lib', 'manager.js')).href
+  )
+  const { execFileSync } = await import('node:child_process')
+  const { store, cleanup } = tempStore()
+  t.after(cleanup)
+  const live = computers.Config({})
+  const quiet = { info() {}, warn() {}, error() {} }
+  const manager = createComputerManager({ getStore: () => store, getSettings: () => live, logger: quiet })
+  manager.register(createDockerBackend({ getConfig: () => live, logger: quiet }))
+
+  await manager.provision('p5-real')
+  t.after(async () => {
+    try {
+      await manager.destroy('p5-real')
+    } catch {}
+  })
+
+  const running = await manager.panel()
+  const before = running.instances.find(instance => instance.roleId === 'p5-real')
+  assert.equal(before.live.state, 'live')
+  assert.equal(before.live.ready, true, JSON.stringify(before.live))
+
+  // Stop it behind the manager's back: this is what a crashed/OOM-killed
+  // container looks like from the record's point of view.
+  const name = 'agent-software-docker-p5-real'
+  execFileSync('docker', ['stop', name], { stdio: 'ignore' })
+
+  const stopped = await manager.panel()
+  const after = stopped.instances.find(instance => instance.roleId === 'p5-real')
+  assert.equal(after.live.state, 'live', 'the daemon answered, so this is not "recorded"')
+  assert.equal(after.live.ready, false, `a stopped container must not look ready: ${JSON.stringify(after.live)}`)
+  // And the record is untouched — the panel never writes back.
+  const doc = JSON.parse(store.files.get('computers.json'))
+  assert.equal(doc.instances['p5-real'].backend, 'docker')
+})

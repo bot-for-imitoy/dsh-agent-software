@@ -68,7 +68,10 @@ function normalizeBackend(spec) {
     detail: typeof spec.detail === 'string' ? spec.detail : '',
     provision: typeof spec.provision === 'function' ? spec.provision : async () => ({ detail: spec.detail ?? '' }),
     exec: spec.exec,
-    status: typeof spec.status === 'function' ? spec.status : async () => ({ ready: true, detail: spec.detail ?? '' }),
+    // A backend without `status()` must not answer "ready: true" — that would
+    // turn a missing capability into a false health claim, which is exactly the
+    // PANEL-5 failure mode. `liveStateOf` reports these as `recorded` instead.
+    status: typeof spec.status === 'function' ? spec.status : undefined,
     destroy: typeof spec.destroy === 'function' ? spec.destroy : async () => {},
     ...(typeof spec.start === 'function' ? { start: spec.start } : {}),
     ...(typeof spec.stop === 'function' ? { stop: spec.stop } : {}),
@@ -341,6 +344,51 @@ export function createComputerManager(options) {
     const instance = readInstances(store)[roleId]
     if (instance !== undefined) return instance
     return await service.provision(roleId)
+  }
+
+  /** How long one instance's live probe may take before it is reported stale. */
+  const LIVE_PROBE_TIMEOUT_MS = 2_000
+
+  /**
+   * Ask one backend what it thinks of an instance right now.
+   *
+   * Read-only by construction: it calls `status()` and never `provision()`, so
+   * a probe cannot resurrect an instance or rewrite `computers.json` (the
+   * PANEL-5 trap — optimistically writing back would create the very staleness
+   * it is meant to remove).
+   *
+   * @param {any} backend backend
+   * @param {object} ctx backend context
+   * @param {string} backendId backend id, for the degraded answer
+   * @returns {Promise<{ state: 'live'|'recorded'|'stale', ready?: boolean, detail?: string, code?: string }>} live state
+   */
+  async function liveStateOf(backend, ctx, backendId) {
+    if (backend === undefined || typeof backend.status !== 'function') {
+      return { state: 'recorded', code: 'E_NO_STATUS', detail: `后端 ${backendId} 没有 status()` }
+    }
+    let timer
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve({ state: 'recorded', code: 'E_TIMEOUT', detail: `后端 ${backendId} 的 status() 超时（${LIVE_PROBE_TIMEOUT_MS}ms）` }), LIVE_PROBE_TIMEOUT_MS)
+      timer.unref?.()
+    })
+    try {
+      const probe = Promise.resolve(backend.status(ctx)).then(
+        result => ({
+          state: 'live',
+          ready: result?.ready === true,
+          detail: String(result?.detail ?? ''),
+          ...(result?.unsandboxed === true ? { unsandboxed: true } : {}),
+        }),
+        error => ({
+          state: 'stale',
+          code: error?.code ?? CODES.BACKEND_UNAVAILABLE,
+          detail: messageOf(error),
+        }),
+      )
+      return await Promise.race([probe, timeout])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   const service = {
@@ -670,26 +718,44 @@ export function createComputerManager(options) {
     /**
      * Panel snapshot: backend availability plus every instance record.
      *
-     * @returns {{ ok: boolean, backends: object[], priority: string[], instances: object[], warning?: string }} snapshot
+     * PANEL-5: each instance also carries a `live` block describing what the
+     * backend reports *right now*, next to the record's own claim. The audit's
+     * 3912 case was a Docker container that had exited while the panel still
+     * said "provisioned", because the panel derived state from backend
+     * availability rather than from the instance. This block is **read-only**:
+     * `status()` never writes `computers.json`, and neither does this.
+     *
+     * A backend that answers slowly must not stall the panel, so `live` is
+     * resolved with a short timeout and reported as `recorded` on timeout.
+     *
+     * @returns {Promise<{ ok: boolean, backends: object[], priority: string[], instances: object[], warning?: string }>} snapshot
      */
-    panel() {
+    async panel() {
       const priority = Array.isArray(settings().backendPriority) ? [...settings().backendPriority] : []
       const base = { backends: service.backends(), priority }
       const store = getStore?.()
       if (store === undefined || store === null || typeof store.readJson !== 'function') {
         return { ok: false, code: CODES.NO_STORE, error: 'agentSoftwareStore 不可用', ...base, instances: [] }
       }
+      let records
       try {
-        const instances = Object.entries(readInstances(store)).map(([roleId, record]) => ({
-          roleId,
-          backend: String(record?.backend ?? ''),
-          detail: String(record?.detail ?? ''),
-          provisionedAt: record?.provisionedAt ?? null,
-        }))
-        return { ok: true, ...base, instances }
+        records = Object.entries(readInstances(store))
       } catch (error) {
         return { ok: false, code: CODES.STORE, error: messageOf(error), ...base, instances: [] }
       }
+      const instances = await Promise.all(records.map(async ([roleId, record]) => {
+        const backendId = String(record?.backend ?? '')
+        const backend = registry.get(backendId) ?? local
+        const ctx = { roleId, dir: store.path('roles', roleId, 'computer'), store }
+        return {
+          roleId,
+          backend: backendId,
+          detail: String(record?.detail ?? ''),
+          provisionedAt: record?.provisionedAt ?? null,
+          live: await liveStateOf(backend, ctx, backendId),
+        }
+      }))
+      return { ok: true, ...base, instances }
     },
   }
 

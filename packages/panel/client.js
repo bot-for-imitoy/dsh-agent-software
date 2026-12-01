@@ -190,9 +190,12 @@ window.__ModuleLoader__.load({
         lastProbe: '最近探测',
         installed: '已安装',
         notInstalledShort: '未安装',
-        provisioned: '已创建',
+        provisioned: '运行中',
         degraded: '后端不可用',
         notCreated: '未创建',
+        stopped: '已停止',
+        recorded: '记录值（未核实）',
+        stale: '状态异常',
         modeHost: '本机',
         modeContainer: '容器',
         modeVm: '虚拟机',
@@ -379,9 +382,12 @@ window.__ModuleLoader__.load({
         lastProbe: 'Last probe',
         installed: 'Installed',
         notInstalledShort: 'Not installed',
-        provisioned: 'Provisioned',
+        provisioned: 'Running',
         degraded: 'Backend unavailable',
         notCreated: 'Not created',
+        stopped: 'Stopped',
+        recorded: 'Recorded (unverified)',
+        stale: 'Stale',
         modeHost: 'Host',
         modeContainer: 'Container',
         modeVm: 'VM',
@@ -1745,6 +1751,9 @@ window.__ModuleLoader__.load({
      */
     function computerStatusText(t, status) {
       if (status === 'provisioned') return t.provisioned
+      if (status === 'stopped') return t.stopped
+      if (status === 'recorded') return t.recorded
+      if (status === 'stale') return t.stale
       if (status === 'degraded') return t.degraded
       return t.notCreated
     }

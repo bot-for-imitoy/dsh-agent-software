@@ -45,10 +45,10 @@ function scopedCtx() {
   return fakeCtx(services)
 }
 
-test('snapshot(roleId) scopes the role-taking services and nothing else', () => {
+test('snapshot(roleId) scopes the role-taking services and nothing else', async () => {
   const reader = createSnapshot(scopedCtx(), { getConfig: () => ({}) })
-  const alice = reader.snapshot('alice')
-  const bob = reader.snapshot('bob')
+  const alice = await reader.snapshot('alice')
+  const bob = await reader.snapshot('bob')
 
   assert.equal(alice.roleId, 'alice')
   assert.equal(bob.roleId, 'bob')
@@ -72,17 +72,17 @@ test('snapshot(roleId) scopes the role-taking services and nothing else', () => 
   }
 })
 
-test('a null roleId still resolves to a concrete role, so the payload is never half-scoped', () => {
+test('a null roleId still resolves to a concrete role, so the payload is never half-scoped', async () => {
   const reader = createSnapshot(scopedCtx(), { getConfig: () => ({}) })
-  const fallback = reader.snapshot(null)
+  const fallback = await reader.snapshot(null)
   assert.equal(fallback.roleId, 'alice', 'the Host picks the first role')
   const todo = fallback.services.find(row => row.service === 'agentSoftwareTodo')
   assert.equal(todo.value.scopedTo, 'alice', 'the fallback role is used, not null')
 })
 
-test('an unknown roleId is passed through verbatim rather than silently replaced', () => {
+test('an unknown roleId is passed through verbatim rather than silently replaced', async () => {
   const reader = createSnapshot(scopedCtx(), { getConfig: () => ({}) })
-  const snapshot = reader.snapshot('ghost')
+  const snapshot = await reader.snapshot('ghost')
   assert.equal(snapshot.roleId, 'ghost')
   const todo = snapshot.services.find(row => row.service === 'agentSoftwareTodo')
   assert.equal(todo.value.scopedTo, 'ghost')

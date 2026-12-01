@@ -291,3 +291,118 @@ podman，此时才有鉴别力。
 - **PC-1** 只做了文档与默认值收敛（COMP-6 把默认从 local 挪到 docker）；
   策略绕过本身是启发式 guardrail 的固有属性，真正的隔离在容器后端。
 - 测试数字：683 → 696。
+
+---
+
+# P3-1 面板打磨（2026-12-01）
+
+按副决策分期，七步顺序不可乱（后一步依赖前一步的数据结构）。基线 696。
+
+| 提交 | 项 | 改动 |
+| --- | --- | --- |
+| `6903e3d` | PANEL-9 | catalog 的 `page` 随 `describe` 下发 |
+| `19a188a` | PANEL-3 | ToolsPage 改为 catalog 数据驱动 |
+| `2998239` | PANEL-4 | 角色选择器真正传 `snapshot(roleId)` |
+| 本次 | PANEL-5 | 电脑实例逐实例三态状态 |
+
+## 1. PANEL-9 — catalog 下发 page
+
+客户端 `pageOfNamespace()` 硬编码"哪个 namespace 属于哪一页"，与 `catalog.js`
+是两份真源。改为 `describe()` 的每条 view 带 `page: row.page`，客户端优先读
+服务端值，硬编码降级为兜底。
+
+**坑**：`describe()` 有**四个**返回分支（`configView` 两个降级 + `settingsView`
++ 主循环的 `not-loaded` / `describe-failed`）。只改前两个会让未加载的 namespace
+没有页面可跳——反向验证第一次就撞在这里（`agent-software-panel: no page`）。
+
+反向验证（去掉 describe 的 `page`）：
+```
+✖ every described namespace carries the catalogue page (PANEL-9)
+  AssertionError: agent-software-core: no page
+ℹ tests 12 / pass 11 / fail 1
+```
+恢复：`ℹ tests 697 / pass 697 / fail 0`
+
+## 2. PANEL-3 — ToolsPage 数据驱动
+
+ToolsPage 原来手写五个包。改为纯函数 `rowsForPage(snapshot, page)` 从
+`snapshot.services` 按 `page` 过滤，保持 catalog 顺序。
+
+反向验证（`rowsForPage` 改回硬编码五个包）：
+```
+✖ the tools page lists exactly the catalogue rows whose page is tools
+✖ a synthetic catalogue entry appears on the page and disappears when removed
+✖ a row on another page is not rendered on the tools page
+✖ rowsForPage tolerates a missing or malformed snapshot
+ℹ tests 4 / pass 0 / fail 4
+```
+恢复：`ℹ tests 701 / pass 701 / fail 0`
+
+**测试基建发现**：`createSnapshot()` 遍历模块级 `SNAPSHOT_TARGETS`，合成行没法
+通过它注入。客户端只读 `snapshot.services`，所以测试直接构造该字段——更简单，
+也更聚焦客户端逻辑。
+
+## 3. PANEL-4 — 角色选择器
+
+Host 的 `snapshot(roleId)` 一直支持按角色取数，但客户端恒发 `null`，所以切角色
+数据不变；选择器本身也不存在（客户端从不读 `roleIds`）。改为 `roleId` 状态 +
+`call('snapshot', roleId)` + 依赖里加 `roleId`。
+
+反向验证（改回 `null`、去掉依赖）：
+```
+✖ the client sends the selected role with every snapshot call
+  AssertionError: the snapshot call must forward roleId
+ℹ tests 4 / pass 3 / fail 1
+```
+恢复：`ℹ tests 705 / pass 705 / fail 0`
+
+测试分两侧：服务端断言 `snapshot(roleId)` 只作用于 `takesRole` 服务、`null`
+仍解析成具体角色、未知 roleId 原样透传；客户端断言调用点转发 `roleId` 且无残留
+`null`。组件树需要真实渲染器，而回归就是一个实参 bug，断言调用点正好命中。
+
+## 4. PANEL-5 — 逐实例三态
+
+**根因**：`company.js` 里
+
+```js
+status: backend === undefined ? 'unknown'
+      : backend.available === true ? 'provisioned' : 'degraded'
+```
+
+实例状态是按**后端可用性**推导的，不是实例本身。3912 现场：docker 容器已
+Exited，面板仍显示 provisioned。
+
+**修复**：`manager.panel()` 改为 async，逐实例调 `status()`（**只读，绝不写回**
+`computers.json`——写回会制造它本该消除的那种陈旧），带 2s 超时。三态：
+
+- `live`：后端刚回答过（`ready` true/false → `provisioned`/`stopped`）
+- `recorded`：问不到（没有 `status()`、超时）——**不猜**
+- `stale`：后端回答但抛错，记录与现实不一致
+
+`snapshot()` 随之变 async（只在服务真的返回 Promise 时才 await，其余保持同步）。
+
+**顺手发现并修掉的真 bug**：`normalizeBackend()` 给没有 `status()` 的后端塞了
+`async () => ({ ready: true })`——**缺失的能力被伪装成"运行中"**，正是 PANEL-5
+的失败模式。改为 `undefined`，由 `liveStateOf` 报 `recorded`。
+
+反向验证（三态改回按后端可用性推导）：
+```
+✖ a running instance is live/provisioned even when its backend looks unavailable
+✖ an exited container is live/stopped, not provisioned
+✖ a backend that cannot answer reports recorded, never a guess
+✖ a status() that throws reports stale
+ℹ tests 14 / pass 10 / fail 4
+```
+恢复：`ℹ tests 714 / pass 714 / fail 0`
+
+**真机验证**（`test/integration/p3-computers.test.mjs`）：真 docker 起容器 →
+`docker stop` → 断言 `live.state==='live' && live.ready===false`，且
+`computers.json` 未被改写。实测输出：
+
+```
+provisioned: {"state":"live","ready":true,"detail":"Docker 容器 ...（running，...）"}
+--- after docker stop ---
+stopped: {"state":"live","ready":false,"detail":"Docker 容器 ...（exited）"}
+```
+
+另有两条只读断言：`panel()` 与 `status()` 都不改写 `computers.json`。

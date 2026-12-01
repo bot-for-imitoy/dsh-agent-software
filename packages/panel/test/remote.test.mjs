@@ -111,7 +111,7 @@ test('apply provides the service and its typert binding', async () => {
   assert.equal(service.typertRemote.namespace, 'agentSoftware')
   assert.equal(service.typertRemote.serviceKey, 'agentSoftwarePanel')
 
-  const snapshot = service.snapshot(null)
+  const snapshot = await service.snapshot(null)
   assert.equal(snapshot.roleId, 'alice')
   assert.equal(snapshot.services.length, 15)
   assert.equal(snapshot.panel.devMode, false)

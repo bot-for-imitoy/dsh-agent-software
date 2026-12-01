@@ -333,12 +333,36 @@ export function createCompanyReader(ctx) {
       const roleId = text(instance?.roleId)
       const backendId = text(instance?.backend)
       const backend = backendById.get(backendId)
+      const live = instance?.live !== null && typeof instance?.live === 'object' ? instance.live : {}
+      // PANEL-5: the instance's state comes from the instance, not from whether
+      // its backend happens to be available. The audit's 3912 case was a Docker
+      // container that had exited while the panel still said "provisioned".
+      //
+      //   live     — the backend answered just now (ready true/false)
+      //   recorded — the backend could not be asked (no status(), timeout)
+      //   stale    — the backend answered with an error, so the record and
+      //              reality disagree
+      const liveState = text(live.state)
+      const state = liveState === 'live' || liveState === 'stale' ? liveState : 'recorded'
+      const ready = live.ready === true
+      let status
+      if (state === 'stale') status = 'stale'
+      else if (state === 'live') status = ready ? 'provisioned' : 'stopped'
+      // No live answer: fall back to the record, but say so instead of
+      // pretending the backend's availability is the instance's state.
+      else status = 'recorded'
       return {
         roleId,
         roleName: roleName.get(roleId) ?? roleId,
         backend: backendId,
         mode: modeOf(backendId),
-        status: backend === undefined ? 'unknown' : backend.available === true ? 'provisioned' : 'degraded',
+        status,
+        state,
+        ready: state === 'live' ? ready : null,
+        liveDetail: text(live.detail),
+        code: text(live.code) || null,
+        // `degraded` keeps its old meaning: the backend itself is unavailable.
+        degraded: backend === undefined || backend.available !== true,
         detail: text(instance?.detail),
         provisionedAt: text(instance?.provisionedAt) || null,
       }

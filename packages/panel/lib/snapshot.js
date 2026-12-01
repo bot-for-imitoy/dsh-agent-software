@@ -62,7 +62,7 @@ export function createSnapshot(ctx, options) {
    * @param {string|null} roleId chosen role
    * @returns {object} service row with `present`, `ok`, and `value` or `error`
    */
-  function callRow(row, roleId) {
+  async function callRow(row, roleId) {
     const base = {
       entryId: row.entryId,
       service: row.service,
@@ -98,6 +98,21 @@ export function createSnapshot(ctx, options) {
     }
     try {
       const value = row.takesRole ? method.call(service, roleId ?? undefined) : method.call(service)
+      // PANEL-5: `computerManager.panel()` became async so it can report each
+      // instance's live state. Everything else is still synchronous, so the
+      // result is only awaited when the service actually returns a promise.
+      if (value !== null && typeof value?.then === 'function') {
+        return await Promise.resolve(value).then(
+          resolved => ({ ...base, present: true, ok: true, value: resolved ?? null }),
+          error => ({
+            ...base,
+            present: true,
+            ok: false,
+            value: null,
+            error: { code: error?.code ?? 'E_PANEL', message: messageOf(error) },
+          }),
+        )
+      }
       return { ...base, present: true, ok: true, value: value ?? null }
     } catch (error) {
       return {
@@ -131,10 +146,13 @@ export function createSnapshot(ctx, options) {
   /**
    * Build one aggregate snapshot.
    *
+   * Asynchronous because `computerManager.panel()` is (PANEL-5): it probes each
+   * instance's live state. Every other service stays synchronous.
+   *
    * @param {string|null} [roleId] role scope for todo/note/time panels
-   * @returns {object} aggregate snapshot
+   * @returns {Promise<object>} aggregate snapshot
    */
-  function snapshot(roleId = null) {
+  async function snapshot(roleId = null) {
     const generatedAt = new Date().toISOString()
     const rolesRead = readRoles()
     const roleRows = readRoleRows(rolesRead.service, rolesRead.roles)
@@ -142,7 +160,7 @@ export function createSnapshot(ctx, options) {
     const chosen = typeof roleId === 'string' && roleId !== ''
       ? roleId
       : (roleIds[0] ?? null)
-    const services = SNAPSHOT_TARGETS.map(row => callRow(row, chosen))
+    const services = await Promise.all(SNAPSHOT_TARGETS.map(row => callRow(row, chosen)))
     const byService = new Map(services.map(row => [row.service, row]))
     const valueOf = service => (byService.get(service)?.ok === true ? byService.get(service).value : null)
     const config = readPanelConfig(getConfig())
