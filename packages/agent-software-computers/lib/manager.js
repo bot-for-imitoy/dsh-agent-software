@@ -504,8 +504,16 @@ export function createComputerManager(options) {
     /**
      * Drop the instance record. `local` deliberately keeps the role's files.
      *
+     * The record is dropped **only after** the backend confirms the instance is
+     * gone (COMP-1). A `finally` used to delete it even when `destroy` threw,
+     * which orphaned a live container behind a record that no longer existed —
+     * the next `provision` then built a second one and the first leaked
+     * silently. A failed destroy now propagates and the record stays, so
+     * `status` still shows the instance and a retry can finish the job.
+     *
      * @param {string} roleId role id
      * @returns {Promise<void>} resolves when the record is gone
+     * @throws {ComputerError} when the backend refuses to destroy
      */
     async destroy(roleId) {
       const store = storeOrThrow()
@@ -514,11 +522,8 @@ export function createComputerManager(options) {
       if (instance === undefined) return
       const backend = registry.get(instance.backend) ?? local
       const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
-      try {
-        await backend.destroy(ctx)
-      } finally {
-        writeInstance(store, id, null)
-      }
+      await backend.destroy(ctx)
+      writeInstance(store, id, null)
     },
 
     /**

@@ -282,6 +282,44 @@ describe('status / destroy', () => {
     await manager.destroy('role-z')
   })
 
+  it('a failed destroy keeps the record so the instance is not orphaned', async () => {
+    // COMP-1 regression: `destroy` used to drop the record in a `finally`, so a
+    // backend that refused left a live container behind a record that no longer
+    // existed. The next `provision` then built a second one and the first
+    // leaked with no way to find it. The record must survive the failure and
+    // disappear only once the backend confirms.
+    const data = store()
+    const { manager } = createManager(data)
+    let fail = true
+    let attempts = 0
+    manager.register({
+      id: 'stubborn',
+      async provision() {
+        return { detail: 'fake container' }
+      },
+      async exec() {
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      async destroy() {
+        attempts += 1
+        if (fail) throw new Error('docker daemon busy')
+      },
+    })
+    await manager.provision('role-a', { backend: 'stubborn' })
+
+    await assert.rejects(manager.destroy('role-a'), /docker daemon busy/)
+    const afterFailure = JSON.parse(data.files.get('computers.json'))
+    assert.equal(attempts, 1)
+    assert.notEqual(afterFailure.instances['role-a'], undefined, 'record must survive a failed destroy')
+    assert.equal(afterFailure.instances['role-a'].backend, 'stubborn')
+
+    fail = false
+    await manager.destroy('role-a')
+    const afterRetry = JSON.parse(data.files.get('computers.json'))
+    assert.equal(attempts, 2)
+    assert.equal(afterRetry.instances['role-a'], undefined, 'record must go once destroy succeeds')
+  })
+
   it('surfaces a broken computers.json as E_STORE', async () => {
     const data = store()
     data.readJson = () => {
