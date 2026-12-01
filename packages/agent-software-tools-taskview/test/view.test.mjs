@@ -2,6 +2,8 @@
  * view.test.mjs — normal, filter, error, degraded, and read-only paths.
  */
 import assert from 'node:assert/strict'
+import { rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
 import { companyOverview, companyRoster, companyTasks, companyTodos } from '../lib/view.js'
 import { createFakeRoles, createFakeStore, environment, seedRole } from './helpers.mjs'
@@ -248,5 +250,32 @@ describe('read-only and degradation', () => {
     const tasks = await companyTasks({}, env)
     assert.equal(tasks.ok, true)
     assert.equal(tasks.total, 0)
+  })
+})
+
+describe('episode filtering (R3-1)', () => {
+  it('shows current-episode tasks and hides legacy/stale ones', async t => {
+    const env = fixture(t)
+    const store = env.ctx.get('agentSoftwareStore')
+    writeFileSync(path.join(store.root, 'episode.json'), JSON.stringify({ id: 'ep-2', startedAt: '2026-12-02T00:00:00.000Z', startedDayIndex: 2 }))
+    writeFileSync(path.join(store.root, 'roles/ada/tasks.json'), JSON.stringify([
+      { id: 'old-1', title: '上一单', status: 'done', episode: 'ep-1', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' },
+      { id: 'new-1', title: '本单', status: 'in_progress', episode: 'ep-2', createdAt: '2026-12-02T00:00:00.000Z', updatedAt: '2026-12-02T00:00:00.000Z' },
+      { id: 'legacy', title: '无 episode 的历史任务', status: 'done', createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' },
+    ]))
+    const result = await companyTasks({}, env)
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.deepEqual(result.tasks.map(row => row.id), ['new-1'])
+    assert.equal(result.byStatus.in_progress, 1)
+    assert.equal(result.byStatus.done, 0, 'archived/legacy tasks must not be counted')
+  })
+
+  it('keeps showing everything when the company has no episode yet', async t => {
+    const env = fixture(t)
+    const store = env.ctx.get('agentSoftwareStore')
+    rmSync(path.join(store.root, 'episode.json'), { force: true })
+    const result = await companyTasks({}, env)
+    assert.equal(result.ok, true)
+    assert.equal(result.total, 2, 'legacy companies without episode.json are unaffected')
   })
 })

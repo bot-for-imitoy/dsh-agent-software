@@ -81,6 +81,7 @@ export const TASK_STATUSES = Object.freeze(['in_progress', 'done', 'stale', 'fai
  */
 export function normalizeTaskStatus(status) {
   const value = String(status ?? '').trim()
+  if (value === 'in_progress') return 'in_progress'
   if (value === 'queued' || value === 'working') return 'in_progress'
   if (value === 'stale' || value === 'done' || value === 'failed' || value === 'cancelled') return value
   return 'unknown'
@@ -357,6 +358,10 @@ export function readTasks(store, roleId) {
       title: typeof task.title === 'string' ? task.title : '',
       body: typeof task.body === 'string' ? task.body : '',
       status: typeof task.status === 'string' ? task.status : 'unknown',
+      // `episode` must survive this whitelist: the board filters by it, and
+      // dropping it here made every current-episode task invisible (caught by
+      // the cross-shift run: company_tasks reported 0 while tasks.json had 1).
+      episode: typeof task.episode === 'string' ? task.episode : null,
       createdAt: typeof task.createdAt === 'string' ? task.createdAt : null,
       updatedAt: typeof task.updatedAt === 'string' ? task.updatedAt : null,
       error: typeof task.error === 'string' ? task.error : null,
