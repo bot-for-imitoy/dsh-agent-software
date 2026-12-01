@@ -154,14 +154,36 @@ test('company state starts from defaults and patchCompanyState shallow-merges', 
     assert.equal(initial.language, 'zh-CN')
     assert.equal(typeof initial.createdAt, 'string')
 
-    const patched = store.patchCompanyState({ name: 'NewCo', dayIndex: 3 })
+    const patched = store.patchCompanyState({ name: 'NewCo' })
     assert.equal(patched.name, 'NewCo')
-    assert.equal(patched.dayIndex, 3)
     assert.equal(patched.currency, 'USD')
     assert.equal(typeof patched.updatedAt, 'string')
     assert.deepEqual(store.readJson('company.json').name, 'NewCo')
     assert.throws(() => store.patchCompanyState(null), error => error.code === 'E_IO')
     assert.equal(existsSync(path.join(dir, 'company.json')), true)
+  } finally {
+    cleanup()
+  }
+})
+
+test('the virtual day comes from clock.json, never from company.json', () => {
+  const { store, dir, cleanup } = fixture()
+  try {
+    const initial = store.companyState()
+    assert.equal(initial.day, null, 'no clock yet → unknown day, not 0')
+    assert.equal(initial.dayDate, null)
+    assert.equal(initial.ageDays, null)
+    assert.equal('dayIndex' in initial, false, 'the duplicate counter must not come back')
+
+    store.writeJson('clock.json', { version: 1, date: '2026-12-02', time: '08:00', dayIndex: 2 })
+    const withClock = store.companyState()
+    assert.equal(withClock.day, 2)
+    assert.equal(withClock.dayDate, '2026-12-02')
+    assert.equal(typeof withClock.ageDays, 'number')
+
+    // A stale legacy counter in company.json must not win over the clock.
+    store.writeJson('company.json', { ...store.readJson('company.json'), dayIndex: 0 })
+    assert.equal(store.companyState().day, 2)
   } finally {
     cleanup()
   }

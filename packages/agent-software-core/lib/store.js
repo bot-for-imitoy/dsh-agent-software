@@ -27,12 +27,44 @@ export const ROLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 /** Directories `ensureLayout()` creates under the root. */
 export const LAYOUT_DIRECTORIES = ['roles', 'journals', 'events']
 
-/** Default company state written on first use. */
+/**
+ * Default company state written on first use.
+ *
+ * There is deliberately **no** `dayIndex` here: the virtual day is owned by
+ * `clock.json` and `companyState()` derives it on every read. The first trial
+ * kept a second counter in `company.json` and it promptly drifted (company said
+ * day 0 while the clock was on day 2), so the duplicate field is gone rather
+ * than merely kept in sync.
+ */
 export const DEFAULT_COMPANY_STATE = {
   name: 'AgentSoftware',
   currency: 'USD',
-  dayIndex: 0,
   notes: [],
+}
+
+/**
+ * Derive the virtual calendar fields from `clock.json`.
+ *
+ * `clock.json` is the single source of truth for the virtual day. When the clock
+ * has never run (no file yet) the derived day is `null` and callers must show a
+ * placeholder instead of inventing "day 0".
+ *
+ * @param {{ createdAt?: unknown }} company merged company state
+ * @returns {{ day: number | null, dayDate: string | null, ageDays: number | null }} derived fields
+ */
+export function deriveCalendar(company, clockDoc) {
+  const day = Number.isInteger(clockDoc?.dayIndex) ? clockDoc.dayIndex : null
+  const dayDate = typeof clockDoc?.date === 'string' && clockDoc.date !== '' ? clockDoc.date : null
+  const createdAt = typeof company?.createdAt === 'string' ? company.createdAt : null
+  let ageDays = null
+  if (createdAt !== null && dayDate !== null) {
+    const started = Date.parse(createdAt.slice(0, 10))
+    const today = Date.parse(dayDate)
+    if (Number.isFinite(started) && Number.isFinite(today)) {
+      ageDays = Math.max(0, Math.round((today - started) / 86_400_000))
+    }
+  }
+  return { day, dayDate, ageDays }
 }
 
 /**
@@ -460,7 +492,17 @@ export function createStore(options) {
     companyState() {
       const stored = service.readJson('company.json', {})
       const base = { ...DEFAULT_COMPANY_STATE, language, createdAt: null }
-      return { ...base, ...(stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}) }
+      const merged = { ...base, ...(stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}) }
+      // A legacy company.json may still carry the duplicate counter; ignore it
+      // instead of letting it win over the clock.
+      delete merged.dayIndex
+      let clockDoc = null
+      try {
+        clockDoc = service.readJson('clock.json', null)
+      } catch {
+        clockDoc = null
+      }
+      return { ...merged, ...deriveCalendar(merged, clockDoc) }
     },
 
     /**

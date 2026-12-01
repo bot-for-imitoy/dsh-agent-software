@@ -276,7 +276,8 @@
         "dailyBudgetUsd": 0,
         "contextSummaryChars": 800,
         "hireTimeoutMs": 60000,
-        "autoDailyWrap": true
+        "autoDailyWrap": true,
+        "staleAfterHours": 2
       }
     },
     {

@@ -613,8 +613,46 @@ export function createCompanyReader(ctx) {
       ? employees.reduce((sum, employee) => sum + (Number.isFinite(employee.todos.total) ? employee.todos.total : 0), 0)
       : null
 
+    // Company identity and the virtual day come from their owners: the store
+    // (name) and `clock.json` (day, via `store.companyState()`), never from a
+    // duplicate counter. `tasks` is the explicit lifecycle view: `done` is only
+    // written by `complete_task`, and `stale` is reported separately so the UI
+    // can show a timeout differently from a delivery.
+    const rolesService = get('agentSoftwareRoles')
+    let tasks = { counts: { in_progress: 0, done: 0, stale: 0, failed: 0, total: 0 }, rows: [], delivered: 0, staleAfterHours: null }
+    try {
+      const view = typeof rolesService?.tasks === 'function' ? rolesService.tasks() : null
+      if (view !== null && typeof view === 'object') {
+        tasks = {
+          counts: view.counts ?? tasks.counts,
+          rows: Array.isArray(view.rows) ? view.rows : [],
+          delivered: Number.isFinite(view.delivered) ? view.delivered : (view.counts?.done ?? 0),
+          staleAfterHours: view.staleAfterHours ?? null,
+        }
+      }
+    } catch (error) {
+      errors.push({ source: 'tasks', message: error instanceof Error ? error.message : String(error) })
+    }
+    let identity = { name: 'AgentSoftware', day: null, dayDate: null, ageDays: null }
+    try {
+      const store = get('agentSoftwareStore')
+      const state = typeof store?.companyState === 'function' ? store.companyState() : null
+      if (state !== null && typeof state === 'object') {
+        identity = {
+          name: typeof state.name === 'string' ? state.name : 'AgentSoftware',
+          day: Number.isInteger(state.day) ? state.day : null,
+          dayDate: typeof state.dayDate === 'string' ? state.dayDate : null,
+          ageDays: Number.isInteger(state.ageDays) ? state.ageDays : null,
+        }
+      }
+    } catch (error) {
+      errors.push({ source: 'company', message: error instanceof Error ? error.message : String(error) })
+    }
+
     return {
       generatedAt,
+      ...identity,
+      tasks,
       employees,
       computers,
       notes: {
@@ -646,6 +684,10 @@ export function createCompanyReader(ctx) {
         todosTotal,
         activity: activity.length,
         latestActivityAt: activity.length > 0 ? activity[0].at : null,
+        tasksInProgress: tasks.counts.in_progress ?? 0,
+        tasksDone: tasks.counts.done ?? 0,
+        tasksStale: tasks.counts.stale ?? 0,
+        tasksDelivered: tasks.delivered,
       },
       errors,
     }

@@ -152,6 +152,12 @@ export const LABELS = {
         "en": "Automatic daily summary",
         "zhDescription": "下班时为每个在岗角色写期刊并压缩当天消息。",
         "enDescription": "On shift end, write a journal entry and compress the day's messages for every on-duty role."
+      },
+      "staleAfterHours": {
+        "zh": "任务超时小时数",
+        "en": "Stale after hours",
+        "zhDescription": "任务超过多少个虚拟小时没有 complete_task 收口就降级为 stale（不是 done）；0 关闭。",
+        "enDescription": "Virtual hours before an open task is reported stale (never done); 0 disables."
       }
     }
   },
