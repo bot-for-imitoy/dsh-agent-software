@@ -88,6 +88,7 @@ const OVERRIDES = {
     maxOutputBytes: ['输出上限', 'Output cap', 'stdout/stderr 各自的字节上限，超出截断。', 'Byte cap for stdout and stderr; longer output is truncated.'],
     maxCommandChars: ['命令长度上限', 'Command length cap', '单条命令的字符上限，超出直接拒绝。', 'Character cap for one command; longer commands are refused.'],
     allowFallback: ['允许降级', 'Allow fallback', '首选后端不可用时降级到 local。', 'Fall back to local when the preferred backend is unavailable.'],
+    local: ['本地沙箱', 'Local sandbox', 'local 后端的隔离设置：isolation（bwrap / none）、etc、network、envPassthrough。', 'Isolation for the local backend: isolation (bwrap / none), etc, network, envPassthrough.'],
   },
   'agent-software-tools-talk': {
     dedupeWindowMs: ['去重窗口', 'Dedupe window', '重复投递相同内容的去重窗口（毫秒），0 关闭。', 'Window for dropping identical duplicate messages in milliseconds; 0 disables.'],

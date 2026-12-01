@@ -188,6 +188,12 @@ export const LABELS = {
         "en": "Allow fallback",
         "zhDescription": "首选后端不可用时降级到 local。",
         "enDescription": "Fall back to local when the preferred backend is unavailable."
+      },
+      "local": {
+        "zh": "本地沙箱",
+        "en": "Local sandbox",
+        "zhDescription": "local 后端的隔离设置：isolation（bwrap / none）、etc、network、envPassthrough。",
+        "enDescription": "Isolation for the local backend: isolation (bwrap / none), etc, network, envPassthrough."
       }
     }
   },

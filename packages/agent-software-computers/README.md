@@ -50,7 +50,8 @@ computerManager.register({
 | 路径 | 内容 |
 | --- | --- |
 | `computers.json` | `{ instances: { [roleId]: { backend, detail, provisionedAt } } }` |
-| `roles/<roleId>/computer/` | local 后端的工作目录（`cwd` / `HOME`） |
+| `roles/<roleId>/computer/` | local 后端的工作目录（沙箱内挂载为 `/work` 并作为 `cwd`） |
+| `sandbox/<runid>/home/` | 单次执行的沙箱 `$HOME`（0700，跑完删除） |
 
 `computers.json` 只存「这台电脑是哪个后端、detail 是什么」；真正的状态由后端自己掌握（容器、VM 或目录）。
 
@@ -65,7 +66,8 @@ computerManager.register({
 
 ## local 后端
 
-- `/bin/sh -c <command>`，`cwd` 与 `HOME` 都是 `roles/<roleId>/computer`，环境只保留 `PATH`/`HOME`/`LANG`/`TERM=dumb`。
+- `/bin/sh -c <command>` 经 bubblewrap 沙箱执行：角色目录绑定到 `/work` 作为 `cwd`，`$HOME` 指向每次新建的 `sandbox/<runid>/home`（0700，跑完删除）；`--clearenv` 后只注入 `PATH`/`HOME`/`TMPDIR`/`LANG`/`TERM=dumb` 加 `local.envPassthrough`。`/usr`、`/bin`、`/lib`、`/etc` 只读，`/tmp` 为空 tmpfs，`/run` 空 tmpfs 且只读，`/var` 与宿主 `$HOME` 不挂载。
+- `local.isolation`（默认 `bwrap`）：`probeBwrap()` 失败时**不拒绝执行**，降级为裸跑（`unsandboxedReason:"bwrap-missing"`）并在每次执行时告警，带 bwrap stderr 原文、原因、处置建议与「该 uid 属 docker/lxd 组、等价 root」的风险提示；`none` 亦每次告警（`unsandboxedReason:"isolation-none"`）并在状态/结果里标 `unsandboxed:true`。降级从不静默。`local.etc`（默认 `tmpfs`，可回退 `bind`）、`local.network`、`local.envPassthrough` 均可切换。
 - 超时 `localTimeoutMs`（默认 30s）：`SIGKILL`，返回 `code:124, timedOut:true`，stderr 为空时补 `[timeout after Nms; signal=SIGKILL]`。
 - stdout/stderr 各自最多 `maxOutputBytes`（默认 64 KiB），超出截断并标 `truncated:true`；进程继续把管道读空，避免子进程被阻塞。
 - 命令长度上限 `maxCommandChars`（默认 4000），空命令直接 `E_BAD_ARGS`。
@@ -116,4 +118,4 @@ store 缺失时 local 在 `backends()` 里标为 `available:false`（detail 说�
 node --test packages/agent-software-computers/test/*.test.mjs
 ```
 
-36 项：后端注册/顺序/可用性、provision 与两种降级、exec（cwd/HOME/退出码/超时/截断/回退/每次调用上限）、status/destroy、copyIn/copyOut 与越界、start/stop/logs 生命周期、panel、坏 `computers.json`、缺 store。用 `mkdtemp` 临时数据根 + 真 `/bin/sh`，不启动 DSH、不联网、不跑容器。
+51 项：后端注册/顺序/可用性、provision 与两种降级、exec（cwd/HOME/退出码/超时/截断/回退/每次调用上限）、status/destroy、copyIn/copyOut 与越界、start/stop/logs 生命周期、panel、坏 `computers.json`、缺 store；`local-sandbox.test.mjs` 覆盖真 bwrap 沙箱（非 root uid、pid 视图、`/work`/`/tmp` 可写、系统路径与 docker.sock 不可写、环境白名单、`none` 告警、bwrap 探测失败降级、`/etc` tmpfs 收窄）。用 `mkdtemp` 临时数据根 + 真 `/bin/sh` 与真 bwrap，不启动 DSH、不联网、不跑容器。
