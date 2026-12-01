@@ -214,6 +214,7 @@ export function createRolesService(options) {
       sessionId: typeof state.sessionId === 'string' && state.sessionId !== '' ? state.sessionId : null,
       wakeCount: Number.isInteger(state.wakeCount) ? state.wakeCount : 0,
       lastWakeAt: typeof state.lastWakeAt === 'string' ? state.lastWakeAt : null,
+      idleSince: typeof state.idleSince === 'string' ? state.idleSince : null,
       currentTask: state.currentTask ?? null,
       stateUpdatedAt: typeof state.updatedAt === 'string' ? state.updatedAt : null,
     }
@@ -540,9 +541,10 @@ export function createRolesService(options) {
    *
    * @param {string} roleId role id
    * @param {string | { title?: string, body?: string }} message task summary
+   * @param {{ kind?: 'task' | 'reply', from?: string, fromName?: string }} [options] delivery metadata
    * @returns {Promise<void>} resolves after delivery (never waits for the turn)
    */
-  async function wake(roleId, message) {
+  async function wake(roleId, message, options = {}) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能再唤醒。`)
@@ -575,13 +577,16 @@ export function createRolesService(options) {
       wakeCount: role.wakeCount + 1,
       currentTask: { title, at: currentStamp.at },
     })
+    const kind = options.kind === 'reply' ? 'reply' : 'task'
     store.appendJsonl(pathsOf(roleId).inbox, {
       at: currentStamp.at,
       date: currentStamp.date,
       time: currentStamp.time,
-      kind: 'task',
+      kind,
+      ...(kind === 'reply' ? { from: options.from ?? 'human', fromName: options.fromName ?? '客户' } : {}),
       title,
       body,
+      ...(kind === 'reply' ? { message: body } : {}),
     })
 
     let via
@@ -681,6 +686,14 @@ export function createRolesService(options) {
     if (outcome.changed === true && writeTasks(roleId, tasks) !== true) {
       throw new AgentSoftwareError('E_STORE', `写回角色 ${roleId} 的任务失败。`)
     }
+    // A role with no open task is not "working" any more. Without this the role
+    // stayed `working` forever after its last task (round-2 R2-7: the project was
+    // delivered while the product manager still showed as busy), because the
+    // only "turn ended" signal is unreliable for resident sessions.
+    const stillOpen = tasks.filter(task => isOpenStatus(task?.status)).length
+    if (stillOpen === 0 && get(roleId)?.state === 'working') {
+      patchState(roleId, { state: 'idle', currentTask: null, idleSince: new Date().toISOString() })
+    }
     return outcome.task
   }
 
@@ -741,6 +754,53 @@ export function createRolesService(options) {
     if (settings.autoCompletionHint !== true) return text
     const hint = `[收口要求] 完成后必须调用 complete_task(taskId="${id}", result="<一句话结论>", artifacts=[<产物路径>])；未调用将被标记为 stale，且不计入已交付。`
     return `${text}\n\n${hint}`
+  }
+
+  /**
+   * Reply to a role without necessarily waking it.
+   *
+   * The first real review loop (round 2) hit this gap: the product manager asked
+   * the client a question, and the only channel the human session had was
+   * `assign_task` — which wakes the role to *do work* — or writing a file it may
+   * never read. A reply is a different thing: it belongs in the inbox
+   * (`kind: 'reply'`) and is read on the role's next turn. `wake: true` is the
+   * explicit "interrupt now" variant and reuses the normal wake path (which
+   * steers a session parked in `wait_agent`).
+   *
+   * @param {string} roleId role id
+   * @param {string} text reply body
+   * @param {{ wake?: boolean }} [options] whether to wake the role immediately
+   * @returns {Promise<{ record: object, woken: boolean, via: string | null }>} outcome
+   */
+  async function reply(roleId, text, options = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能回复。`)
+    const body = String(text ?? '').trim()
+    if (body === '') throw new AgentSoftwareError('E_REPLY', 'reply_to_role 需要非空正文。')
+    const current = stamp()
+    const title = '来自 客户的回复'
+    if (options.wake === true) {
+      await wake(roleId, { title, body }, { kind: 'reply', from: 'human', fromName: '客户' })
+      const last = store.readJsonl(pathsOf(roleId).inbox, { limit: 1 })[0] ?? null
+      const wakeRecord = store.readJsonl(pathsOf(roleId).wakes, { limit: 1 })[0] ?? null
+      return { record: last, woken: true, via: wakeRecord?.via ?? null }
+    }
+    const record = {
+      id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      at: current.at,
+      date: current.date,
+      time: current.time,
+      kind: 'reply',
+      from: 'human',
+      fromName: '客户',
+      to: roleId,
+      title,
+      body,
+      message: body,
+    }
+    store.appendJsonl(pathsOf(roleId).inbox, record)
+    return { record, woken: false, via: null }
   }
 
   /**
@@ -992,6 +1052,7 @@ export function createRolesService(options) {
         model: role.model,
         wakeCount: role.wakeCount,
         lastWakeAt: role.lastWakeAt,
+        idleSince: role.idleSince ?? null,
         currentTask: role.currentTask,
       })),
       count: roles.length,
@@ -1108,6 +1169,7 @@ export function createRolesService(options) {
     hire,
     wake,
     assign,
+    reply,
     completeTask,
     tasks: tasksView,
     sweepStaleTasks,

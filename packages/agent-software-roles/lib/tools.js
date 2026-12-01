@@ -264,6 +264,54 @@ export async function assignTask(args = {}, exec, env) {
 
 
 /**
+ * Run one `reply_to_role` call.
+ *
+ * A reply is not a task: it must not flip the role to `working` unless the
+ * caller explicitly asks for a wake. This is the missing channel from round 2,
+ * where the client could only *assign work* to answer the product manager's
+ * question, or write a file the role might never read.
+ *
+ * @param {{ roleId?: unknown, text?: unknown, wake?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} `{ ok:true, roleId, name, kind, woken }` or a failure value
+ */
+export async function replyToRole(args = {}, exec, env) {
+  const ref = typeof args.roleId === 'string' ? args.roleId : String(args.roleId ?? '')
+  const target = resolveRoleRef(env.service, ref)
+  if (target.ok !== true) return target
+  const text = String(args.text ?? '').trim()
+  if (text === '') return failure('E_BAD_ARGS', 'reply_to_role 需要非空 text（回复正文）。')
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  if (callerRole !== undefined) {
+    return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能使用 reply_to_role（这是人类→角色的通道）；角色之间请用 talk。`)
+  }
+  const wake = args.wake === true
+  let outcome
+  try {
+    outcome = await env.service.reply(target.roleId, text, { wake })
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_REPLY'), messageOf(error), { roleId: target.roleId })
+  }
+  const role = typeof env.service.get === 'function' ? env.service.get(target.roleId) : undefined
+  return {
+    ok: true,
+    roleId: target.roleId,
+    name: role?.name ?? target.roleId,
+    state: role?.state ?? null,
+    kind: 'reply',
+    woken: outcome.woken === true,
+    via: outcome.via ?? null,
+    at: outcome.record?.at ?? null,
+  }
+}
+
+/**
  * Run one `complete_task` call.
  *
  * Completion is explicit on purpose: the first trial's board said "queued"
@@ -388,6 +436,41 @@ export function createRoleTools(env) {
       timeoutMs: 60_000,
       async execute(args, exec) {
         return assignTask(args, exec, env)
+      },
+    }),
+    defineTool({
+      name: 'reply_to_role',
+      description: '给角色投递一条"回复"（不是任务）：默认只写进 roles/<id>/inbox.jsonl（kind=reply）**不唤醒**，等角色下一轮自己看到；wake=true 才立即唤醒/打断。人类主会话用它回答角色提问，避免用 assign_task 把"回答"变成"干活"。',
+      parameters: {
+        roleId: {
+          type: 'string',
+          required: true,
+          description: '目标角色：roleId 或角色名（重名时必须用 roleId）。',
+        },
+        text: {
+          type: 'string',
+          required: true,
+          description: '回复正文（纯文本）。',
+        },
+        wake: {
+          type: 'boolean',
+          description: 'true 表示立即唤醒/打断角色去读这条回复；默认 false（只投递）。',
+        },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) {
+          return [{ type: 'text', text: `✗ ${value.code ?? 'E_REPLY'}: ${value.error ?? '未知错误'}` }]
+        }
+        const lines = [
+          `✓ 回复已投递给 ${value.name}（${value.roleId}），kind=reply`,
+          `  唤醒：${value.woken === true ? `是（via ${value.via ?? 'wake'}）` : '否（等角色下一轮自己看到）'}`,
+          `  时间：${value.at ?? '—'}`,
+        ]
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 30_000,
+      async execute(args, exec) {
+        return replyToRole(args, exec, env)
       },
     }),
     defineTool({

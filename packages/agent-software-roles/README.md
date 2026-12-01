@@ -49,6 +49,7 @@ P1 没有 HR 插件（P2 才有），而 `hire()` 需要一个"招聘方 Agent"�
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `hire_role` | `{ templateId, name?, modelProvider?, model? }` | `{ ok:true, roleId, name, template:{id,title,titleZh}, state, session:{id}\|null }` |
+| `reply_to_role` | `{ roleId, text, wake? }` | `{ ok:true, roleId, name, kind:'reply', woken, via }`；**人类→角色**的回复通道：默认只写 `roles/<id>/inbox.jsonl`（`kind:'reply'`）**不唤醒**，等角色下一轮自己看到；`wake:true` 才立即唤醒（对卡在 `wait_agent` 的会话走 `steer`）。角色会话调用被拒绝（`E_ROLE_CALLER`），角色之间请用 `talk` |
 | `assign_task` | `{ roleId, title, body? }` | `{ ok:true, roleId, name, state, assignedBy, task:{id,title,status,createdAt} }`；包装 `assign()`：登记任务 + 唤醒。人类主会话可派给任何人；角色可派给同伴但不能派给自己（`E_SELF_ASSIGN`），角色名重复时要求用 roleId（`E_AMBIGUOUS_ROLE`）|
 | `list_templates` | `{}` | `{ ok:true, count, templates:[{ id, title, titleZh, group }] }`（不返回模板正文） |
 
@@ -58,6 +59,10 @@ P1 没有 HR 插件（P2 才有），而 `hire()` 需要一个"招聘方 Agent"�
 - **角色会话调用会被拒绝**：`resolveCaller` 能映射到角色时返回 `E_ROLE_CALLER`，避免角色自己扩编；
 - 错误码：`E_UNKNOWN_TEMPLATE`（模板不存在/为空）、`E_CONFIG`（model 与 modelProvider 未成对）、`E_HIRE_TIMEOUT`（子代理会话发布超时）、`E_NO_SUBAGENTS`、`E_NO_PARENT`、`E_SESSION_START`、`E_HIRE`（兜底）；失败时带 `roleId` 说明角色已登记为 `offline`；
 - `list_templates` 只返回选择所需的四个字段，55 条一次给全。
+
+`complete_task` 成功后若该角色**没有其它未收口任务**，会把角色状态置回 `idle`（并在 `state.json` 记 `idleSince`）——否则常驻角色会在交付后一直显示 `working`。
+
+`reply_to_role` 的存在理由（2026-12-02 第二轮发现）：产品经理在需求评审里问"能否变更"，人类主会话只有 `assign_task`（会把"回答"变成"干活"）或写文件（角色未必会读）。回复是第三种东西：进收件箱、不改变状态、等下一轮自然读到。
 
 `assign_task` 的存在理由（2026-12-01 第一次真实试运行发现）：`talk`/`todo_add`/`note_write` 等工具都要求"角色身份"（先 `resolveCaller`），人类主会话调用一律 `E_NO_ROLE`；如果只有 `hire_role`，人类雇完人就无法把第一件事派下去，公司永远停在"招了人没活干"。`assign_task` 补上这半条链路，并且派活失败时如实返回错误（任务记录保留并标 `failed`，不会假装成功）。
 

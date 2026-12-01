@@ -218,3 +218,98 @@ test('autoCompletionHint = false sends the body untouched', async () => {
     h.cleanup()
   }
 })
+
+test('reply_to_role delivers to the inbox without waking by default', async () => {
+  const h = createHarness()
+  try {
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const agent = h.live.get(role.sessionId)
+    agent.status = 'running'
+    const before = h.store.readJson('roles/ada/state.json')
+
+    const result = await h.tool('reply_to_role').execute(
+      { roleId: 'ada', text: '同意变更，按 v1.0 执行。' },
+      { agent: h.parent },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.kind, 'reply')
+    assert.equal(result.woken, false)
+    const inbox = h.store.readJsonl('roles/ada/inbox.jsonl')
+    assert.equal(inbox.length, 1)
+    assert.equal(inbox[0].kind, 'reply')
+    assert.equal(inbox[0].from, 'human')
+    assert.equal(inbox[0].message, '同意变更，按 v1.0 执行。')
+    // No delivery at all: neither steer nor followup, and the state is untouched.
+    assert.equal(agent.steers.length, 0)
+    assert.equal(agent.calls.length, 0)
+    assert.equal(h.store.readJson('roles/ada/state.json').state, before.state)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('reply_to_role with wake=true steers a running role', async () => {
+  const h = createHarness()
+  try {
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const agent = h.live.get(role.sessionId)
+    agent.status = 'running'
+    const result = await h.tool('reply_to_role').execute(
+      { roleId: 'ada', text: '评审通过，可以合并。', wake: true },
+      { agent: h.parent },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.woken, true)
+    assert.equal(agent.steers.length, 1)
+    assert.match(agent.steers[0].content[0].text, /评审通过/)
+    const inbox = h.store.readJsonl('roles/ada/inbox.jsonl')
+    assert.equal(inbox.at(-1).kind, 'reply', 'a woken reply is still a reply record')
+    assert.equal(h.store.readJson('roles/ada/state.json').state, 'working')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('a role session cannot use reply_to_role, and an empty body is refused', async () => {
+  const h = createHarness()
+  try {
+    const ada = await h.service.hire('architect', { name: 'Ada' })
+    await h.service.hire('tester', { name: 'Eve' })
+    const asRole = await h.tool('reply_to_role').execute(
+      { roleId: 'eve', text: '我是角色，不该用这个通道' },
+      { agent: { id: ada.sessionId } },
+    )
+    assert.equal(asRole.ok, false)
+    assert.equal(asRole.code, 'E_ROLE_CALLER')
+    const empty = await h.tool('reply_to_role').execute({ roleId: 'ada', text: '   ' }, { agent: h.parent })
+    assert.equal(empty.ok, false)
+    assert.equal(empty.code, 'E_BAD_ARGS')
+    assert.equal(h.store.readJsonl('roles/ada/inbox.jsonl').length, 0)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('completing the last open task returns the role to idle with idleSince', async () => {
+  const h = createHarness()
+  try {
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const first = await h.service.assign('ada', { title: '第一件' })
+    const second = await h.service.assign('ada', { title: '第二件' })
+    assert.equal(h.service.get('ada').state, 'working')
+
+    h.service.completeTask('ada', first.id, { result: 'done 1' })
+    assert.equal(h.service.get('ada').state, 'working', 'one open task is still open')
+
+    h.service.completeTask('ada', second.id, { result: 'done 2' })
+    const after = h.service.get('ada')
+    assert.equal(after.state, 'idle', 'no open task → idle')
+    assert.equal(typeof after.idleSince, 'string')
+    const panel = h.service.panel()
+    assert.equal(panel.roles.find(row => row.id === 'ada').state, 'idle')
+    assert.equal(typeof panel.roles.find(row => row.id === 'ada').idleSince, 'string')
+    assert.equal(role.id, 'ada')
+  } finally {
+    h.cleanup()
+  }
+})
