@@ -88,6 +88,14 @@ function parse(argv) {
     tool = path.basename(args[1] ?? '')
     args = args.slice(2)
   }
+  // The shared runner prefixes remote commands with `env LC_ALL=C ...` so the
+  // remote tool speaks English (QEMU-1). Skip it when identifying the tool.
+  if (tool === 'env') {
+    let index = 0
+    while (index < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[index])) index += 1
+    tool = path.basename(args[index] ?? '')
+    args = args.slice(index + 1)
+  }
   return { tool, args }
 }
 

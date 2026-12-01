@@ -183,7 +183,23 @@ export function sshArgv(config, remoteArgv, options = {}) {
   if (target === '') throw new Error('sshTarget 为空：connection=ssh 时必须配置 sshHost')
   const command = Array.isArray(remoteArgv) ? remoteArgv.map(String) : []
   if (command.length === 0) throw new Error('远端命令不能为空')
-  return [binary, ...sshOptions(config, options), target, ...command]
+  return [binary, ...sshOptions(config, options), target, ...localePrefix(), ...command]
+}
+
+/**
+ * Remote-side locale prefix.
+ *
+ * Setting `LC_ALL=C` in the *local* environment is not enough: ssh does not
+ * forward the environment unless the server's `AcceptEnv` lists the name, so
+ * the remote tool still sees the account's locale. Verified on a real host —
+ * `ssh host 'echo $LC_ALL'` printed nothing while the local process had
+ * `LC_ALL=C`. The prefix runs through `env`, which is in the remote PATH of any
+ * host that can run the tools this backend drives.
+ *
+ * @returns {string[]} prefix argv (`env`, `LC_ALL=C`, `LANG=C`, `LANGUAGE=C`)
+ */
+export function localePrefix() {
+  return ['env', 'LC_ALL=C', 'LANG=C', 'LANGUAGE=C']
 }
 
 /**

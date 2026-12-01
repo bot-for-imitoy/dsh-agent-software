@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  classifySshFailure, createRemoteRunner, REMOTE_CODES, sshArgv, sshEnv, sshOptions, sshTarget,
+  classifySshFailure, createRemoteRunner, localePrefix, REMOTE_CODES, sshArgv, sshEnv, sshOptions, sshTarget,
 } from '../lib/remote.js'
 
 /** A config with a reachable-looking ssh host. */
@@ -89,6 +89,19 @@ describe('argv construction', () => {
 })
 
 describe('locale', () => {
+  it('sets LC_ALL=C on the remote side too, not just the local process', async () => {
+    // ssh does NOT forward the local environment unless the server's
+    // AcceptEnv lists the name, so a local-only LC_ALL leaves the remote tool
+    // speaking the account's locale. Verified on a real host: with only the
+    // local env set, `ssh host env` still showed LANG=zh_CN.UTF-8.
+    assert.deepEqual(localePrefix(), ['env', 'LC_ALL=C', 'LANG=C', 'LANGUAGE=C'])
+    const argv = sshArgv(CONFIG, ['virsh', 'domstate', 'd1'])
+    const envIndex = argv.indexOf('env')
+    assert.notEqual(envIndex, -1, 'the remote command must be wrapped in env')
+    assert.ok(envIndex < argv.indexOf('virsh'), 'env must precede the remote tool')
+    assert.deepEqual(argv.slice(envIndex + 1, envIndex + 4), ['LC_ALL=C', 'LANG=C', 'LANGUAGE=C'])
+  })
+
   it('forces LC_ALL=C so remote tools answer in English (QEMU-1)', async () => {
     const { runner, calls } = stubRunner({ code: 0, stdout: 'running\n', stderr: '' })
     await runner.exec(CONFIG, ['virsh', 'domstate', 'd1'])
