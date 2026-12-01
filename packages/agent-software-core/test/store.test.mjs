@@ -233,7 +233,10 @@ test('journalEntries reads recent sections newest first with excerpts', () => {
     store.journal('architect', { title: '早会', body: '讨论接口。', tags: ['会议'] })
     store.writeJson('roles/architect/state.json', {})
     store.journalEntries('architect')
-    const day = new Date().toISOString().slice(0, 10)
+    // Use the store's own (local) calendar: `journal()` stamps the *local* date,
+    // so a UTC slice makes this test fail for eight hours every day at UTC+8
+    // midnight. Found exactly that way on 2026-12-02 00:0x.
+    const day = localStamp().date
     const file = path.join(store.root, 'journals', day, 'architect.md')
     const text = readFileSync(file, 'utf8')
     assert.match(text, /## /)
