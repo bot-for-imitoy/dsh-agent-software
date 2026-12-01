@@ -137,7 +137,11 @@ export function createTools(env) {
         },
         args: {
           type: 'object',
-          description: '传给该工具的参数对象。',
+          // An MCP tool's arguments are free-form by definition, so the schema
+          // has to say so explicitly (DSH rejects an implicit
+          // additionalProperties).
+          additionalProperties: true,
+          description: '传给该工具的参数对象（形状由该 MCP 工具自己定义）。',
         },
         write: {
           type: 'boolean',
