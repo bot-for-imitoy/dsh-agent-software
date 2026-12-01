@@ -1,0 +1,293 @@
+# P3-0 门禁期记录（2026-12-01）
+
+P3 主线开工前的门禁：把审计 Top5 里第 2–5 条（自审计以来一直没修）+ 两条
+顺带收尾做完，每项单独提交，每项都做双向验证。
+
+基线：`cc94d48`，683 测试全绿。
+终点：7 个提交，696 测试全绿（无 skip）。
+
+| 提交 | 项 | 改动 |
+| --- | --- | --- |
+| `d1a50cc` | COMP-3 | `local.js` 超时/abort 杀整个进程组 |
+| `d7abb3b` | COMP-1 | `destroy` 失败保留实例记录 |
+| `ec2054f` | MEM-1 | `memory_export` 收敛到 `exports/` |
+| `718a868` | TIME-2 / TODO-1 | 重启重排提醒，过期项标 `E_MISSED` |
+| `8157c87` | PANEL-2 | 面板补 5 个 namespace，11 → 16 |
+| `707fae7` | PC-2 | 确认词语义移出工具描述 |
+| `5ec74a3` | COMP-6 | `defaultBackend` 默认 `docker` |
+| 本次 | 真机测试 | `test/integration/p3-computers.test.mjs` |
+
+---
+
+## 1. COMP-3 — 超时杀整个进程组
+
+**根因**：`sh -c 'sleep 30 & echo hi'` 的直接子进程立刻退出，`sleep 30` 是
+孙进程。`child.kill('SIGKILL')` 打在已回收的 pid 上，孙进程继续存活**并持有
+stdout 管道**，于是 `close` 永不触发 —— 200ms 的超时实际挂满 30 秒。
+
+**修复**：`spawn` 加 `detached: true`（`child.pid` 即进程组长）；新增导出
+`killTree()`，用 `process.kill(-pid, SIGKILL)` 打整组，`ESRCH` 视为成功，
+其余错误告警后回退 `child.kill()`。
+
+**反向验证**
+
+```
+# 旧实现（去掉 detached、恢复 child.kill）
+✖ a timeout kills the whole process group, not just the direct child
+  AssertionError: expected < 500ms, took 3992ms
+ℹ tests 37 / pass 36 / fail 1
+
+# 恢复修复
+✔ a timeout kills the whole process group, not just the direct child (221ms)
+ℹ tests 37 / pass 37 / fail 0
+```
+
+**测试设计的坑**：测试必须显式 `isolation: 'none'`。bwrap 的
+`--die-with-parent` 会掩盖这个 bug，用默认沙箱跑旧实现也是绿的——第一次反向
+验证就栽在这里。裸 `/bin/sh` 路径才是真正走 group kill 的路径（即沙箱
+fail-open 的降级态）。
+
+---
+
+## 2. COMP-1 — destroy 失败仍删记录
+
+**根因**：`writeInstance(null)` 在 `finally` 里。后端抛错时记录照样被删，
+容器还活着但系统里已经没有它；下一次 `provision` 再建一个，第一个就此泄漏，
+`status`/`list` 再也找不到。
+
+**修复**：去掉 `finally`，`await backend.destroy()` **成功后**才删记录。
+
+**反向验证**
+
+```
+# 旧实现（恢复 finally）
+✖ a failed destroy keeps the record so the instance is not orphaned
+  AssertionError: record must survive a failed destroy
+ℹ tests 38 / pass 37 / fail 1
+
+# 恢复修复
+✔ a failed destroy keeps the record so the instance is not orphaned
+ℹ tests 56 / pass 56 / fail 0
+```
+
+---
+
+## 3. MEM-1 — 导出可覆盖任意文件
+
+**根因**：只校验相对路径 + `assertInside(store.root)`，于是
+`destPath:"company.json"`、`"roles/ada/memory.jsonl"`、`"mail/inbox.jsonl"`
+全部通过并被 `atomicWrite` 原子覆盖。
+
+**修复**：新增 `assertExportDestination(root, exportDir, target)`，三层拦截：
+
+1. **无条件黑名单**（不看扩展名）：`roles/`、`mail/`、`hr/`、`client/`、
+   `panel/`、`journals/`、`events/`、`skills/`；
+2. **限定导出区**：目标必须在 `config.exportDir` 的**顶层**目录下（默认
+   `exports/`）。取顶层而非 `exportDir` 全路径，是为了保住既有的
+   `exports/custom/ada.jsonl` 用法——`exportDir` 只决定**默认**落点；
+3. `.jsonl` 只在导出区**之外**拒绝。
+
+**关于原始要求的修正**：任务书写的是"显式拒绝任何 `.jsonl` 目标"，但
+`format:'jsonl'` 是正式导出格式，默认落点正是
+`exports/memory/<role>-<ts>.jsonl`，照字面执行会废掉这个格式。经确认改为
+"只拒绝 `exports/` 之外的 `.jsonl`"，其本意（防止覆盖角色记忆日志）不变。
+
+**反向验证**
+
+```
+# 旧实现（去掉 assertExportDestination 调用）
+✖ never overwrites runtime data outside the export area
+  AssertionError: company.json must be rejected:
+  {"ok":true,...,"path":"company.json","bytes":452,...}
+ℹ tests 16 / pass 15 / fail 1
+
+# 恢复修复
+ℹ tests 22 / pass 22 / fail 0
+```
+
+**拒绝用例**（每条都断言目标文件**内容与 mtime 均未变**，不只断返回码）：
+`company.json`、`roles/x/memory.jsonl`、`roles/ada/memory.jsonl`、
+`exports/../roles/x/memory.jsonl`、`mail/inbox.jsonl`、`hr/roster.jsonl`。
+**正向用例**：`exports/custom/ada.jsonl` 与不传 `destPath` 的默认路径均放行。
+
+---
+
+## 4. TIME-2 / TODO-1 — 提醒静默丢失
+
+**根因**：定时器只在 clock 的内存里。重载后 `reminders.json` / `todos.json`
+里的提醒仍在，但没有 timer：未来提醒永不触发，停机期间到期的又被
+`pendingReminders` 的 `atMs < now → continue` 静默丢弃——既不触发、也不显示、
+文档里却还写着"未触发"。两条链路同病。
+
+**修复**：
+- time：`groupReminders()` 分成 `pending` / `missed`（`missed` 带
+  `code: 'E_MISSED'`），`pendingReminders()` 改为其投影；新增
+  `resumeReminders()`；`apply()` 末尾逐角色重排；`get_time` 与 `panel()` 新增
+  `missed` / `missedCount`。
+- todo：新增 `resumeReminders()`（未来项走既有 `armReminder`）与
+  `countMissedReminders()`，`panel()` 新增 `missed`。
+  **`countItems()` 未改**：`todo_list` 的 `counts` 契约有既有断言，missed
+  单独统计。
+
+**不补发的原因**：停机期间的提醒正文可能已经过期，重启时批量写收件箱比留一个
+可见标记更糟。过期项保留 `firedAt: null` + `E_MISSED`，仍在列表里。
+
+**反向验证（两处）**
+
+```
+# 去掉 apply() 里的 resumeAll()
+✖ re-arms future reminders and marks past ones E_MISSED instead of dropping them
+ℹ tests 97 / pass 96 / fail 1
+
+# 保留调用，但把 todo 的过期分支改回 continue
+✖ re-arms future reminders and marks past ones E_MISSED instead of dropping them
+  AssertionError: Expected values to be strictly equal:
+ℹ tests 34 / pass 33 / fail 1
+
+# 恢复
+ℹ tests 97 / pass 97 / fail 0
+```
+
+**顺带修的测试基建**：两个包的 fake store `list()` 原来要求剩余路径不含 `/`，
+导致 `roles/<id>/reminders.json` 永远不会被 `list('roles')` 看到。真实 core
+store 返回的是目录的直接子项名。
+
+---
+
+## 5. PANEL-2 — 面板入口
+
+**根因**：catalog 只列 11 个 namespace，hr / email / skill / taskview / memory
+虽有 `panel()` 却不在目录里，`describe` 看不到、`snapshot()` 不采集。
+
+**修复**：catalog 补 5 行（11 → 16），`dump-describe.js` 与 `gen-labels.js`
+同步（新增 48 个字段标签 + 5 个标题），重新生成 fixture 与 `labels.js`；
+`settings-proxy.test.mjs:33` 与 `remote.test.mjs:115` 的 11 → 16；两处服务夹具
+补齐 5 个服务（`services.length` 10 → 15）。
+
+**按审计建议先只加 catalog，没有碰 volatile**：`describe()` 只投影 `volatile`
+命名空间，给这 5 个包加 volatile 会改变 describe 输出并可能撞
+`form-model` / `schema.js` 的字段断言，留作单独一步。
+
+**验证**（要求的四条全满足）：`snapshot()` 15 条服务行、`rows with empty
+values: 0`、`all ok: true`；`realSpecs()` 16 个 namespace 且 5 个包全部
+FOUND；`i18n.test.mjs` + `labels.test.mjs` 4 条全绿。
+
+**反向验证**
+
+```
+# 删掉 5 条 catalog 行
+✖ apply provides the service and its typert binding        15 !== 10
+✖ gate 2: every field of every namespace writes its current value and reads back
+✖ describe reads every non-volatile namespace from the Live Loader entry
+✖ snapshot aggregates all fifteen services and counts
+ℹ tests 63 / pass 59 / fail 4
+
+# 恢复
+ℹ tests 63 / pass 63 / fail 0
+```
+
+---
+
+## 6. PC-2 — 确认词写进工具描述
+
+**根因**：`pc_destroy` 的描述和参数说明写着"值等于配置的
+destroyConfirmation（默认 DELETE）"，错误信息还把期望值原样回显。等于把答案
+连同问题一起交给模型，`confirm` 退化成走过场。
+
+**修复**：描述改为"由运维在插件配置中提供（不是默认写死、也不出现在本描述
+里）"；错误信息不再回显期望值；`pc_exec` 的 `confirm` 说明明确"这不是人工
+审批"；README 新增"确认词语义"段落。
+
+**反向验证**
+
+```
+# 恢复旧描述与错误文案
+✖ never spells out the destroy confirmation word in a tool description
+  AssertionError: pc_destroy schema leaks the confirmation word "DELETE"
+ℹ tests 43 / pass 42 / fail 1
+
+# 恢复修复
+ℹ tests 43 / pass 43 / fail 0
+```
+
+---
+
+## 7. COMP-6 — `defaultBackend` 默认 docker
+
+**根因**：`backendPriority` 默认 `['local']`，`orderedIds()` 又把 local 永远
+排到最后，所以"不指定后端"实际永远落在 local——而 local 等于 Host shell。
+用户的定位是：local 是救急用法，主线是容器。
+
+**修复**：新增 `defaultBackend: z.string().default('docker')`。`choose()` 无
+显式 backend 时先看它：可用就用；不可用且 `allowFallback` → 降级 local 并带
+`warning`；`allowFallback=false` → `E_BACKEND_UNAVAILABLE`。**未注册**时告警
+退回 `backendPriority`（未装 docker 的 profile 仍能跑）。留空则保持旧顺序。
+
+**反向验证**
+
+```
+# 删掉 choose() 里的 defaultBackend 分支
+✖ prefers defaultBackend (docker) over the priority list, with local only as fallback
+✖ falls back to local when defaultBackend is unavailable, and refuses when allowFallback is off
+ℹ tests 41 / pass 39 / fail 2
+
+# 恢复
+ℹ tests 694 / pass 694 / fail 0
+```
+
+**测试设计的坑（第二次踩）**：最初把 `backendPriority` 设成
+`['local', 'docker']` 想证明 docker 优先，但 `orderedIds()` 无条件把 local
+移到末尾，那条断言在旧实现下**也是绿的**——等于没测到。改成注册 `podman` +
+`docker` 两个容器后端、priority 只列 `podman`，忽略 `defaultBackend` 就会选中
+podman，此时才有鉴别力。
+
+---
+
+## 8. 真机验证（`test/integration/p3-computers.test.mjs`）
+
+审计的 LXC-1 教训是：fake runner 会掩盖真相（fake 报 `container not found`，
+真机是 `doesn't exist`）。COMP-1 和 COMP-6 都是后端语义改动，只用 fake 后端
+等于没测。
+
+新增两条**条件集成测试**，直接跟真实 Docker 守护进程对话，没有守护进程时
+干净跳过：
+
+- COMP-6：用插件真实默认值 provision 一个角色，断言 `backend === 'docker'`
+  且 `status().ready === true`（容器真的在守护进程里）；
+- COMP-1：包装真实 docker 后端让 `destroy` 抛错，断言 `computers.json` 里
+  记录仍在；放行后重试，断言记录消失**且** `status().ready === false`。
+
+**反向验证（真机，旧实现）**
+
+```
+✖ COMP-6: a real daemon makes docker the default backend, not local
+  AssertionError: expected docker, got podman (fake podman container)
+✖ COMP-1: a real destroy failure keeps the record, and a retry removes it
+  AssertionError: the record must survive a failed destroy, or the container leaks untracked
+ℹ tests 2 / pass 0 / fail 2
+
+# 恢复
+✔ COMP-6 ... ✔ COMP-1 ...
+ℹ tests 2 / pass 2 / fail 0
+```
+
+**这里也有一个坑**：COMP-6 的真机测试最初直接依赖插件默认的
+`backendPriority: ['local']`，而 local 被排到末尾，docker 本来就排第一——
+旧实现下也是绿的。必须再注册一个 `podman` 并让 priority 指向它，测试才有
+鉴别力。两次"反向验证通过得太顺"都是同一类错误：**断言没有真正踩到被测的
+那个分支**。
+
+包装后端时用 `Object.create(real)` 而非 `{ ...real }`：spread 只复制可枚举的
+自有属性，后端方法丢失后 `available()` 返回 false，manager 悄悄降级到 local，
+测试就测错了路径。
+
+---
+
+## 遗留与后续
+
+- **volatile 单独一步**：PANEL-2 只加了 catalog。给 5 个新包加 volatile 会改变
+  `describe()` 输出，需同步 `form-model` / `schema.js` 的字段断言。
+- **PANEL-5**（实例状态按"后端可用"而非真实状态推导）未在本次范围内。
+- **PC-1** 只做了文档与默认值收敛（COMP-6 把默认从 local 挪到 docker）；
+  策略绕过本身是启发式 guardrail 的固有属性，真正的隔离在容器后端。
+- 测试数字：683 → 696。
