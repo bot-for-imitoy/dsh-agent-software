@@ -16,7 +16,9 @@ import {
   loadGroups,
   normalizeGroups,
   roleName,
+  PAIR_WINDOW_MS,
   roleState,
+  spendTalkBudget,
   talk,
   talkGroup,
   wakeText,
@@ -284,5 +286,49 @@ describe('helpers', () => {
 
   it('isDuplicate tolerates a store without readJsonl', () => {
     assert.equal(isDuplicate(new Map(), { readJson: () => undefined }, { to: 'role-a', from: 'role-b', message: 'x' }, 'k', 1000, Date.now()), false)
+  })
+})
+
+describe('talk budget (role-to-role ack loops)', () => {
+  it('spendTalkBudget allows `limit` messages then refuses, and the window slides', () => {
+    const state = { dedupe: new Map() }
+    const now = Date.parse('2026-12-01T12:00:00.000Z')
+    for (let index = 0; index < 12; index += 1) {
+      const verdict = spendTalkBudget(state, 'qa', 'pm', 12, now + index)
+      assert.equal(verdict.allowed, true, `message ${index + 1} must be allowed`)
+    }
+    const blocked = spendTalkBudget(state, 'qa', 'pm', 12, now + 20)
+    assert.equal(blocked.allowed, false)
+    assert.equal(blocked.count, 12)
+    // One hour later the window has slid past the old messages.
+    const later = spendTalkBudget(state, 'qa', 'pm', 12, now + PAIR_WINDOW_MS + 100)
+    assert.equal(later.allowed, true)
+    assert.equal(later.count, 1)
+    // limit 0 disables the guard.
+    assert.equal(spendTalkBudget(state, 'qa', 'pm', 0, now).allowed, true)
+  })
+
+  it('talk returns E_TALK_LIMIT instead of writing a 13th acknowledgement', async () => {
+    const env = environment()
+    env.getConfig = () => ({ ...config(), maxPerPairPerHour: 3 })
+    for (let index = 0; index < 3; index += 1) {
+      const ok = await talk({ to: 'role-b', message: `第 ${index} 次确认` }, env)
+      assert.equal(ok.ok, true)
+    }
+    const blocked = await talk({ to: 'role-b', message: '第 4 次确认' }, env)
+    assert.equal(blocked.ok, false)
+    assert.equal(blocked.code, 'E_TALK_LIMIT')
+    assert.match(blocked.error, /不要再互相确认/)
+    const inbox = env.store.readJsonl('roles/role-b/inbox.jsonl')
+    assert.equal(inbox.length, 3, 'a refused message must not be written')
+    assert.equal(env.roles.wakes.length, 3, 'a refused message must not wake anyone')
+  })
+
+  it('the budget is per pair, not global', async () => {
+    const env = environment()
+    env.getConfig = () => ({ ...config(), maxPerPairPerHour: 1 })
+    assert.equal((await talk({ to: 'role-b', message: 'A→B' }, env)).ok, true)
+    assert.equal((await talk({ to: 'role-c', message: 'A→C' }, env)).ok, true)
+    assert.equal((await talk({ to: 'role-b', message: 'A→B again' }, env)).code, 'E_TALK_LIMIT')
   })
 })

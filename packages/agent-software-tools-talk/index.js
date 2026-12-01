@@ -27,6 +27,8 @@ export const Config = z.object({
     .description('同一发送者向同一收件人重复投递相同内容的去重窗口（毫秒）。0 表示不去重。'),
   wakeMaxChars: z.number().default(2_000)
     .description('唤醒消息里引用的原文字数上限；完整正文始终在收件箱里。'),
+  maxPerPairPerHour: z.number().default(12)
+    .description('同一对角色 1 小时内最多互发多少条（真实时间滑窗）。默认 12；0 关闭。用来挡住"确认收到您的确认"式的无限唤醒循环——2026-12-01 第一次真实试运行里公司因此一直无法收工。'),
   defaultGroups: z.dict(z.object({
     members: z.array(z.string()).default([]),
     description: z.string().default(''),
@@ -38,7 +40,7 @@ export const Config = z.object({
  * Main plugin entry.
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
- * @param {{ dedupeWindowMs: number, wakeMaxChars: number, defaultGroups: Record<string, { members: string[], description: string }> }} config live plugin configuration
+ * @param {{ dedupeWindowMs: number, wakeMaxChars: number, maxPerPairPerHour: number, defaultGroups: Record<string, { members: string[], description: string }> }} config live plugin configuration
  * @returns {void}
  */
 export function apply(ctx, config) {
@@ -51,7 +53,7 @@ export function apply(ctx, config) {
   }
 
   const getConfig = () => config
-  const state = { dedupe: new Map() }
+  const state = { dedupe: new Map(), pairCounts: new Map() }
 
   // Seed groups.json from configuration when the data root already exists.
   // Failure is non-fatal: talk_group falls back to the configured defaults.

@@ -224,6 +224,12 @@ export const LABELS = {
         "en": "Default groups",
         "zhDescription": "首次使用时写入 groups.json 的群组默认值。",
         "enDescription": "Group defaults written to groups.json on first use."
+      },
+      "maxPerPairPerHour": {
+        "zh": "每小时互发上限",
+        "en": "Message budget",
+        "zhDescription": "同一对角色 1 小时内最多互发多少条（真实时间滑窗），用来挡住无限\"确认收到\"循环；0 关闭。",
+        "enDescription": "Messages one pair of roles may exchange per hour in real time; stops endless acknowledgement loops. 0 disables."
       }
     }
   },

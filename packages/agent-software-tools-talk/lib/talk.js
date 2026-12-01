@@ -26,10 +26,17 @@ export const CODES = Object.freeze({
   NO_GROUP: 'E_NO_GROUP',
   BAD_ARGS: 'E_BAD_ARGS',
   SELF_TALK: 'E_SELF_TALK',
+  // Role-to-role acknowledgement loops: observed in the first real trial, where
+  // 产品经理/测试/前端 kept confirming each other ("收到您的确认") and every
+  // message woke the other side, so the company never went idle.
+  TALK_LIMIT: 'E_TALK_LIMIT',
 })
 
 /** Upper bound for one message body, in characters. */
 export const MAX_MESSAGE_CHARS = 8_000
+
+/** Sliding window for the per-sender/per-recipient message budget. */
+export const PAIR_WINDOW_MS = 3_600_000
 
 /**
  * Build one failure result.
@@ -199,6 +206,39 @@ export function writeGroups(store, groups) {
 }
 
 /**
+ * Count one message against the sender→recipient hourly budget.
+ *
+ * The dedupe window only stops byte-identical repeats; two roles can still
+ * volley *different* acknowledgements forever, and each one wakes the peer
+ * (`talk` → `wake`). The first real trial ended in exactly that loop (~17 inbox
+ * entries, no idle state, company process never exiting). A per-pair budget in
+ * real time is the smallest guard that stops it without blocking normal
+ * coordination.
+ *
+ * @param {any} state plugin state (`pairCounts` map is created on demand)
+ * @param {string} from sender role id
+ * @param {string} to recipient role id
+ * @param {number} limit messages allowed per window; 0/negative disables the guard
+ * @param {number} nowMs current epoch milliseconds
+ * @param {number} [windowMs] window length in milliseconds
+ * @returns {{ allowed: boolean, count: number, limit: number }} budget verdict
+ */
+export function spendTalkBudget(state, from, to, limit, nowMs, windowMs = PAIR_WINDOW_MS) {
+  const target = state ?? {}
+  const counts = target.pairCounts ?? (target.pairCounts = new Map())
+  const key = `${from}|${to}`
+  const recent = (counts.get(key) ?? []).filter(at => Number.isFinite(at) && nowMs - at < windowMs)
+  if (!(limit > 0)) return { allowed: true, count: recent.length, limit: 0 }
+  if (recent.length >= limit) {
+    counts.set(key, recent)
+    return { allowed: false, count: recent.length, limit }
+  }
+  recent.push(nowMs)
+  counts.set(key, recent)
+  return { allowed: true, count: recent.length, limit }
+}
+
+/**
  * Whether the same sender already sent the same body to the same recipient
  * inside the dedupe window — in memory, or in the recipient's recent inbox
  * (which survives a Host restart).
@@ -354,6 +394,15 @@ export async function talk(args, env) {
   const key = `${from}|${toId}|${message}`
   if (isDuplicate(seen, store, { to: toId, from, message }, key, windowMs, now)) {
     return { ok: true, duplicate: true, to: toId, toName: roleName(target) }
+  }
+
+  const budget = spendTalkBudget(state, from, toId, Number(config.maxPerPairPerHour ?? 12), now)
+  if (budget.allowed !== true) {
+    return fail(
+      CODES.TALK_LIMIT,
+      `${from} → ${toId} 在 1 小时内已发 ${budget.count} 条（上限 ${budget.limit}）：请把结论落盘（todo/note/文件）或直接开始做，不要再互相确认。`,
+      { to: toId, count: budget.count, limit: budget.limit },
+    )
   }
 
   const stamp = stampOf(env.ctx)

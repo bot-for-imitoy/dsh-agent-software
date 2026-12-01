@@ -101,6 +101,7 @@ const OVERRIDES = {
     dedupeWindowMs: ['去重窗口', 'Dedupe window', '重复投递相同内容的去重窗口（毫秒），0 关闭。', 'Window for dropping identical duplicate messages in milliseconds; 0 disables.'],
     wakeMaxChars: ['唤醒摘录长度', 'Wake excerpt length', '唤醒消息里引用原文字数上限。', 'Maximum characters quoted in a wake message.'],
     defaultGroups: ['默认群组', 'Default groups', '首次使用时写入 groups.json 的群组默认值。', 'Group defaults written to groups.json on first use.'],
+    maxPerPairPerHour: ['每小时互发上限', 'Message budget', '同一对角色 1 小时内最多互发多少条（真实时间滑窗），用来挡住无限"确认收到"循环；0 关闭。', 'Messages one pair of roles may exchange per hour in real time; stops endless acknowledgement loops. 0 disables.'],
   },
   'agent-software-tools-client': {
     deliverToSession: ['投递到会话', 'Deliver to session', '客户消息同时投递进 DSH 会话。', 'Also deliver client messages into the DSH session.'],

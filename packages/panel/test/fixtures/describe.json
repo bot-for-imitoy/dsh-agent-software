@@ -520,7 +520,8 @@
       "value": {
         "dedupeWindowMs": 60000,
         "wakeMaxChars": 2000,
-        "defaultGroups": {}
+        "defaultGroups": {},
+        "maxPerPairPerHour": 12
       }
     },
     {
