@@ -808,3 +808,81 @@ server 以 Host 账户权限运行，能做的事和 Host 进程一样多。
 
 现在 `http-scope.test.mjs` 有一条断言两者一致（下限是 1 KiB、低于它的配置被抬到
 下限），`security.test.mjs` 的大结果用例用 50 000 字节的 payload 配 1 KiB 上限。
+
+---
+
+# P3-4 多实例（A 案，零代码）
+
+新增 `docs/P3-MULTI-INSTANCE.md` 与 `packages/agent-software-core/scripts/check-instances.mjs`。
+基线 858 → 877。
+
+## 选 A 案的理由
+
+审计 C3 列了三种语义，代价差一个数量级：
+
+| 语义 | 代价 |
+| --- | --- |
+| 多公司实例（一个进程 N 家公司） | 需 Cordis 服务命名空间化，**改动所有包的注入方式**，10–15 人日 |
+| 每角色多电脑（`instanceId` 维度） | 3–5 人日 + 迁移 `computers.json` |
+| **多 DSH 进程 / 多 profile** | **几乎零代码** |
+
+硬约束是 15 个全局单例服务。在一个进程里做多公司 = 每个服务带 instanceId +
+面板按实例切换 + 事件时钟隔离 = 重写注入层。而"多公司"的实际需求用多进程已经
+满足。所以 A 案。
+
+## 唯一的真实陷阱：`dataDir` 不跟 `DSH_HOME` 走
+
+`agent-software-core/lib/config.js` 的解析是：
+
+```js
+const home = path.resolve(options.home ?? os.homedir())
+const dataDir = resolveConfiguredPath(setting(config.dataDir), home, path.join(home, DEFAULT_DATA_DIR))
+```
+
+用的是 **`os.homedir()`**，不是 `DSH_HOME`。所以两个 profile 只改 `DSH_HOME`
+的话：
+
+```
+DSH_HOME=/srv/dsh-prod  →  dataDir = /home/<user>/.dsh/agent-software
+DSH_HOME=/srv/dsh-dev   →  dataDir = /home/<user>/.dsh/agent-software   ← 同一个
+```
+
+**这看起来像多实例，实际是同一实例配了两遍**，要等数据互相覆盖才发现。这是
+A 案里唯一会"静默失败"的地方，也是校验脚本存在的理由。
+
+## 校验脚本能发现的假隔离
+
+| 检测 | 严重度 |
+| --- | --- |
+| `data-dir-collision` | error（含"都没配、都用默认值"） |
+| `dsh-home-collision` | error |
+| `port-collision` | error |
+| `port-missing` | error |
+| `dataDir-default` | warn |
+| `data-dir-nested`（一个的 dataDir 在另一个的 DSH_HOME 里） | warn |
+
+退出码 `0` / `1`（有致命冲突）/ `2`（输入不合法），可直接做部署门禁。
+
+## 两处判定细节
+
+**路径比较不能用前缀**：`/srv/a` 与 `/srv/ab` 是两个目录，纯 `startsWith` 会把
+后者误判成嵌套。比较时带 `${path.sep}`。有专门测试。
+
+**解析要复刻插件行为**：`~` 展开、相对路径按**进程 home**、空值落到
+`<进程 home>/.dsh/agent-software`。脚本报的 `dataDir` 就是插件实际会用的那个。
+
+## 反向验证
+
+1. 把"默认 dataDir 用进程 home"改成"用 dshHome"（即误以为它跟 DSH_HOME 走）：
+```
+✖ an unconfigured dataDir falls back to the process home, not DSH_HOME
+✖ catches the default-dataDir trap: different DSH_HOME, same data
+✖ says plainly when the setup is not multi-instance
+ℹ tests 19 / pass 16 / fail 3
+```
+2. 嵌套检测改回纯前缀：
+```
+✖ does not flag a sibling directory that merely shares a prefix
+ℹ tests 19 / pass 18 / fail 1
+```
+恢复：`ℹ tests 877 / pass 877 / fail 0`
