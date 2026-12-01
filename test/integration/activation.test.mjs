@@ -431,7 +431,7 @@ test('the clock auto-advances to the next day after every role is idle', async t
   await settle(ctx)
   clock.tick()
   assert.equal(clock.now().date, '2026-01-06')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'after_work', '18:00+ is after work now, not a stopped clock')
   assert.equal(clock.panel().autoAdvance.waiting, true)
   assert.deepEqual(clock.panel().autoAdvance.lastProbe.resting, ['ada'])
 

@@ -63,9 +63,13 @@ export const MAX_RESTS = 50
 
 /** Chinese labels for the clock phases. */
 export const PHASE_LABELS = Object.freeze({
+  before_work: '未上班',
   working: '班内',
-  off: '班外',
-  paused: '暂停',
+  after_work: '已下班',
+  off: '停表',
+  // Legacy values, kept so an older clock (or a paused clock snapshot) still
+  // renders a label instead of a raw enum.
+  paused: '已暂停',
 })
 
 /**

@@ -91,7 +91,7 @@ test('shift-end with everybody idle jumps to the next day 08:00 and orders the e
   time.advance(2 * 60_000)
   clock.tick() // 18:01: shift-end, then wait
   assert.equal(clock.now().date, '2026-01-05')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'after_work')
   assert.equal(clock.panel().autoAdvance.waiting, true)
   assert.equal(indexOf(eventsOf(store), 'day-advance'), -1, 'the jump must wait for a later tick')
 
@@ -156,7 +156,7 @@ test('waiting across midnight still lands on the shift start after the shift-end
   time.advance(7 * 3600_000)
   clock.tick() // 01:01 on 2026-01-06, still busy
   assert.equal(clock.now().date, '2026-01-06')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'before_work', 'after midnight but before 08:00')
   assert.equal(indexOf(eventsOf(store), 'day-advance'), -1)
 
   busy = false
@@ -238,7 +238,7 @@ test('autoAdvanceDay false keeps the clock off shift after 18:00', () => {
   time.advance(2 * 60_000)
   clock.tick()
   assert.equal(clock.now().date, '2026-01-05')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'after_work')
   assert.equal(indexOf(eventsOf(store), 'day-advance'), -1)
   assert.equal(clock.panel().autoAdvance.enabled, false)
   assert.equal(clock.panel().nextAdvance, null)

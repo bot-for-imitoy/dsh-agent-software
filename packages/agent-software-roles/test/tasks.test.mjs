@@ -78,6 +78,9 @@ test('the sweep only flips open tasks, and only after the virtual threshold', ()
   assert.equal(done.status, 'done', 'a delivered task must never be downgraded')
   assert.match(old.staleReason, /complete_task/)
   assert.equal(old.staleAfterHours, 2)
+  // Virtual by contract: staleAt is company time, the wall clock is kept aside.
+  assert.equal(old.staleAt, '2026-12-01T10:30:00', 'staleAt must be virtual')
+  assert.equal(old.staleAtWall, NOW, 'staleAtWall keeps the wall clock for debugging')
 
   // threshold 0 disables the sweep entirely.
   const disabled = sweepTaskList([{ id: 'z', status: 'in_progress', startedVirtual: '2020-01-01T00:00:00' }], {

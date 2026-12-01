@@ -158,6 +158,12 @@ export const LABELS = {
         "en": "Stale after hours",
         "zhDescription": "任务超过多少个虚拟小时没有 complete_task 收口就降级为 stale（不是 done）；0 关闭。",
         "enDescription": "Virtual hours before an open task is reported stale (never done); 0 disables."
+      },
+      "autoCompletionHint": {
+        "zh": "自动收口要求",
+        "en": "Automatic completion hint",
+        "zhDescription": "派活时自动在唤醒消息末尾追加“必须调用 complete_task”的要求；关掉后消息原样发送。",
+        "enDescription": "Append a “must call complete_task” requirement to every dispatched task; disable to send the body untouched."
       }
     }
   },

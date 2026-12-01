@@ -163,3 +163,48 @@ node scripts/verify-snake.mjs <目录或 index.html>     # 19 项检查；--json
 ## 8. 本次实测记录（2026-12-01）
 
 见 `docs/TRIAL-2026-12-01.md`：启动命令、雇了谁、产物、验收输出、发现的插件 bug 与修复、重启一致性、时钟与期限结论。
+
+## 9. 环境自检与恢复
+
+**自检（30 秒，不启动公司）**
+
+```sh
+node scripts/run-company.mjs --dry-run     # 预检：dsh / profile / bundles / 模型凭据 / 数据目录 / 验收脚本
+DSH_HOME=~/.dsh-as-home dsh --profile asrun --dump-config | grep -c agent-software   # 应为 17+
+ss -ltn | grep -E ':(3912|3080)'          # 确认没有别的 web 实例在跑同一家公司
+pgrep -fa 'dsh --profile asrun'           # 有残留 headless 进程就先确认再处理
+```
+
+**恢复清单**
+
+| 坏掉的东西 | 表现 | 恢复动作 |
+| --- | --- | --- |
+| 模型凭据 | `MISSING_CREDENTIAL: NEW_API_API_KEY` | 重新生成 `~/.dsh-as-home/.env-asrun`（0600），或在启动环境里 export |
+| profile / 插件 | `--dump-config` 里缺 agent-software、或 bundle 顺序 core 在 clock 之后 | `node scripts/setup-company-profile.mjs --profile asrun --force`（会重建，数据根不动） |
+| `clock.json` 损坏 | 启动日志提示按首次启动处理、时间回到 08:00 | 正常：把坏的 `clock.json` 归档，时钟按 `startHour` 重新开局；虚拟天数会从第 1 天重算 |
+| 数据根搞混 | 面板是空公司、文件不在预期目录 | 核对 profile patch 的 `dataDir`；旧数据用 `agent-software-archive-*` 命名保留，不要删 |
+| 进程残留 | 公司"没在跑"但时钟还在走 | `pgrep -fa 'dsh'` 找到实例 → 先看 `logs/company-runs/<stamp>/summary.json` 再决定是否终止 |
+| 日志 | 需要复盘一轮 | `~/.dsh-as-home/logs/company-runs/<stamp>/{prompt.md,run.log,summary.json}` |
+
+原则：**归档不删除**（数据根、profile、clock.json 都一样）。旧数据留着，新数据换目录，比"就地修"安全。
+
+## 10. 任务生命周期（`in_progress` → `done` / `stale`）
+
+```
+assign_task ──► in_progress ──complete_task(taskId, result, artifacts)──► done   （计入"已交付"）
+                     │
+                     └─ 超过 staleAfterHours（默认 2 虚拟小时）──► stale          （不计入交付）
+```
+
+- **只有 `complete_task` 写 `done`**，只有扫描写 `stale`；没有任何"从进程事件猜完成"的路径。
+- `assign_task` 会自动在唤醒消息末尾追加 `[收口要求]`（`agent-software-roles.autoCompletionHint`，默认开）。所以"人忘了在任务里写收口要求"不再会让任务必然 stale。
+- 角色只能收口**自己**的任务；人类主会话可收口任何任务（reviewer 身份）。重复收口幂等，保留第一次的 `result/artifacts`。
+- 超时按**虚拟小时**算（`startedVirtual` → `clock.now()`）；`staleAfterHours: 0` 关闭扫描。
+- `tasks.json` 的字段约定：`*Virtual`（`startedVirtual`/`completedVirtual`/`staleAt`）是**虚拟公司时间**，参与"是否超时/是否交付"的判断；`createdAt`/`startedAt`/`completedAt`/`staleAtWall` 是**墙钟**，只用于排查。
+- 历史任务（2026-12-01 之前写的、没有 `startedVirtual`）在扫描时按**真实时间**计龄，因此会显示 `stale` —— 这是预期，不做数据迁移。
+- 看板：`company_tasks` 与面板「任务」卡都分列 `in_progress / done / stale / failed`，`stale` 单独计数、`delivered` 只数 `done`。
+
+## 11. 面板布局：需要人工目检一次
+
+自动化能覆盖的是"数据 → 结构 → class 差异化"（`packages/panel/test/render.test.mjs`：公司名、虚拟日、角色列表、任务列表、`done` 与 `stale` 的 class/文案不同）；**布局与 CSS 由浏览器决定，必须人工目检一次**：
+`DSH_HOME=~/.dsh-as-home dsh web --port 3912 --no-open --host 127.0.0.1` → 打开侧栏「虚拟公司」→ 看总览卡的"任务"表、`stale` 行是否醒目、窄屏是否溢出。目检结论写回本文件（附日期）。

@@ -726,6 +726,24 @@ export function createRolesService(options) {
   }
 
   /**
+   * Append the explicit-completion requirement to a wake message.
+   *
+   * The second trial only closed its task because the *prompt* spelled
+   * `complete_task` out by hand. That makes delivery depend on the human
+   * remembering, so the requirement is appended here instead — a role that never
+   * calls `complete_task` is stale by design, not by accident.
+   *
+   * @param {string} text wake body
+   * @param {string} id task id
+   * @returns {string} body with the hint
+   */
+  function withCompletionHint(text, id) {
+    if (settings.autoCompletionHint !== true) return text
+    const hint = `[收口要求] 完成后必须调用 complete_task(taskId="${id}", result="<一句话结论>", artifacts=[<产物路径>])；未调用将被标记为 stale，且不计入已交付。`
+    return `${text}\n\n${hint}`
+  }
+
+  /**
    * Register a task and wake the role.
    *
    * @param {string} roleId role id
@@ -753,7 +771,7 @@ export function createRolesService(options) {
     next.push(record)
     store.writeJson(pathsOf(roleId).tasks, next)
     try {
-      await wake(roleId, { title, body: body === '' ? title : body })
+      await wake(roleId, { title, body: withCompletionHint(body === '' ? title : body, record.id) })
     } catch (error) {
       record.status = 'failed'
       record.error = messageOf(error)

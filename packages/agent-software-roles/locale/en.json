@@ -36,6 +36,10 @@
     "staleAfterHours": {
       "label": "Stale after hours",
       "description": "Virtual hours before an open task is reported stale (never done); 0 disables."
+    },
+    "autoCompletionHint": {
+      "label": "Automatic completion hint",
+      "description": "Append a “must call complete_task” requirement to every dispatched task; disable to send the body untouched."
     }
   },
   "panel": {

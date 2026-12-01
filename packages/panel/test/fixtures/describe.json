@@ -277,7 +277,8 @@
         "contextSummaryChars": 800,
         "hireTimeoutMs": 60000,
         "autoDailyWrap": true,
-        "staleAfterHours": 2
+        "staleAfterHours": 2,
+        "autoCompletionHint": true
       }
     },
     {

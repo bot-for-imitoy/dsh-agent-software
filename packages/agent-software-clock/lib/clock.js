@@ -133,13 +133,20 @@ export function createClock(options) {
   /**
    * Current phase at one instant.
    *
+   * Four values, persisted in `clock.json` so summaries never show `?`:
+   * `before_work` (before `startHour`), `working`, `after_work` (from
+   * `endHour`), and `off` (the clock is paused or stopped). "Paused" is no
+   * longer a phase: it is reported separately as `paused: true` so callers can
+   * tell "the company is between shifts" from "somebody froze the clock".
+   *
    * @param {number} epochMs instant
-   * @returns {'working' | 'off' | 'paused'} phase
+   * @returns {'before_work' | 'working' | 'after_work' | 'off'} phase
    */
   function phaseOf(epochMs) {
-    if (paused) return 'paused'
-    if (!running) return 'off'
-    return isInShift(epochMs, window) ? 'working' : 'off'
+    if (paused || !running) return 'off'
+    if (isInShift(epochMs, window)) return 'working'
+    const minutes = zonedParts(epochMs, settings.timezone).hour * 60 + zonedParts(epochMs, settings.timezone).minute
+    return minutes < window.startHour * 60 ? 'before_work' : 'after_work'
   }
 
   /**
@@ -168,7 +175,12 @@ export function createClock(options) {
     const savedAnchor = typeof state.anchorDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(state.anchorDate)
       ? state.anchorDate
       : dateKey(savedMs, settings.timezone)
-    return { simMs: savedMs, anchorDate: savedAnchor }
+    // Older files had no `phase`/`paused`. Treat them as a compat upgrade: the
+    // next persist (forced right after load) derives and writes both fields, so
+    // a summary never has to print `?` again.
+    const legacy = typeof state.phase !== 'string'
+    if (legacy) logger.info?.(`[agent-software-clock] ${STATE_FILE} 没有 phase 字段：按当前时刻推导并回写（兼容旧文件）。`)
+    return { simMs: savedMs, anchorDate: savedAnchor, legacy }
   }
 
   /**
@@ -189,6 +201,9 @@ export function createClock(options) {
         date: dateKey(simMs, settings.timezone),
         time: timeKey(simMs, settings.timezone),
         dayIndex: dayIndexAt(simMs),
+        phase: phaseOf(simMs),
+        paused: paused === true,
+        running: running === true,
         savedAt: new Date(real).toISOString(),
       })
       lastPersistRealMs = real
@@ -648,7 +663,8 @@ export function createClock(options) {
      *
      * @returns {{
      *   date: string, time: string, iso: string, dayIndex: number,
-     *   phase: 'working' | 'off' | 'paused', nextShiftStart: string, nextShiftEnd: string,
+     *   phase: 'before_work' | 'working' | 'after_work' | 'off',
+     *   paused: boolean, running: boolean, nextShiftStart: string, nextShiftEnd: string,
      * }} snapshot
      */
     now() {
@@ -658,6 +674,8 @@ export function createClock(options) {
         iso: new Date(simMs).toISOString(),
         dayIndex: dayIndexAt(simMs),
         phase: phaseOf(simMs),
+        paused: paused === true,
+        running: running === true,
         nextShiftStart: new Date(nextShiftStart(simMs, window)).toISOString(),
         nextShiftEnd: new Date(nextShiftEnd(simMs, window)).toISOString(),
       }
@@ -674,6 +692,10 @@ export function createClock(options) {
       paused = false
       lastRealMs = now()
       startInterval()
+      // Starting changes `running`/`phase`, so the on-disk snapshot must follow
+      // immediately: a summary read right after boot would otherwise show the
+      // pre-start value (including the legacy-upgrade write).
+      persistState(true)
     },
 
     /**
@@ -960,6 +982,10 @@ export function createClock(options) {
       occupancyProbe = undefined
     },
   }
+
+  // A legacy `clock.json` (no `phase`) is upgraded once here, after the
+  // auto-start decision, so the file on disk always carries the current phase.
+  if (restored !== undefined && restored.legacy === true) persistState(true)
 
   return service
 }

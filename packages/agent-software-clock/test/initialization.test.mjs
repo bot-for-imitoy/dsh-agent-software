@@ -70,7 +70,7 @@ test('starting after the shift end still opens at 08:00, not at the host clock',
   const { clock, time } = fixture(Date.UTC(2026, 0, 5, 20, 30))
   assert.equal(clock.now().time, '08:00')
   assert.equal(clock.now().date, '2026-01-05')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'off', 'the clock has not been started yet')
 
   clock.start()
   time.advance(60_000)
@@ -138,4 +138,36 @@ test('the config default is initializeAtShiftStart: true', async () => {
   assert.equal(readConfig({}).initializeAtShiftStart, true)
   assert.equal(readConfig({ initializeAtShiftStart: false }).initializeAtShiftStart, false)
   assert.equal(readConfig({ initializeAtShiftStart: true }).initializeAtShiftStart, true)
+})
+
+test('clock.json carries phase/paused/running, and a legacy file is upgraded in place', () => {
+  // Running clock: the persisted file must state the calendar phase.
+  const running = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  running.clock.start()
+  running.clock.dispose()
+  const written = running.store.readJson('clock.json', null)
+  assert.equal(typeof written.phase, 'string')
+  assert.equal(written.paused, false)
+  assert.equal(written.running, false, 'dispose stops the clock before persisting')
+  assert.equal(written.phase, 'off', 'a stopped clock is off')
+
+  // Legacy file without `phase`: loading derives and rewrites it once.
+  const legacyStore = fakeStore()
+  legacyStore.writeJson('clock.json', {
+    version: 1,
+    simMs: Date.UTC(2026, 0, 6, 9, 15),
+    anchorDate: '2026-01-06',
+    date: '2026-01-06',
+    time: '09:15',
+    dayIndex: 2,
+    savedAt: '2026-01-06T09:15:00.000Z',
+  })
+  const upgraded = fixture(Date.UTC(2026, 0, 6, 9, 20), {}, legacyStore)
+  upgraded.clock.start()
+  const rewritten = legacyStore.readJson('clock.json', null)
+  assert.equal(rewritten.phase, 'working', '09:15 inside 08:00–18:00 is working')
+  assert.equal(rewritten.running, true)
+  assert.equal(rewritten.paused, false)
+  assert.equal(rewritten.date, '2026-01-06', 'the persisted instant is untouched')
+  upgraded.clock.stop()
 })

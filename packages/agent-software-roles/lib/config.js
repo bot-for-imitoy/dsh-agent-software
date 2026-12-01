@@ -35,6 +35,8 @@ export const Config = z.object({
     .description('hire() 等待子代理会话发布完成的超时（毫秒）。'),
   autoDailyWrap: z.boolean().default(true)
     .description('收到 clock 的 shift-end 时，自动为在岗角色写日终总结并压缩上下文。'),
+  autoCompletionHint: z.boolean().default(true)
+    .description('派活时自动在唤醒消息末尾追加"必须调用 complete_task(taskId, ...)"的收口要求，避免交付依赖人记得写。关掉后消息原样发送。'),
   staleAfterHours: z.number().default(2)
     .description('任务超过多少个**虚拟小时**没有 complete_task 收口，就降级为 stale（不是 done）。0 关闭。默认 2。'),
 })
@@ -95,6 +97,7 @@ export function readConfig(config = {}) {
   }
 
   return {
+    autoCompletionHint: setting(config.autoCompletionHint) !== false,
     staleAfterHours,
     subagentProvider,
     modelProvider,

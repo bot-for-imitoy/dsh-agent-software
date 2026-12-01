@@ -53,14 +53,16 @@ test('time advances 1:1 and the phase follows the shift window', () => {
   const { clock, time } = fixture(start)
   assert.equal(clock.now().phase, 'off', 'not started yet')
   clock.start()
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'before_work', 'started but before startHour')
+  assert.equal(clock.now().paused, false)
+  assert.equal(clock.now().running, true)
   assert.equal(clock.now().time, '07:00')
   assert.equal(clock.now().dayIndex, 1)
 
   time.advance(2 * 60_000)
   clock.tick()
   assert.equal(clock.now().time, '07:02')
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'before_work')
 
   time.advance(59 * 60_000)
   clock.tick()
@@ -86,7 +88,7 @@ test('start emits nothing, then shift-start/hour, shift-end, and day-change', ()
   clock.tick() // 18:01
   events = eventsOf(store)
   assert.ok(events.some(event => event.event === 'shift-end'))
-  assert.equal(clock.now().phase, 'off')
+  assert.equal(clock.now().phase, 'after_work', '18:01 is after work, not a stopped clock')
 
   time.advance(6 * 3600_000)
   clock.tick() // next day 00:01
@@ -113,7 +115,8 @@ test('pause freezes simulated time and resume continues from there', () => {
   const { clock, time } = fixture(Date.UTC(2026, 0, 5, 9, 0))
   clock.start()
   clock.pause()
-  assert.equal(clock.now().phase, 'paused')
+  assert.equal(clock.now().phase, 'off', 'a paused clock reports off…')
+  assert.equal(clock.now().paused, true, '…and says so separately')
   time.advance(3600_000)
   clock.tick()
   assert.equal(clock.now().time, '09:00', 'paused time must not advance')
@@ -141,7 +144,7 @@ test('skipToShiftEnd and skipToNextShift move simulated time directly', () => {
   const atEnd = clock.skipToShiftEnd()
   assert.equal(atEnd.time, '18:00')
   assert.equal(atEnd.date, '2026-01-05')
-  assert.equal(atEnd.phase, 'off')
+  assert.equal(atEnd.phase, 'after_work', 'shift end is after_work, not a stopped clock')
   assert.equal(clock.panel().nextShiftEnd, '2026-01-06T18:00:00.000Z')
   assert.ok(eventsOf(store).some(event => event.event === 'shift-end' && event.time === '18:00'))
 

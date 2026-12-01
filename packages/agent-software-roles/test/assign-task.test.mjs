@@ -185,3 +185,36 @@ test('the human session can close any task', async () => {
     h.cleanup()
   }
 })
+
+
+test('assign_task appends the required complete_task call to the wake message', async () => {
+  const h = createHarness()
+  try {
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const agent = h.live.get(role.sessionId)
+    const task = await h.service.assign(role.id, { title: '写文档', body: '写一份 README。' })
+    const message = agent.calls[0].content[0].text
+    assert.match(message, /写一份 README/)
+    assert.match(message, /\[收口要求\]/)
+    assert.match(message, /complete_task/)
+    assert.match(message, new RegExp(task.id), 'the hint must name the actual task id')
+    assert.match(message, /stale/, 'the hint must say what happens without it')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('autoCompletionHint = false sends the body untouched', async () => {
+  const h = createHarness({ config: { autoCompletionHint: false } })
+  try {
+    const role = await h.service.hire('architect', { name: 'Ada' })
+    const agent = h.live.get(role.sessionId)
+    await h.service.assign(role.id, { title: '写文档', body: '写一份 README。' })
+    const message = agent.calls[0].content[0].text
+    assert.match(message, /写一份 README/)
+    assert.doesNotMatch(message, /\[收口要求\]/, 'no automatic completion hint when disabled')
+    assert.doesNotMatch(message, /taskId="/, 'the disabled hint must not name a task id')
+  } finally {
+    h.cleanup()
+  }
+})

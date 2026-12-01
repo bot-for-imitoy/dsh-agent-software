@@ -36,6 +36,10 @@
     "staleAfterHours": {
       "label": "任务超时小时数",
       "description": "任务超过多少个虚拟小时没有 complete_task 收口就降级为 stale（不是 done）；0 关闭。"
+    },
+    "autoCompletionHint": {
+      "label": "自动收口要求",
+      "description": "派活时自动在唤醒消息末尾追加“必须调用 complete_task”的要求；关掉后消息原样发送。"
     }
   },
   "panel": {

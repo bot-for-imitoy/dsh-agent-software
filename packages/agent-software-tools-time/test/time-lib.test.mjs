@@ -66,8 +66,10 @@ describe('helpers', () => {
 
   it('labels every clock phase in Chinese', () => {
     assert.equal(humanStamp({ date: '2026-11-27', time: '14:05', phase: 'working' }), '2026-11-27 14:05（班内）')
-    assert.equal(humanStamp({ date: '2026-11-27', time: '18:05', phase: 'off' }), '2026-11-27 18:05（班外）')
-    assert.equal(humanStamp({ date: '2026-11-27', time: '09:00', phase: 'paused' }), '2026-11-27 09:00（暂停）')
+    assert.equal(humanStamp({ date: '2026-11-27', time: '07:05', phase: 'before_work' }), '2026-11-27 07:05（未上班）')
+    assert.equal(humanStamp({ date: '2026-11-27', time: '18:05', phase: 'after_work' }), '2026-11-27 18:05（已下班）')
+    assert.equal(humanStamp({ date: '2026-11-27', time: '09:00', phase: 'off' }), '2026-11-27 09:00（停表）')
+    assert.equal(humanStamp({ date: '2026-11-27', time: '09:00', phase: 'paused' }), '2026-11-27 09:00（已暂停）')
     assert.equal(humanStamp({ date: '2026-11-27', time: '09:00', phase: 'weird' }), '2026-11-27 09:00（weird）')
   })
 

@@ -57,16 +57,20 @@ describe('get_time', () => {
     })
   })
 
-  it('maps paused and off phases to 暂停 and 班外', () => {
+  it('labels the four calendar phases and keeps legacy values readable', () => {
     const clock = createFakeClock()
     const env = environment({ clock })
 
-    clock.setPhase('paused')
-    assert.equal(getTime({}, env).human, '2026-11-27 14:05（暂停）')
-
+    clock.setPhase('before_work')
+    assert.equal(getTime({}, env).human, '2026-11-27 14:05（未上班）')
+    clock.setPhase('after_work')
+    assert.equal(getTime({}, env).human, '2026-11-27 14:05（已下班）')
     clock.setPhase('off')
-    assert.equal(getTime({}, env).human, '2026-11-27 14:05（班外）')
+    assert.equal(getTime({}, env).human, '2026-11-27 14:05（停表）')
     assert.equal(getTime({}, env).now.phase, 'off')
+    // Legacy snapshots (old clock or a paused clock) still render.
+    clock.setPhase('paused')
+    assert.equal(getTime({}, env).human, '2026-11-27 14:05（已暂停）')
   })
 
   it('still succeeds without a role: roleId null and reminders empty', () => {

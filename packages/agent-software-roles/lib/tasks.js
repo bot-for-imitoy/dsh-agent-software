@@ -13,6 +13,13 @@
  * `done` is only ever written by an explicit `complete_task` call; the clock
  * sweep only ever writes `stale`. Nothing in this module infers success.
  *
+ * Timestamp convention for `tasks.json` (one clock per field, never mixed):
+ *   - plain names (`createdAt`, `startedAt`, `completedAt`, `updatedAt`,
+ *     `staleAtWall`) are **wall clock** ISO instants, for debugging/forensics;
+ *   - `*Virtual` names (`startedVirtual`, `completedVirtual`, `staleAt`) are
+ *     **virtual company time** (`YYYY-MM-DDTHH:mm:ss`, no zone) and are the only
+ *     values the stale/age logic and the "delivered" judgement use.
+ *
  * The functions are pure so the tests can drive the whole lifecycle without a
  * DSH host.
  *
@@ -152,7 +159,10 @@ export function sweepTaskList(tasks, { nowIso, clockIso = null, staleAfterHours 
     const hours = openTaskHours(task, { nowIso, clockIso })
     if (hours === null || hours < limit) continue
     task.status = 'stale'
-    task.staleAt = nowIso
+    // Virtual by contract (see the module header): the wall clock is kept aside
+    // for debugging and must never be used to compute "how long has this hung".
+    task.staleAt = clockIso
+    task.staleAtWall = nowIso
     task.staleAfterHours = limit
     task.staleReason = `超过 ${limit} 个虚拟小时未收到 complete_task 收口`
     task.updatedAt = nowIso
@@ -192,6 +202,7 @@ export function summarizeTasks(perRole, { nowIso, clockIso = null }) {
         completedVirtual: typeof task.completedVirtual === 'string' ? task.completedVirtual : null,
         completedAt: typeof task.completedAt === 'string' ? task.completedAt : null,
         staleAt: typeof task.staleAt === 'string' ? task.staleAt : null,
+        staleAtWall: typeof task.staleAtWall === 'string' ? task.staleAtWall : null,
         result: typeof task.result === 'string' ? task.result : null,
         artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
       })
