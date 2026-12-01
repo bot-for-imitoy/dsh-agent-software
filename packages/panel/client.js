@@ -2281,7 +2281,15 @@ window.__ModuleLoader__.load({
       const counts = tasks.counts || {}
       const day = Number.isInteger(company.day) ? String(company.day) : null
       const name = company.name || 'AgentSoftware'
-      const title = day === null ? `${name} · ${t.tasks}` : `${name} · ${String(t.companyDay || '%s').replace('%s', day)}`
+      // The episode label already carries both timelines (项目第 N 天（dayIndex=M）);
+      // fall back to the calendar-only label for older Host snapshots.
+      const episodeLabel = company.episode && typeof company.episode.label === 'string' && company.episode.label !== ''
+        ? company.episode.label
+        : null
+      const dayLabel = episodeLabel !== null
+        ? episodeLabel
+        : (day === null ? null : String(t.companyDay || '%s').replace('%s', day))
+      const title = dayLabel === null ? `${name} · ${t.tasks}` : `${name} · ${dayLabel} · ${t.tasks}`
       const subtitle = `${t.tasksDelivered} ${tasks.delivered == null ? (counts.done || 0) : tasks.delivered}` +
         ` · ${t.tasksStale} ${counts.stale == null ? 0 : counts.stale}` +
         (tasks.staleAfterHours == null ? '' : ` · >${tasks.staleAfterHours}h`)

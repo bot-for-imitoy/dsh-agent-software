@@ -299,9 +299,15 @@ async function main() {
   mkdirSync(clientDir, { recursive: true })
   mkdirSync(path.dirname(verifyTarget), { recursive: true })
 
-  const prompt = args['prompt-file'] === undefined
+  const basePrompt = args['prompt-file'] === undefined
     ? sprintPrompt()
     : readFileSync(path.resolve(String(args['prompt-file'])), 'utf8')
+  // `--new-episode` keeps the company but starts a clean project board: the
+  // previous tasks are archived (not deleted) by the roles plugin, and the board
+  // only shows the new episode. `--reset` archives the whole data root instead.
+  const prompt = args['new-episode'] === true
+    ? `【开局】先调用 start_episode（reason="run-company --new-episode"）开新项目并记录返回的 episode id 与 label，再执行下面的任务。\n\n${basePrompt}`
+    : basePrompt
   const promptPath = path.join(logsDir, 'prompt.md')
   writeFileSync(promptPath, prompt)
 
@@ -324,12 +330,19 @@ async function main() {
   const runArgs = ['--profile', profile, 'headless', '--permission-mode', String(args['permission-mode'] ?? 'workspace-write')]
   if (args.resume !== undefined) runArgs.push('--session-id', String(args.resume))
   runArgs.push(prompt)
+  const episodeBefore = (() => {
+    try { return JSON.parse(readFileSync(path.join(dataDir, 'episode.json'), 'utf8')) } catch { return null }
+  })()
   const run = await exec(dshBin, runArgs, {
     cwd: clientDir,
     env: { DSH_HOME: home, ...(apiKey === undefined ? {} : { NEW_API_API_KEY: apiKey }) },
     timeoutMs: timeoutMin * 60_000,
   })
   writeFileSync(path.join(logsDir, 'run.log'), `${run.stdout}\n--- stderr ---\n${run.stderr}\n`)
+  const episodeAfter = (() => {
+    try { return JSON.parse(readFileSync(path.join(dataDir, 'episode.json'), 'utf8')) } catch { return null }
+  })()
+  console.log(`  episode   ${episodeBefore?.id ?? '(none)'} → ${episodeAfter?.id ?? '(none)'}`)
   const finalText = run.stdout.trim().split('\n').filter(line => !line.startsWith('dsh: reasoning:')).join('\n')
   console.log(`  退出码 ${run.code}${run.timedOut === true ? '（超时被终止）' : ''}`)
   const sessionId = newestSessionId()

@@ -264,6 +264,46 @@ export async function assignTask(args = {}, exec, env) {
 
 
 /**
+ * Run one `start_episode` call: archive the current project's tasks and open a
+ * new episode. Human-only — a role must not be able to wipe the board it is
+ * working on.
+ *
+ * @param {{ reason?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} `{ ok:true, episode, archived, tasks }` or a failure
+ */
+export async function startEpisodeTool(args = {}, exec, env) {
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  if (callerRole !== undefined) {
+    return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能开新 episode（会清空当前看板）。`)
+  }
+  let outcome
+  try {
+    outcome = env.service.startEpisode()
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_EPISODE'), messageOf(error))
+  }
+  const view = typeof env.service.episode === 'function' ? env.service.episode() : null
+  return {
+    ok: true,
+    episode: outcome.episode.id,
+    previous: outcome.previous?.id ?? null,
+    archived: outcome.archived,
+    archivedTasks: outcome.tasks,
+    projectDay: view?.projectDay ?? null,
+    dayIndex: view?.dayIndex ?? null,
+    label: view?.label ?? null,
+    reason: typeof args.reason === 'string' ? args.reason : null,
+  }
+}
+
+/**
  * Run one `reply_to_role` call.
  *
  * A reply is not a task: it must not flip the role to `working` unless the
@@ -436,6 +476,31 @@ export function createRoleTools(env) {
       timeoutMs: 60_000,
       async execute(args, exec) {
         return assignTask(args, exec, env)
+      },
+    }),
+    defineTool({
+      name: 'start_episode',
+      description: '开一个新项目（episode）：把当前所有角色的任务**归档**到 `<root>/archive/tasks-<ts>.json`，清空当前任务列表，并写入新的 episode 记录。仅人类主会话可调用。之后新任务都带新 episode，看板不再混着上一单。',
+      parameters: {
+        reason: {
+          type: 'string',
+          description: '开新项目的原因（写入日志/交付记录，可选）。',
+        },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) {
+          return [{ type: 'text', text: `✗ ${value.code ?? 'E_EPISODE'}: ${value.error ?? '未知错误'}` }]
+        }
+        const lines = [
+          `✓ 已开新 episode：${value.episode}（上一个 ${value.previous ?? '无'}）`,
+          `  时间轴：${value.label ?? '（未知）'}`,
+          `  归档任务：${value.archivedTasks ?? 0} 条 → ${value.archived ?? '（没有任务，未归档）'}`,
+        ]
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 30_000,
+      async execute(args, exec) {
+        return startEpisodeTool(args, exec, env)
       },
     }),
     defineTool({

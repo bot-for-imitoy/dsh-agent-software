@@ -88,6 +88,7 @@ function snapshotFixture() {
       day: 2,
       dayDate: '2026-12-02',
       ageDays: 1,
+      episode: { id: 'ep-1', projectDay: 2, dayIndex: 7, label: '项目第 2 天（dayIndex=7）' },
       tasks: {
         counts: { in_progress: 1, done: 1, stale: 1, failed: 0, total: 3 },
         delivered: 1,
@@ -127,7 +128,7 @@ test('the panel renders the company name, the virtual day, the roster and the ta
   const tasksView = render({ type: pages.CompanyTasksCard, props: { company, t: zh }, children: [] })
   const taskText = tasksView.text.join(' | ')
   assert.match(taskText, /AgentSoftware/, 'company name must be on screen')
-  assert.match(taskText, /第 2 天/, 'the virtual day comes from the clock')
+  assert.match(taskText, /项目第 2 天（dayIndex=7）/, 'both timelines are shown together, never as one number')
   assert.match(taskText, /实现贪吃蛇/, 'task titles must render')
   assert.match(taskText, /已完成/, 'done label')
   assert.match(taskText, /超时未收口/, 'stale label')
@@ -167,7 +168,7 @@ test('done and stale are distinguishable: different class, different label, stal
 })
 
 test('an unknown clock renders a placeholder instead of day 0', () => {
-  const company = { ...snapshotFixture().company, day: null }
+  const company = { ...snapshotFixture().company, day: null, episode: null }
   const view = render({ type: pages.CompanyTasksCard, props: { company, t: TEXT.zh }, children: [] })
   const text = view.text.join(' | ')
   assert.doesNotMatch(text, /第 0 天/)

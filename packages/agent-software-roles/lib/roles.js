@@ -20,6 +20,7 @@ import { buildRolePrompt, buildWakePrompt } from './prompt.js'
 import { createDelivery } from './delivery.js'
 import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
 import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
+import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
 
 /** The four role states from SPEC-P1 §2.3. */
 export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
@@ -655,6 +656,80 @@ export function createRolesService(options) {
   }
 
   /**
+   * Current episode, created on first use.
+   *
+   * The episode is the project boundary: tasks carry its id, and starting a new
+   * one archives the previous tasks instead of mixing two projects on the board.
+   *
+   * @returns {object} episode record
+   */
+  function episodeOf() {
+    const existing = readEpisode(store)
+    if (existing !== null) return existing
+    return createEpisode(store, { nowIso: new Date().toISOString(), clock: clockSnapshot() })
+  }
+
+  /**
+   * Start a new episode: archive every current task, then rotate the record.
+   *
+   * Archiving is a move into `archive/tasks-<ts>.json` (RUNBOOK §9: archive, do
+   * not delete). The archived document keeps the old episode id, so old tasks
+   * remain findable without appearing on the current board.
+   *
+   * @returns {{ previous: object | null, episode: object, archived: string | null, tasks: number }} outcome
+   */
+  function startEpisode() {
+    const previous = episodeOf()
+    const nowIso = new Date().toISOString()
+    const perRole = {}
+    let total = 0
+    for (const role of list()) {
+      const tasks = readTasks(role.id)
+      if (tasks.length === 0) continue
+      perRole[role.id] = tasks
+      total += tasks.length
+      writeTasks(role.id, [])
+    }
+    let archived = null
+    if (total > 0) {
+      archived = `archive/tasks-${nowIso.replace(/[-:.TZ]/g, '')}.json`
+      store.writeJson(archived, {
+        episode: previous,
+        archivedAt: nowIso,
+        counts: { tasks: total, roles: Object.keys(perRole).length },
+        tasks: perRole,
+      })
+    }
+    const episode = createEpisode(store, { nowIso, clock: clockSnapshot() })
+    logger.info?.(`[agent-software-roles] 新 episode ${episode.id}：归档 ${total} 个旧任务 → ${archived ?? '(无)'}`)
+    return { previous, episode, archived, tasks: total }
+  }
+
+  /**
+   * Episode + derived calendar for panels and tools.
+   *
+   * @returns {object} view with `projectDay` / `dayIndex` / `label`
+   */
+  function episodeView() {
+    const episode = episodeOf()
+    const current = stamp()
+    const clock = clockSnapshot()
+    const dayIndex = Number.isInteger(clock?.dayIndex) ? clock.dayIndex : null
+    const projectDay = projectDayOf(episode, dayIndex)
+    return {
+      id: episode.id,
+      startedAt: episode.startedAt ?? null,
+      startedDayIndex: Number.isInteger(episode.startedDayIndex) ? episode.startedDayIndex : null,
+      startedVirtual: episode.startedVirtual ?? null,
+      dayIndex,
+      projectDay,
+      label: dayLabel(projectDay, dayIndex),
+      date: current.date,
+      time: current.time,
+    }
+  }
+
+  /**
    * Explicitly close one task as done.
    *
    * This is the only writer of `done`: completion is reported by the role (or
@@ -730,12 +805,19 @@ export function createRolesService(options) {
   function tasksView() {
     const current = stamp()
     sweepStaleTasks()
-    const perRole = list().map(role => ({ roleId: role.id, roleName: role.name, tasks: readTasks(role.id) }))
+    const episode = episodeOf()
+    const perRole = list().map(role => ({
+      roleId: role.id,
+      roleName: role.name,
+      // Tasks without an episode predate the episode boundary; they belong to
+      // the archived past, so the current board hides them.
+      tasks: readTasks(role.id).filter(task => sameEpisode(task?.episode, episode.id)),
+    }))
     const view = summarizeTasks(perRole, {
       nowIso: new Date().toISOString(),
       clockIso: `${current.date}T${current.time}:00`,
     })
-    return { ...view, staleAfterHours: settings.staleAfterHours }
+    return { ...view, staleAfterHours: settings.staleAfterHours, episode }
   }
 
   /**
@@ -826,6 +908,7 @@ export function createRolesService(options) {
       nowIso,
       clockIso: `${current.date}T${current.time}:00`,
     })
+    record.episode = episodeOf().id
     const tasks = store.readJson(pathsOf(roleId).tasks, [])
     const next = Array.isArray(tasks) ? tasks : []
     next.push(record)
@@ -1057,6 +1140,7 @@ export function createRolesService(options) {
       })),
       count: roles.length,
       recentWakes: recent.slice(0, 20),
+      episode: episodeView(),
       tasks: tasksView(),
       budget: {
         dailyLimitUsd: settings.dailyBudgetUsd,
@@ -1170,6 +1254,8 @@ export function createRolesService(options) {
     wake,
     assign,
     reply,
+    startEpisode,
+    episode: episodeView,
     completeTask,
     tasks: tasksView,
     sweepStaleTasks,

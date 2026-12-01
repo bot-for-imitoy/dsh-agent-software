@@ -38,6 +38,39 @@ export const TODO_STATUSES = Object.freeze(['open', 'done', 'all'])
  * readable so older `tasks.json` files still render (normalized on read).
  * `stale` is never folded into `done`: a timeout is not a delivery.
  */
+/**
+ * Current episode id, when the company has one.
+ *
+ * @param {object} store `agentSoftwareStore`
+ * @returns {string | null} episode id
+ */
+export function currentEpisodeId(store) {
+  try {
+    const record = store.readJson('episode.json', null)
+    return record !== null && typeof record === 'object' && typeof record.id === 'string' && record.id !== ''
+      ? record.id
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Filter tasks to the current episode.
+ *
+ * Legacy tasks (no `episode`) predate the boundary and belong to the archived
+ * past; showing them on the new project's board is what R3-1 was about.
+ *
+ * @param {object[]} tasks tasks
+ * @param {string | null} episodeId current episode id (null = no boundary yet)
+ * @returns {object[]} tasks belonging to the current episode
+ */
+export function filterByEpisode(tasks, episodeId) {
+  const list = Array.isArray(tasks) ? tasks : []
+  if (episodeId === null) return list
+  return list.filter(task => String(task?.episode ?? '') === episodeId)
+}
+
 export const TASK_STATUSES = Object.freeze(['in_progress', 'done', 'stale', 'failed', 'cancelled', 'queued', 'working'])
 
 /**
@@ -399,7 +432,7 @@ export async function companyOverview(_args, env) {
     todoSummary.done += counts.done
     todoSummary.overdue += counts.overdue
 
-    for (const task of readTasks(store, role.id)) {
+    for (const task of filterByEpisode(readTasks(store, role.id), currentEpisodeId(store))) {
       taskSummary.total += 1
       const taskStatus = normalizeTaskStatus(task.status)
       if (taskStatus === 'in_progress') taskSummary.in_progress += 1
@@ -476,7 +509,7 @@ export async function companyRoster(args, env) {
   const now = nowMs(services.clock)
   const enriched = rows.slice(0, limit).map(role => {
     const todos = readTodos(services.store, role.id)
-    const tasks = readTasks(services.store, role.id)
+    const tasks = filterByEpisode(readTasks(services.store, role.id), currentEpisodeId(services.store))
     return {
       ...role,
       todos: todoCounts(todos, now),
@@ -607,8 +640,9 @@ export async function companyTasks(args, env) {
 
   const rows = []
   const byStatus = { in_progress: 0, done: 0, stale: 0, failed: 0, cancelled: 0, unknown: 0, delivered: 0 }
+  const episodeId = currentEpisodeId(services.store)
   for (const role of targets) {
-    for (const task of readTasks(services.store, role.id)) {
+    for (const task of filterByEpisode(readTasks(services.store, role.id), episodeId)) {
       const normalized = normalizeTaskStatus(task.status)
       byStatus[normalized] = (byStatus[normalized] ?? 0) + 1
       if (normalized === 'done') byStatus.delivered += 1

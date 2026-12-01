@@ -633,6 +633,22 @@ export function createCompanyReader(ctx) {
     } catch (error) {
       errors.push({ source: 'tasks', message: error instanceof Error ? error.message : String(error) })
     }
+    // Episode + derived project day: the panel must show both timelines at once
+    // (`项目第 2 天（dayIndex=7）`) so they cannot be read as the same number.
+    let episode = null
+    try {
+      const view = typeof rolesService?.episode === 'function' ? rolesService.episode() : null
+      if (view !== null && typeof view === 'object') {
+        episode = {
+          id: view.id ?? null,
+          projectDay: Number.isInteger(view.projectDay) ? view.projectDay : null,
+          dayIndex: Number.isInteger(view.dayIndex) ? view.dayIndex : null,
+          label: typeof view.label === 'string' ? view.label : null,
+        }
+      }
+    } catch (error) {
+      errors.push({ source: 'episode', message: error instanceof Error ? error.message : String(error) })
+    }
     let identity = { name: 'AgentSoftware', day: null, dayDate: null, ageDays: null }
     try {
       const store = get('agentSoftwareStore')
@@ -652,6 +668,7 @@ export function createCompanyReader(ctx) {
     return {
       generatedAt,
       ...identity,
+      episode,
       tasks,
       employees,
       computers,
