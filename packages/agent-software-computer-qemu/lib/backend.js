@@ -26,6 +26,9 @@ import path from 'node:path'
 import { CODES, QemuError, commandFailure, messageOf } from './errors.js'
 import { readConfig, setting } from './config.js'
 import { runProcess, runProcessSync, trimBytes } from './process.js'
+import {
+  sshArgv, sshEnv, sshOptions as sharedSshOptions, sshTarget as sharedSshTarget,
+} from '../../agent-software-computers/lib/remote.js'
 
 /** State file inside the Host role computer directory. */
 export const STATE_FILE = 'qemu.json'
@@ -101,8 +104,7 @@ export function xmlEscape(value) {
  * @returns {string} target
  */
 export function sshTarget(config) {
-  if (config.sshHost.includes('@') || config.sshUser === '') return config.sshHost
-  return `${config.sshUser}@${config.sshHost}`
+  return sharedSshTarget(config)
 }
 
 /**
@@ -112,10 +114,10 @@ export function sshTarget(config) {
  * @returns {string[]} options
  */
 function sshOptions(config) {
-  const seconds = Math.max(1, Math.ceil(config.probeTimeoutMs / 1000))
-  const options = ['-p', String(config.sshPort), '-o', 'BatchMode=yes', '-o', `ConnectTimeout=${seconds}`]
-  if (config.sshIdentityFile !== '') options.push('-i', config.sshIdentityFile)
-  return options
+  // Delegated to the shared runner (P3-2): it also pins `LC_ALL=C`, which is
+  // what makes `virsh` answer in English regardless of the operator's locale
+  // (QEMU-1).
+  return sharedSshOptions({ ...config, sshConnectTimeoutMs: config.probeTimeoutMs })
 }
 
 /**
@@ -240,6 +242,12 @@ export function createQemuBackend(options) {
         maxBytes: runOptions.maxBytes ?? cfg.maxOutputBytes,
         input: runOptions.input,
         signal: runOptions.signal,
+        // QEMU-1: `virsh` localizes its messages. Without this the operator's
+        // `LANG=zh_CN.UTF-8` turned "domain does not exist" into
+        // "错误：无法获得域…", which no English regex matched, so a missing
+        // domain was reported as a hard failure. Set for every call, local or
+        // remote: a local `virsh` is just as localized as a remote one.
+        env: { ...(runOptions.env ?? process.env), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' },
       })
     } catch (error) {
       throw new QemuError(CODES.SPAWN, `无法执行 ${argv[0]}：${messageOf(error)}`, { cause: error })
@@ -432,6 +440,27 @@ export function createQemuBackend(options) {
   }
 
   /**
+   * Whether a failed `virsh` call means "that domain does not exist".
+   *
+   * QEMU-1: the English patterns are the primary signal, and `LC_ALL=C` makes
+   * them reliable. The Chinese patterns are a second line of defence for the
+   * paths the environment cannot reach — `virsh -c qemu+ssh://…` runs on the
+   * remote host through libvirt, which may have its own locale settings, and a
+   * pre-built `virsh` wrapper can reset the environment. Without them a missing
+   * domain is reported as a hard error, which is what made the backend
+   * unusable under a Chinese locale.
+   *
+   * @param {{ stdout?: string, stderr?: string }} result command result
+   * @returns {boolean} whether the domain is reported missing
+   */
+  function looksMissingDomain(result) {
+    const text = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`
+    return /failed to get domain|domain not found|no domain with matching name|not found/i.test(text)
+      // 中文 virsh 文案（zh_CN）：「错误：无法获得域」「找不到域」「没有匹配的域」。
+      || /无法获得域|找不到域|没有匹配的域|域.*不存在|未找到域/i.test(text)
+  }
+
+  /**
    * Domain state, or null when the domain does not exist.
    *
    * @param {any} cfg config
@@ -441,8 +470,7 @@ export function createQemuBackend(options) {
   async function domainState(cfg, domain) {
     const result = await virsh(cfg, ['domstate', domain], { timeoutMs: Math.min(cfg.execTimeoutMs, 20_000) })
     if (result.code === 0) return result.stdout.trim().split('\n')[0].trim().toLowerCase()
-    const text = `${result.stderr}\n${result.stdout}`
-    if (/failed to get domain|domain not found|no domain with matching name|not found/i.test(text)) return null
+    if (looksMissingDomain(result)) return null
     throw new QemuError(CODES.QEMU, `virsh domstate ${domain} 失败：${commandFailure(result)}`)
   }
 
@@ -456,7 +484,10 @@ export function createQemuBackend(options) {
   async function startDomain(cfg, domain) {
     const result = await virsh(cfg, ['start', domain], { timeoutMs: Math.min(cfg.execTimeoutMs, 60_000) })
     if (result.code === 0) return true
-    if (/already (active|running)/i.test(`${result.stderr}\n${result.stdout}`)) return false
+    // English is primary (LC_ALL=C); Chinese is the fallback for the libvirt
+    // paths that set their own locale (see `looksMissingDomain`).
+    if (/already (active|running)/i.test(`${result.stderr}\n${result.stdout}`)
+      || /已.*(运行|激活|启动)/.test(`${result.stderr}\n${result.stdout}`)) return false
     throw new QemuError(CODES.QEMU, `virsh start ${domain} 失败：${commandFailure(result)}`)
   }
 
@@ -851,7 +882,10 @@ export function createQemuBackend(options) {
       if (state !== null) {
         if (state === 'running' || state === 'paused') {
           const destroyed = await virsh(cfg, ['destroy', domain], { timeoutMs: Math.min(cfg.execTimeoutMs, 30_000) })
-          if (destroyed.code !== 0 && !/not (running|active)/i.test(`${destroyed.stderr}\n${destroyed.stdout}`)) {
+          const destroyText = `${destroyed.stderr}\n${destroyed.stdout}`
+          if (destroyed.code !== 0
+            && !/not (running|active)/i.test(destroyText)
+            && !/未.*(运行|激活)|不在运行|已停止/.test(destroyText)) {
             throw new QemuError(CODES.QEMU, `virsh destroy ${domain} 失败：${commandFailure(destroyed)}`)
           }
         }

@@ -152,6 +152,66 @@ describe('availability', () => {
   })
 })
 
+describe('QEMU-1: locale independence', () => {
+  it('forces LC_ALL=C on every virsh call so messages stay English', async () => {
+    // The operator's shell here is Chinese; without LC_ALL the remote/local
+    // `virsh` localizes its errors and the English regexes below miss.
+    const data = createFixture()
+    fixtures.push(data)
+    // `fakeRun` calls the handler as `(tool, args, argv, options)`.
+    const run = fakeRun(tool => {
+      if (tool === 'virsh') return { code: 1, stdout: '', stderr: 'failed to get domain' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    // `harness` wants `{ run, calls }`; `fakeRun()` already returns the run fn
+    // with a `calls` array attached, so wrap it under `run`.
+    const { backend } = harness(data, { host: { run, calls: run.calls } })
+    await backend.status(data.ctx).catch(() => {})
+    const virshCall = run.calls.find(call => path.basename(call.argv[0] ?? '') === 'virsh')
+    assert.notEqual(virshCall, undefined, 'status() must have called virsh')
+    assert.equal(virshCall.options.env.LC_ALL, 'C')
+    assert.equal(virshCall.options.env.LANG, 'C')
+  })
+
+  it('reports a missing domain as "not running" for Chinese virsh text too', async () => {
+    // The audit measured this exact string on the host:
+    //   virsh domstate -> 错误：无法获得域 …
+    // LC_ALL=C prevents it, but the libvirt path can run `virsh` on a remote
+    // host with its own locale, so the parser keeps a Chinese fallback.
+    const chineseMessages = [
+      '错误：无法获得域 agent-software-qemu-role-a',
+      '错误：找不到域 agent-software-qemu-role-a',
+      '错误：没有匹配的域 agent-software-qemu-role-a',
+    ]
+    for (const stderr of chineseMessages) {
+      const data = createFixture()
+      fixtures.push(data)
+      const run = fakeRun(tool => {
+        if (tool === 'virsh') return { code: 1, stdout: '', stderr }
+        return { code: 0, stdout: '', stderr: '' }
+      })
+      const { backend } = harness(data, { host: { run, calls: run.calls } })
+      const status = await backend.status(data.ctx)
+      assert.equal(status.ready, false, `expected "not running" for ${JSON.stringify(stderr)}, got ${JSON.stringify(status)}`)
+    }
+  })
+
+  it('still treats an unrecognized virsh failure as an error, not as "absent"', async () => {
+    // The fallback must not swallow genuine failures.
+    const data = createFixture()
+    fixtures.push(data)
+    const run = fakeRun(tool => {
+      if (tool === 'virsh') return { code: 1, stdout: '', stderr: 'error: Failed to connect socket to /run/libvirt/libvirt-sock' }
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    const { backend } = harness(data, { host: { run, calls: run.calls } })
+    await assert.rejects(() => backend.status(data.ctx), error => {
+      assert.equal(error.code, CODES.QEMU)
+      return true
+    })
+  })
+})
+
 describe('provision and start', () => {
   it('creates an overlay disk, defines and starts a domain', async () => {
     const data = fixture()
