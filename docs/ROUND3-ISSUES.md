@@ -17,6 +17,26 @@
 | A1 `reply_to_role` 生效 | ✅ | `woken=false`；`roles/qa_engineer/state.json` 当时 `idle`、`wakeCount` 保持 10 未变；`wakes.jsonl` 只有验收任务那 1 条新唤醒；inbox 里出现 `kind=reply, from=human` 记录 |
 | A2 收口回 idle | ✅（含 business_analyst） | 三个角色最终全 `idle` 且都有 `idleSince`：`business_analyst 22:14:16Z`、`frontend_dev_1 22:09:22Z`、`qa_engineer 22:13:01Z`；5 个任务全部由角色自己 `complete_task`（`completedBy` = 角色自身） |
 
+## 1.5 补做：跨班次（shift-end / day-advance）短验证
+
+第三轮单班次跑完，`shift-end`/`day-advance` 没被覆盖。补了一次**短跑**（真实 2026-12-02 06:33–06:38，只做一件事）：
+
+| 断言 | 结果 | 证据 |
+| --- | --- | --- |
+| 事件链 `shift-end` | ✅ | `events/2026-12-06.jsonl`：`{"event":"shift-end","date":"2026-12-06","time":"18:00","from":"08:15","to":"18:00"}` |
+| 事件链 `day-advance` | ✅ | `events/2026-12-07.jsonl`：`{"event":"day-advance","date":"2026-12-07","time":"08:00","reason":"auto","from":"2026-12-06","to":"2026-12-07","waitedMs":200,"timedOut":false}` |
+| `dayIndex` 递增 | ✅ | `clock.json`：day 6 → day 7 |
+| 时间回到 08:00 且班内 | ✅ | `clock.json`：`2026-12-07 08:00 phase=working` |
+| 新一天 `shift-start` | ✅ | `events/2026-12-07.jsonl` 有 `shift-start {from:"18:00", to:"08:00"}` |
+| 跨班次任务仍可交付 | ✅ | `client/shortcross/OK.txt`；任务 `task-mx59z5pp-1e4osv` status=done、completedBy=frontend_dev_1 |
+
+**同一次短跑还当场暴露了两个新缺陷**（属"修复阶段引入、由验证发现"，已立刻修，见 §五）：
+
+| # | 现象 | 根因 | 状态 |
+| --- | --- | --- | --- |
+| R3-5 | `company_tasks` 报 0 条，而 `tasks.json` 有 1 条 done | `readTasks()` 用白名单重建任务对象时漏了 `episode`，被"只显示当前 episode"的过滤全滤掉 | ✅ 已修（白名单补 `episode`）+ 生产数据复核：`total=1, delivered=1` |
+| R3-6 | 看板里 `in_progress` 状态被算成 `unknown` | `normalizeTaskStatus()` 只处理 queued/working→in_progress，漏了 `in_progress` 本身 | ✅ 已修 + 测试断言 `byStatus.in_progress===1` |
+
 ## 二、本轮问题清单（4 项，均不影响主流程）
 
 | # | 现象 | 现场 | 影响面 | 影响主流程 |
@@ -42,6 +62,16 @@
 | 缺陷 | 1 个 P2（已修） | **0 个**（25 条独立用例全过，自测 24/24） | 本轮无缺陷 |
 | 新增问题 | 8 | **4（均非主流程）** | 无同类复发 |
 | 代码改动 | 插件 A1/A2 + 公司修 R2-1 | **无** | — |
+
+## 3.5 修复阶段（本轮新增两项，2026-12-02 06:20–07:03）
+
+| # | 处置 | 证据 |
+| --- | --- | --- |
+| R3-1 新项目带着上一轮 stale 任务 | ✅ **已修（episode 边界）** | 任务带 `episode`；新增 `start_episode`（仅人类）把当前任务**归档**到 `archive/tasks-<ts>.json` 并清空当前列表；`tasks()`/`company_tasks`/panel 只显示当前 episode。实测：跨班次短跑开新 episode 后归档 **26 条**（3 个角色），看板只剩 1 条新任务；归档文件里 episode/任务齐全 |
+| R3-2 时间口径两套 | ✅ **已修（派生 projectDay）** | `clock.dayIndex` 是唯一权威时间轴；`projectDay = dayIndex − episode.startedDayIndex + 1` **派生不落盘**（`episode.json` 只存 id/startedAt/startedDayIndex/startedVirtual）；展示统一 `项目第 N 天（dayIndex=M）`（panel 任务卡直接渲染该 label）。单测覆盖：跨天递增、dayIndex 与 projectDay 不同时仍可区分、`projectDay` 不出现在落盘文件 |
+| R3-5/R3-6（修复中引入） | ✅ **已修** | 见 §1.5；生产数据复核通过 |
+
+配套：`scripts/run-company.mjs` 增加 `--new-episode`（派活前先 `start_episode`，并打印 episode 前后变化）。
 
 ## 四、结论
 
