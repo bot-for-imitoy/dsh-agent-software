@@ -91,7 +91,8 @@ test('wake delivers a summary without waiting for the turn and records it', asyn
     const text = agent.calls[0].content[0].text
     assert.match(text, /【任务】架构评审/)
     assert.match(text, /支付服务拆分/)
-    assert.match(text, /可用公司工具：talk/)
+    assert.match(text, /可用公司工具：[^\n]*talk/)
+    assert.match(text, /可用公司工具：[^\n]*complete_task/, 'closing a task must be advertised to every role')
 
     const current = h.service.get(role.id)
     assert.equal(current.state, 'working')

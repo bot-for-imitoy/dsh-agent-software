@@ -31,6 +31,10 @@
  * @type {{ service: string, plugin: string, tools: string[], always?: boolean }[]}
  */
 export const TOOL_PROVIDERS = [
+  // The task lifecycle is intrinsic to being a role: delegated work and closing
+  // it must be visible to every role, not only to templates that happened to
+  // list these names (they did not exist when the 55 templates were written).
+  { service: 'agentSoftwareRoles', plugin: 'agent-software-roles', tools: ['assign_task', 'complete_task'], always: true },
   { service: 'agentSoftwareTalk', plugin: 'agent-software-tools-talk', tools: ['talk', 'talk_group', 'list_roles'] },
   { service: 'agentSoftwareClient', plugin: 'agent-software-tools-client', tools: ['talk_to_client'] },
   { service: 'agentSoftwareTodo', plugin: 'agent-software-tools-todo', tools: ['todo_add', 'todo_list', 'todo_update', 'todo_delete'] },
