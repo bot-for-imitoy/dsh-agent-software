@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, writeFileSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createManager, createTempStore } from './helpers.mjs'
@@ -172,6 +173,30 @@ describe('exec', () => {
     assert.equal(result.timedOut, true)
     assert.match(result.stderr, /timeout after 100ms/)
     assert.ok(Date.now() - started < 2_000)
+  })
+
+  it('a timeout kills the whole process group, not just the direct child', async () => {
+    // COMP-3 regression: `sh -c 'sleep 30 & echo hi'` prints and exits at once,
+    // so the direct child is already gone when the timeout fires. `child.kill`
+    // alone then signals a reaped pid while the background `sleep 30` keeps
+    // running *and* holds the stdout pipe open, so `close` never fires and the
+    // exec hangs for the full 30s. The fix is `detached: true` plus
+    // `process.kill(-pid)`, and the proof is a short wall clock *and* an empty
+    // `pgrep`.
+    // `isolation: 'none'` is deliberate: under bwrap `--die-with-parent` masks
+    // the bug, so only the bare-`/bin/sh` path actually exercises the group
+    // kill. This is the same degraded mode the sandbox fail-open uses.
+    // A distinctive duration keeps `pgrep` from matching unrelated `sleep`s.
+    const marker = 'sleep 3.987'
+    const { manager } = createManager(store(), { localTimeoutMs: 200, local: { isolation: 'none' } })
+    const started = Date.now()
+    const result = await manager.exec('role-a', `${marker} & echo hi`, { timeoutMs: 200 })
+    const elapsed = Date.now() - started
+    assert.equal(result.code, 124)
+    assert.equal(result.timedOut, true)
+    assert.ok(elapsed < 500, `expected < 500ms, took ${elapsed}ms`)
+    const leftovers = spawnSync('pgrep', ['-f', marker], { encoding: 'utf8' })
+    assert.equal(leftovers.stdout.trim(), '', `grandchild survived the timeout: ${leftovers.stdout}`)
   })
 
   it('caps each output stream and marks the truncation', async () => {

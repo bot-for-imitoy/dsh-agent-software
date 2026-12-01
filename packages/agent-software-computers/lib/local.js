@@ -8,8 +8,9 @@
  * directory (tools never write into the Host home). `local.isolation` selects
  * `bwrap` (default; a failed probe downgrades to a bare run with a loud
  * per-exec warning) or the explicitly unsafe `none`. A timeout
- * kills the sandbox with `SIGKILL` and reports exit code 124, the conventional
- * timeout code.
+ * kills the whole process group with `SIGKILL` and reports exit code 124, the
+ * conventional timeout code; the child is spawned `detached` precisely so that
+ * group kill reaches grandchildren (`sh -c 'sleep 2 & echo hi'`).
  *
  * @module agent-software-computers/local
  */
@@ -40,6 +41,42 @@ export function safeJoin(dir, relative) {
     throw new ComputerError(CODES.PATH, `路径越界（必须位于角色电脑目录内）：${JSON.stringify(text)}`)
   }
   return resolved
+}
+
+/**
+ * Kill a spawned child and every process it left behind.
+ *
+ * The child is spawned `detached`, so it leads a fresh process group whose id
+ * equals `child.pid`; signalling the negative pid reaches grandchildren that
+ * the direct child would otherwise orphan. `child.kill` stays the fallback
+ * for the cases where the group is already gone or the signal is refused
+ * (`ESRCH`/`EPERM`), and it is the only option when `pid` is unset.
+ *
+ * @param {import('node:child_process').ChildProcess} child spawned child
+ * @param {'SIGKILL' | 'SIGTERM'} signal signal to send
+ * @param {{ warn?: Function }} [logger] logger for a refused group kill
+ * @returns {void}
+ */
+export function killTree(child, signal = 'SIGKILL', logger) {
+  const pid = child?.pid
+  if (Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(-pid, signal)
+      return
+    } catch (error) {
+      const code = /** @type {any} */ (error)?.code
+      // `ESRCH` means the group is already gone, which is the desired end
+      // state; anything else is worth a warning before the fallback.
+      if (code !== 'ESRCH') {
+        logger?.warn?.(`[agent-software-computers] 终止进程组 ${pid} 失败：${messageOf(error)}`)
+      }
+    }
+  }
+  try {
+    child?.kill?.(signal)
+  } catch (error) {
+    logger?.warn?.(`[agent-software-computers] 终止子进程失败：${messageOf(error)}`)
+  }
 }
 
 /**
@@ -200,6 +237,11 @@ export function createLocalBackend(options = {}) {
             cwd: plan.cwd,
             env: plan.env,
             stdio: ['ignore', 'pipe', 'pipe'],
+            // A new process group makes `child.pid` the group leader, so a
+            // timeout can kill the whole tree (`killGroup`) instead of only
+            // the direct child. Without this, `sh -c 'sleep 2 & echo hi'`
+            // leaves `sleep 2` running after the child is reaped.
+            detached: true,
           })
         } catch (error) {
           plan.cleanup?.()
@@ -242,18 +284,12 @@ export function createLocalBackend(options = {}) {
 
         const timer = setTimeout(() => {
           timedOut = true
-          try {
-            child.kill('SIGKILL')
-          } catch (error) {
-            logger.warn?.(`[agent-software-computers] 终止超时命令失败：${messageOf(error)}`)
-          }
+          killTree(child, 'SIGKILL', logger)
         }, timeoutMs)
         timer.unref?.()
 
         const abort = () => {
-          try {
-            child.kill('SIGKILL')
-          } catch {}
+          killTree(child, 'SIGKILL', logger)
         }
         limits?.signal?.addEventListener?.('abort', abort, { once: true })
 
