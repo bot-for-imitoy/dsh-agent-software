@@ -125,10 +125,15 @@ export function parseJournalText(text, meta = {}) {
     current = null
   }
   for (const line of String(text ?? '').split(/\r?\n/)) {
-    const heading = /^##[ \t]+([0-9]{1,2}:[0-9]{2})[ \t]*(.*)$/.exec(line)
+    // `HH:mm` is what the clock writes; `HH:mm:ss` is accepted too, so a clock
+    // that reports seconds (or a hand-written journal) still parses as one entry
+    // instead of leaking ":59" into the title.
+    const heading = /^##[ \t]+([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)[ \t]*(.*)$/.exec(line)
     if (heading !== null) {
       push()
-      current = { time: heading[1].length === 4 ? `0${heading[1]}` : heading[1], title: heading[2].trim(), tags: [], body: [] }
+      const stamp = heading[1]
+      const time = stamp.length === 4 ? `0${stamp}` : stamp
+      current = { time, title: heading[2].trim(), tags: [], body: [] }
       continue
     }
     if (current === null) continue
@@ -439,6 +444,11 @@ export function createStore(options) {
       if (tags.length > 0) parts.push(`${language === 'en' ? 'Tags' : '标签'}：${tags.join(', ')}\n\n`)
       if (body !== '') parts.push(`${body.replace(/\n{3,}/g, '\n\n')}\n\n`)
       appendTextDurably(file, parts.join(''))
+      // Return where the entry actually landed. Callers must not re-derive the
+      // date afterwards: `stamp()` may be the live clock, and two calls around
+      // local midnight disagree by one day (a real full-suite failure on
+      // 2026-12-02 00:0x). The write knows its path; the caller only needs it.
+      return { rel, file, date: current.date, time: current.time }
     },
 
     /**

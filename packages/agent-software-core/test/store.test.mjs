@@ -228,16 +228,21 @@ test('panel reports the layout and template count', () => {
 })
 
 test('journalEntries reads recent sections newest first with excerpts', () => {
-  const { store, cleanup } = fixture()
+  const { store, dir, cleanup } = fixture()
   try {
-    store.journal('architect', { title: '早会', body: '讨论接口。', tags: ['会议'] })
+    // Take the path from the write, never from a second clock reading: an
+    // earlier version called `localStamp()` *after* `journal()`, and at local
+    // midnight the two disagree by one day → ENOENT. That is not a flaky test,
+    // it is a test that asks the clock twice for one fact.
+    const written = store.journal('architect', { title: '早会', body: '讨论接口。', tags: ['会议'] })
     store.writeJson('roles/architect/state.json', {})
     store.journalEntries('architect')
-    // Use the store's own (local) calendar: `journal()` stamps the *local* date,
-    // so a UTC slice makes this test fail for eight hours every day at UTC+8
-    // midnight. Found exactly that way on 2026-12-02 00:0x.
-    const day = localStamp().date
-    const file = path.join(store.root, 'journals', day, 'architect.md')
+    assert.equal(existsSync(written.file), true, 'the returned path must exist')
+    // Cross-check against the filesystem, not a recomputed date.
+    const dayDirs = readdirSync(path.join(dir, 'journals'))
+    assert.deepEqual(dayDirs, [written.date], 'exactly one journal date directory')
+    const day = written.date
+    const file = written.file
     const text = readFileSync(file, 'utf8')
     assert.match(text, /## /)
     const result = store.journalEntries('architect', { limit: 5, excerptChars: 4 })
@@ -249,6 +254,40 @@ test('journalEntries reads recent sections newest first with excerpts', () => {
     assert.equal(result.entries[0].excerpt, '讨论接口…')
     assert.throws(() => store.journalEntries('../escape'), error => error.code === 'E_BAD_ROLE_ID')
     assert.deepEqual(store.journalEntries('nobody', { limit: 5 }).entries, [])
+  } finally {
+    cleanup()
+  }
+})
+
+
+test('a journal written at 23:59:59 is still readable at 00:00:01', () => {
+  // The date comes from the clock, so inject a clock that crosses midnight
+  // between the write and the read. This is the regression for the bug that only
+  // ever reproduces for eight hours a day at UTC+8 midnight: without it, it comes
+  // back as "occasionally red" and the next person calls it flaky.
+  let now = { date: '2026-03-04', time: '23:59:59' }
+  const clock = { now: () => now }
+  const { store, dir, cleanup } = fixture({ clock })
+  try {
+    const written = store.journal('architect', { title: '跨午夜', body: '写于 23:59:59。' })
+    assert.equal(written.rel, 'journals/2026-03-04/architect.md')
+    assert.equal(existsSync(path.join(dir, written.rel)), true)
+
+    // 00:00:01 the next day.
+    now = { date: '2026-03-05', time: '00:00:01' }
+    const result = store.journalEntries('architect', { limit: 5, excerptChars: 8 })
+    assert.deepEqual(result.dates, ['2026-03-04'], 'the file is found by listing, not by recomputing the date')
+    assert.equal(result.entries.length, 1)
+    assert.equal(result.entries[0].date, '2026-03-04')
+    assert.equal(result.entries[0].title, '跨午夜')
+    assert.match(result.entries[0].excerpt, /写于 23:59/, 'excerptChars=8 truncates with an ellipsis')
+
+    // A second entry after midnight lands in the new day, and both are readable.
+    const second = store.journal('architect', { title: '午夜后', body: '写于 00:00:01。' })
+    assert.equal(second.rel, 'journals/2026-03-05/architect.md')
+    const both = store.journalEntries('architect', { limit: 5 })
+    assert.deepEqual(both.dates, ['2026-03-05', '2026-03-04'], 'newest day first')
+    assert.equal(both.entries.length, 2)
   } finally {
     cleanup()
   }
