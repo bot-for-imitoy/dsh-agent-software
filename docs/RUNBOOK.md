@@ -62,6 +62,18 @@ node scripts/run-company.mjs --reset --timeout 45
 它做：预检（dsh / profile / 凭据 / 数据目录 / 验收脚本）→ 归档旧数据 → 一轮 headless（设时钟 → 雇 3 人 → 派活 → 轮询交付 → 跑验收 → 日终）→ 再独立跑一次 `verify-snake.mjs` → 打印公司快照与结论，摘要写 `summary.json`。
 常用参数：`--dry-run`（只打印 prompt）、`--resume <session-id> --prompt-file <file>`（续跑）、`--date`、`--timeout`。
 
+## 2.5 任务的三种状态（重要）
+
+```
+assign_task ──► in_progress ──complete_task──► done         （交付，计入"已交付"）
+                    │
+                    └─ 超过 staleAfterHours（默认 2 虚拟小时）──► stale   （超时，不计入已交付）
+```
+
+- **只有 `complete_task` 会写 `done`**。不要再从进程事件、回合结束、文件变化去"猜"完成 —— 上一版猜过，实测不触发，还差点让看板说谎。
+- 角色要收口就调 `complete_task`；人类主会话可以替它收口（reviewer 身份）。
+- `stale` 与 `done` 在面板里 class 与文案都不同（`asp-status-stale` / `asp-status-done`），`stale` 行还有 `asp-row-stale`。
+
 ## 3. 公司模型：角色 / 时钟 / 数据
 
 - **角色**：一个角色 = 一个目录 + 一个持久子会话。
@@ -144,7 +156,8 @@ node scripts/verify-snake.mjs <目录或 index.html>     # 19 项检查；--json
 | 面板是空公司 | `dataDir` 配错（core 默认 `~/.dsh/agent-software`） | 核对 profile patch 的 `agent-software-core.config.dataDir` |
 | 角色之间来回"确认收到"，inbox 一直涨，公司进程不退出 | `talk` 只对完全相同的正文去重；不同措辞的回执照样互相唤醒 | 已加 `agent-software-tools-talk.maxPerPairPerHour`（默认 12）挡循环；角色提示里让它"结论落盘、别互确认"；编排脚本始终带 `--timeout` 兜底 |
 | 派活后角色过很久才动 | 角色会话卡在 `wait_agent`，旧版 `wake()` 用 `followup` 只进 next-turn | 已改为对 `status==='running'` 的会话用 `steer()`；`wakes.jsonl` 里的 `via` 字段可直接看出走的是 `followup`/`steer`/`resume` |
-| 任务看板永远 `queued` | `assign()` 只写 `queued`；已挂 `subagent/end` 收口，但常驻角色在进程退出前不触发该事件（实测无效） | **未修好**：验收以产物/报告为准，别把 `tasks.json` 的 `queued` 当"没干活"；要修需要拿到角色回合结束的可靠信号 |
+| 任务一直挂着不收口 | 收口只能由角色显式调用 `complete_task`；超时由扫描降级为 `stale`（不是 done） | 派活时在 body 里**明确要求调用 `complete_task(taskId, result, artifacts)`**；`tasks.json` 里 `in_progress` 就是"还没收口"，`stale` 是"超时、未交付" |
+| 任务看板里的 `stale` | 超过 `agent-software-roles.staleAfterHours`（默认 2 个**虚拟**小时）仍无收口 | 这是设计：`stale` 不计入已交付；面板与 `company_tasks` 会把两者分开显示 |
 | 角色写文件被拒 | `workspace-write` 只允许客户区 | 让角色写 `<dataDir>/client/**`，或换 `danger-full-access` |
 
 ## 8. 本次实测记录（2026-12-01）
