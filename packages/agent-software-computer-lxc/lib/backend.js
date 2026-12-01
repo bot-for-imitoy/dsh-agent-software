@@ -593,14 +593,45 @@ export function createLxcBackend(options) {
       return { detail: `LXC 容器 ${name} 已停止（rootfs 保留）`, running: false, changed: true }
     },
 
+    /**
+     * Report the container's real state.
+     *
+     * **Read-only by contract** (P3-2): the answer is reconciled against the
+     * driver but never written back to `state.json`. A backend that "helpfully"
+     * persisted what it just observed would make the record agree with itself,
+     * so the next reader could no longer tell a live container from a stale
+     * record — that is the PANEL-5 failure mode one layer down. Writing back
+     * belongs to an explicit reconcile step, not to a status probe.
+     *
+     * `stale: true` means the recorded instance and reality disagree (the
+     * container is gone, or the record is missing while a container with the
+     * derived name exists). Callers may surface it; nobody may fix it here.
+     *
+     * @param {{ roleId: string, dir: string }} ctx backend context
+     * @returns {Promise<{ ready: boolean, detail: string, stale?: boolean, recorded?: boolean }>} status
+     */
     async status(ctx) {
       const cfg = config()
       const driver = driverOf(cfg)
       const previous = readState(ctx)
-      const name = typeof previous?.name === 'string' && previous.name !== '' ? previous.name : containerName(cfg, requireRoleId(ctx?.roleId))
+      const recorded = previous !== null && typeof previous === 'object'
+      const name = typeof previous?.name === 'string' && previous.name !== ''
+        ? previous.name
+        : containerName(cfg, requireRoleId(ctx?.roleId))
       const state = await stateOf(cfg, driver, name)
-      if (state === null) return { ready: false, detail: `容器 ${name} 不存在（provision 后可用）` }
-      return { ready: state === 'running', detail: `${driver === 'lxd' ? 'LXD' : 'LXC'} 容器 ${name}（${state}）` }
+      if (state === null) {
+        return {
+          ready: false,
+          detail: `容器 ${name} 不存在（provision 后可用）`,
+          // A record exists but the container does not: the two disagree.
+          ...(recorded ? { stale: true } : {}),
+        }
+      }
+      return {
+        ready: state === 'running',
+        detail: `${driver === 'lxd' ? 'LXD' : 'LXC'} 容器 ${name}（${state}）`,
+        ...(recorded ? {} : { stale: true, recorded: false }),
+      }
     },
 
     async exec(ctx, commandText, limits = {}) {

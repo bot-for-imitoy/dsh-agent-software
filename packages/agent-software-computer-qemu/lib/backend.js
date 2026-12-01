@@ -796,16 +796,37 @@ export function createQemuBackend(options) {
       return { detail: `QEMU 域 ${domain} 已停止（${current ?? 'shut off'}）`, running: false, changed: true }
     },
 
+    /**
+     * Report the domain's real state.
+     *
+     * **Read-only by contract** (P3-2): reconciled against libvirt, never
+     * written back to `state.json` — a probe that persisted its own observation
+     * would erase the very disagreement it is meant to expose. See the LXC
+     * backend's `status()` for the longer rationale.
+     *
+     * @param {{ roleId: string, dir: string }} ctx backend context
+     * @returns {Promise<{ ready: boolean, detail: string, stale?: boolean, recorded?: boolean }>} status
+     */
     async status(ctx) {
       const cfg = config()
       assertEnabled(cfg)
       const previous = readState(ctx)
-      const domain = typeof previous?.domain === 'string' && previous.domain !== '' ? previous.domain : domainName(cfg, requireRoleId(ctx?.roleId))
+      const recorded = previous !== null && typeof previous === 'object'
+      const domain = typeof previous?.domain === 'string' && previous.domain !== ''
+        ? previous.domain
+        : domainName(cfg, requireRoleId(ctx?.roleId))
       const state = await domainState(cfg, domain)
-      if (state === null) return { ready: false, detail: `QEMU 域 ${domain} 不存在（provision 后可用）` }
+      if (state === null) {
+        return {
+          ready: false,
+          detail: `QEMU 域 ${domain} 不存在（provision 后可用）`,
+          ...(recorded ? { stale: true } : {}),
+        }
+      }
       return {
         ready: state === 'running',
         detail: `QEMU 域 ${domain}（${state}${cfg.guestAgent ? '，guest agent 需在 guest 内安装 qemu-guest-agent' : '，guest agent 已关闭'}）`,
+        ...(recorded ? {} : { stale: true, recorded: false }),
       }
     },
 
