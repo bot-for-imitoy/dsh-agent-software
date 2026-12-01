@@ -117,6 +117,11 @@ test('P3-2: a real unauthorized key is classified as an auth failure', async t =
   // A key that exists but is not in authorized_keys. A *missing* key file is
   // not a test of auth: ssh only warns and falls back to the default identity,
   // which then succeeds (observed while writing this test).
+  //
+  // `IdentitiesOnly=yes` keeps ssh from offering agent identities too. On this
+  // host there is no ssh-agent running, so the assertion holds with or without
+  // it — it is passed to keep the test meaningful on a host that does run one,
+  // not because it changes the outcome here.
   const keyPath = path.join(tmpdir(), `p3-unauthorized-${process.pid}`)
   try {
     execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-f', keyPath, '-q'], { stdio: 'ignore' })

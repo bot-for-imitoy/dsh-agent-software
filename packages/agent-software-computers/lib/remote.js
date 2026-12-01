@@ -150,6 +150,13 @@ export function sshOptions(config, options = {}) {
   if (identity !== '') args.push('-i', identity)
   const knownHosts = typeof config?.sshKnownHostsFile === 'string' ? config.sshKnownHostsFile.trim() : ''
   if (knownHosts !== '') args.push('-o', `UserKnownHostsFile=${knownHosts}`)
+  // Escape hatch for callers that need one extra `-o` (tests use
+  // `IdentitiesOnly=yes` to make a rejected key decisive instead of falling
+  // through to the agent). It is an argv array, so nothing is re-parsed.
+  const extra = Array.isArray(config?.sshExtraOptions) ? config.sshExtraOptions : []
+  for (const value of extra) {
+    if (typeof value === 'string' && value.trim() !== '') args.push(value.trim())
+  }
   return args
 }
 

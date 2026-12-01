@@ -76,6 +76,14 @@ describe('argv construction', () => {
     assert.ok(withKnownHosts.some(value => value === 'UserKnownHostsFile=/etc/known_hosts'))
   })
 
+  it('appends caller-supplied extra options as argv entries', () => {
+    const options = sshOptions({ ...CONFIG, sshExtraOptions: ['-o', 'IdentitiesOnly=yes'] })
+    assert.deepEqual(options.slice(-2), ['-o', 'IdentitiesOnly=yes'])
+    // Junk entries are dropped rather than passed to ssh.
+    const cleaned = sshOptions({ ...CONFIG, sshExtraOptions: ['', '  ', 42, '-o'] })
+    assert.deepEqual(cleaned.slice(-1), ['-o'])
+  })
+
   it('rounds a sub-second connect budget up to one second instead of zero', () => {
     // OpenSSH reads ConnectTimeout=0 as "no timeout", which is the opposite of
     // what a short budget means.
