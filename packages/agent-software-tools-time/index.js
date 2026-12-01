@@ -11,7 +11,7 @@
  */
 import { loadShipped } from './lib/shipped.js'
 import { createTools } from './lib/tools.js'
-import { pendingReminders, readReminderDoc, shiftOf } from './lib/time.js'
+import { CODES, groupReminders, readReminderDoc, resumeReminders, shiftOf } from './lib/time.js'
 import { limitsOf, serviceOf } from './lib/time.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
@@ -93,18 +93,24 @@ export function apply(ctx, config) {
         }
       }
       let reminders = []
+      let missed = []
       let remindersError
       const store = ctx.get('agentSoftwareStore')
       if (typeof roleId === 'string' && roleId !== '' && store !== undefined && store !== null) {
         const read = readReminderDoc(store, roleId)
-        if (read.ok) reminders = pendingReminders(read.doc.items, now?.iso ?? new Date().toISOString())
-        else remindersError = { code: read.code, error: read.error }
+        if (read.ok) {
+          const groups = groupReminders(read.doc.items, now?.iso ?? new Date().toISOString())
+          reminders = groups.pending
+          missed = groups.missed
+        } else remindersError = { code: read.code, error: read.error }
       }
       const result = {
         ok: usable,
         now,
         shift: usable ? shiftOf(clock, log) : null,
         reminders,
+        missed,
+        missedCount: missed.length,
       }
       if (!usable) result.error = 'companyClock 不可用'
       if (!usable) result.code = 'E_NO_CLOCK'
@@ -124,5 +130,55 @@ export function apply(ctx, config) {
 
   const tools = createTools({ ctx, getConfig, log, state })
   for (const tool of tools) ctx.tools.register(tool)
+
+  // TIME-2: rebuild every role's reminder timers. Timers live only in the
+  // clock's memory, so after a reload/restart a future reminder would never
+  // fire and a past one would stay invisible. `resumeReminders` re-arms the
+  // future ones and stamps `E_MISSED` on the rest so they stay listed.
+  // A missing store/clock is a degraded mode, not an error: the tools already
+  // report E_NO_STORE / E_NO_CLOCK themselves.
+  const resumeAll = () => {
+    const liveStore = serviceOf(ctx, 'agentSoftwareStore')
+    if (liveStore === undefined || liveStore === null) return
+    const liveClock = serviceOf(ctx, 'companyClock')
+    const liveRoles = serviceOf(ctx, 'agentSoftwareRoles')
+    let roleIds = []
+    try {
+      const listed = typeof liveStore.list === 'function' ? liveStore.list('roles') : []
+      roleIds = Array.isArray(listed) ? listed.filter(id => typeof id === 'string' && id !== '') : []
+    } catch (error) {
+      log('warn', '重排提醒时无法列出角色目录', error)
+      return
+    }
+    let armed = 0
+    let missed = 0
+    let failed = 0
+    for (const roleId of roleIds) {
+      try {
+        const counts = resumeReminders({
+          store: liveStore,
+          clock: liveClock,
+          roles: liveRoles,
+          state,
+          log,
+          roleId,
+        })
+        armed += counts.armed
+        missed += counts.missed
+        failed += counts.failed
+      } catch (error) {
+        log('warn', `重排角色 ${roleId} 的提醒失败`, error)
+      }
+    }
+    if (armed > 0 || missed > 0 || failed > 0) {
+      log('info', `启动重排提醒：${armed} 条重新注册，${missed} 条标记 ${CODES.MISSED}（停机期间已过期），${failed} 条失败`)
+    }
+  }
+  try {
+    resumeAll()
+  } catch (error) {
+    log('warn', '启动重排提醒失败（工具不受影响）', error)
+  }
+
   log('info', `ready；${tools.length} 个工具，提醒上限 ${limits.maxReminders} 条/角色，正文上限 ${limits.maxTextChars} 字，休息上限 ${limits.maxRestMinutes} 分钟`)
 }

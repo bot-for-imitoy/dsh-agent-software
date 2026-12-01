@@ -50,12 +50,20 @@ export function createFakeStore(root = '/tmp/agent-software-test') {
       files.delete(rel)
     },
     list(relDir, options = {}) {
-      const prefix = relDir.endsWith('/') ? relDir : `${relDir}/`
+      // Mirrors the core store: `list()` returns the direct child *names* of a
+      // directory, so `roles/role-a/todos.json` makes `role-a` a `roles/` entry.
+      const prefix = relDir === '' ? '' : (relDir.endsWith('/') ? relDir : `${relDir}/`)
       const suffix = options.suffix ?? ''
-      return [...files.keys()]
-        .filter(name => name.startsWith(prefix) && name.slice(prefix.length).includes('/') === false && name.endsWith(suffix))
-        .map(name => name.slice(prefix.length))
-        .sort()
+      const names = new Set()
+      for (const name of files.keys()) {
+        if (prefix !== '' && !name.startsWith(prefix)) continue
+        const rest = name.slice(prefix.length)
+        if (rest === '') continue
+        const segment = rest.split('/')[0]
+        if (suffix !== '' && !segment.endsWith(suffix)) continue
+        names.add(segment)
+      }
+      return [...names].sort()
     },
     journal() {},
     companyState() {

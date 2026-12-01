@@ -37,6 +37,8 @@ export const CODES = Object.freeze({
   STORE: 'E_STORE',
   NO_CLOCK: 'E_NO_CLOCK',
   CLOCK: 'E_CLOCK',
+  // A reminder whose instant passed while the plugin was not running (TODO-1).
+  MISSED: 'E_MISSED',
 })
 
 /** Default reminder lead time, in minutes. */
@@ -408,6 +410,25 @@ export function countItems(items, nowMs) {
     if (isOverdue(item, nowMs)) counts.overdue += 1
   }
   return counts
+}
+
+/**
+ * Count open items whose reminder came due while the plugin was not running.
+ *
+ * Kept out of `countItems` so `todo_list`'s documented `counts` contract
+ * (`open`/`done`/`overdue`) is unchanged; `panel()` reports this separately
+ * (TODO-1).
+ *
+ * @param {TodoItem[]} items items
+ * @returns {number} missed reminder count
+ */
+export function countMissedReminders(items) {
+  let missed = 0
+  for (const item of items) {
+    if (item.done) continue
+    if (item.reminder?.code === CODES.MISSED) missed += 1
+  }
+  return missed
 }
 
 /**
@@ -939,4 +960,68 @@ export async function todoDelete(args, env) {
 
   log('info', `${roleId} 删除待办 ${id}`)
   return { ok: true, deleted: true, id }
+}
+
+/**
+ * Rebuild one role's todo reminder timers after a (re)start.
+ *
+ * Timers live in the clock's memory, so a reload leaves every `reminder.at`
+ * recorded but unscheduled: a future reminder never fires and one that came
+ * due during downtime is never delivered (TODO-1). For each item with an
+ * unfired reminder:
+ * - `reminder.at` in the future → re-arm it via `armReminder`;
+ * - `reminder.at` in the past → stamp `reminder.code = 'E_MISSED'` and keep
+ *   `firedAt: null`, so `panel()` still shows the item as a missed reminder
+ *   instead of it silently looking like an unarmed one.
+ *
+ * @param {{ store: any, clock?: any, roles?: any, timers: Map<string, string>, config: any, log?: (level: string, message: string, error?: unknown) => void, roleId: string }} options resume options
+ * @returns {{ armed: number, missed: number }} counts
+ */
+export function resumeReminders(options) {
+  const { store, clock, roles, timers, config } = options
+  const log = options.log ?? (() => {})
+  const counts = { armed: 0, missed: 0 }
+  let doc
+  try {
+    doc = readTodos(store, options.roleId, nowIso(clock))
+  } catch (error) {
+    log('warn', `重排待办提醒时读不到 ${todosPath(options.roleId)}`, error)
+    return counts
+  }
+  const nowMs = clockNowMs(clock)
+  let changed = false
+  for (const item of doc.items) {
+    if (item.done) continue
+    const at = item.reminder?.at
+    if (at === null || at === undefined) continue
+    if (item.reminder.firedAt !== null && item.reminder.firedAt !== undefined) continue
+    const atMs = Date.parse(at)
+    if (!Number.isFinite(atMs)) continue
+    if (Number.isFinite(nowMs) && atMs < nowMs) {
+      if (item.reminder.code !== CODES.MISSED) {
+        item.reminder.code = CODES.MISSED
+        item.reminder.registered = false
+        item.reminder.timerId = null
+        item.updatedAt = nowIso(clock)
+        changed = true
+      }
+      counts.missed += 1
+      continue
+    }
+    const before = JSON.stringify(item.reminder)
+    armReminder({ clock, store, roles, roleId: options.roleId, item, timers, config, log })
+    if (JSON.stringify(item.reminder) !== before) {
+      item.updatedAt = nowIso(clock)
+      changed = true
+    }
+    if (item.reminder.registered) counts.armed += 1
+  }
+  if (changed) {
+    try {
+      store.writeJson(todosPath(options.roleId), { ...doc, items: doc.items })
+    } catch (error) {
+      log('warn', `回写 ${todosPath(options.roleId)} 失败（定时器已按内存状态注册）`, error)
+    }
+  }
+  return counts
 }

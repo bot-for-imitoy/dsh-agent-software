@@ -34,6 +34,8 @@ export const CODES = Object.freeze({
   BAD_ARGS: 'E_BAD_ARGS',
   STORE: 'E_STORE',
   REMINDER_LIMIT: 'E_REMINDER_LIMIT',
+  // A reminder whose instant passed while the plugin was not running (TIME-2).
+  MISSED: 'E_MISSED',
   // Internal state-application codes, surfaced in rest.json / the tool result.
   NO_ROLES: 'E_NO_ROLES',
   NO_STATE_SETTER: 'E_NO_STATE_SETTER',
@@ -240,6 +242,49 @@ export function readReminderDoc(store, roleId) {
 }
 
 /**
+ * Split a role's unfired reminders into `pending` (due now or later) and
+ * `missed` (due strictly before `nowIso`, i.e. they came due while the plugin
+ * was not running).
+ *
+ * `pendingReminders` used to `continue` past those missed items, which is how a
+ * reminder could disappear without a trace: nothing fired, nothing was listed,
+ * and the document still claimed it was pending (TIME-2). Callers now get both
+ * groups, and `missed` items carry `code: 'E_MISSED'` so a client can tell
+ * "never delivered" apart from "scheduled".
+ *
+ * @param {object[]} items stored reminder items
+ * @param {string} nowIso current simulated instant
+ * @param {number} [limit] cap applied to each group
+ * @returns {{ pending: { id: string, at: string, text: string }[], missed: { id: string, at: string, text: string, code: string }[] }} groups
+ */
+export function groupReminders(items, nowIso, limit = MAX_PENDING_REMINDERS) {
+  const nowMs = Date.parse(nowIso)
+  const pending = []
+  const missed = []
+  for (const item of Array.isArray(items) ? items : []) {
+    if (item === null || typeof item !== 'object') continue
+    if (item.firedAt !== null && item.firedAt !== undefined) continue
+    const atMs = Date.parse(item.at)
+    if (!Number.isFinite(atMs)) continue
+    const entry = {
+      id: typeof item.id === 'string' ? item.id : '',
+      at: typeof item.at === 'string' ? item.at : new Date(atMs).toISOString(),
+      text: typeof item.text === 'string' ? item.text : '',
+      atMs,
+    }
+    if (Number.isFinite(nowMs) && atMs < nowMs) missed.push(entry)
+    else pending.push(entry)
+  }
+  pending.sort((left, right) => left.atMs - right.atMs)
+  missed.sort((left, right) => left.atMs - right.atMs)
+  const cap = Math.max(0, limit)
+  return {
+    pending: pending.slice(0, cap).map(({ id, at, text }) => ({ id, at, text })),
+    missed: missed.slice(0, cap).map(({ id, at, text }) => ({ id, at, text, code: CODES.MISSED })),
+  }
+}
+
+/**
  * Pending reminders for one clock snapshot: `firedAt == null`, not in the
  * past, sorted by `at` ascending, capped.
  *
@@ -249,23 +294,7 @@ export function readReminderDoc(store, roleId) {
  * @returns {{ id: string, at: string, text: string }[]} pending reminders
  */
 export function pendingReminders(items, nowIso, limit = MAX_PENDING_REMINDERS) {
-  const nowMs = Date.parse(nowIso)
-  const pending = []
-  for (const item of Array.isArray(items) ? items : []) {
-    if (item === null || typeof item !== 'object') continue
-    if (item.firedAt !== null && item.firedAt !== undefined) continue
-    const atMs = Date.parse(item.at)
-    if (!Number.isFinite(atMs)) continue
-    if (Number.isFinite(nowMs) && atMs < nowMs) continue
-    pending.push({
-      id: typeof item.id === 'string' ? item.id : '',
-      at: typeof item.at === 'string' ? item.at : new Date(atMs).toISOString(),
-      text: typeof item.text === 'string' ? item.text : '',
-      atMs,
-    })
-  }
-  pending.sort((left, right) => left.atMs - right.atMs)
-  return pending.slice(0, Math.max(0, limit)).map(({ id, at, text }) => ({ id, at, text }))
+  return groupReminders(items, nowIso, limit).pending
 }
 
 /**
@@ -468,11 +497,14 @@ export function getTime(args, env) {
   const roleId = callerRoleId(roles, env.agent) ?? null
   const store = serviceOf(env.ctx, 'agentSoftwareStore')
   let reminders = []
+  let missed = []
   let remindersError
   if (roleId !== null && isStoreUsable(store)) {
     const read = readReminderDoc(store, roleId)
     if (read.ok) {
-      reminders = pendingReminders(read.doc.items, now.iso, MAX_PENDING_REMINDERS)
+      const groups = groupReminders(read.doc.items, now.iso, MAX_PENDING_REMINDERS)
+      reminders = groups.pending
+      missed = groups.missed
     } else if (read.code === CODES.STORE) {
       remindersError = { code: read.code, error: read.error }
       log('warn', `reminders.json 读取失败，get_time 按空提醒返回：${read.error}`)
@@ -485,6 +517,7 @@ export function getTime(args, env) {
     human: humanStamp(now),
     shift: shiftOf(clock, log),
     reminders,
+    missed,
     roleId,
   }
   if (remindersError !== undefined) result.remindersError = remindersError
@@ -810,4 +843,110 @@ export function setReminder(args, env) {
   } catch {}
 
   return { ok: true, id, at: atIso, text, immediate }
+}
+
+/**
+ * Rebuild one role's reminder timers after a (re)start.
+ *
+ * Timers live in the clock's memory, so a plugin reload or a Host restart
+ * leaves every reminder in `reminders.json` unfired but unscheduled. Without
+ * this pass a future reminder silently never fires, and one that came due
+ * during downtime stays invisible forever (TIME-2).
+ *
+ * For each unfired item:
+ * - `at` in the future → arm a fresh clock timer, exactly like `set_reminder`;
+ * - `at` in the past → stamp `code: 'E_MISSED'`, keep `firedAt: null`, and
+ *   leave the item in the document so `get_time`/`panel()` still list it. It is
+ *   *not* re-delivered: the message text may be days stale, and a burst of
+ *   inbox lines on every restart would be worse than a visible marker.
+ *
+ * @param {{ store: any, clock?: any, roles?: any, state?: any, log?: (level: string, message: string, error?: unknown) => void, roleId: string }} options resume options
+ * @returns {{ armed: number, missed: number, failed: number }} counts
+ */
+export function resumeReminders(options) {
+  const { store, roleId } = options
+  const log = options.log ?? (() => {})
+  const clock = options.clock
+  const counts = { armed: 0, missed: 0, failed: 0 }
+  const read = readReminderDoc(store, roleId)
+  if (!read.ok) {
+    log('warn', `重排提醒时读不到 ${remindersPath(roleId)}：${read.error}`)
+    return counts
+  }
+  const doc = read.doc
+  const unfired = doc.items.filter(item => item.firedAt === null || item.firedAt === undefined)
+  if (unfired.length === 0) return counts
+
+  let nowIso
+  try {
+    const now = clock?.now?.()
+    nowIso = typeof now?.iso === 'string' ? now.iso : new Date().toISOString()
+  } catch (error) {
+    log('warn', `重排提醒时读不到时钟，按宿主时间比较：${messageOf(error)}`)
+    nowIso = new Date().toISOString()
+  }
+  const nowMs = Date.parse(nowIso)
+  const schedule = typeof clock?.scheduleTimer === 'function'
+  let changed = false
+
+  for (const item of unfired) {
+    const atMs = Date.parse(item.at)
+    if (!Number.isFinite(atMs)) continue
+    if (Number.isFinite(nowMs) && atMs < nowMs) {
+      if (item.code !== CODES.MISSED) {
+        item.code = CODES.MISSED
+        changed = true
+      }
+      counts.missed += 1
+      continue
+    }
+    if (!schedule) {
+      if (item.code !== CODES.NO_CLOCK) {
+        item.code = CODES.NO_CLOCK
+        changed = true
+      }
+      counts.failed += 1
+      continue
+    }
+    const timerRef = { id: null }
+    try {
+      const timerId = clock.scheduleTimer(item.at, () => fireReminder({
+        store,
+        roles: options.roles,
+        log,
+        state: options.state,
+        roleId,
+        id: item.id,
+        text: item.text,
+        timerId: timerRef.id,
+      }))
+      timerRef.id = timerId
+      if (item.code !== undefined) {
+        delete item.code
+        changed = true
+      }
+      if (item.timerId !== timerId) {
+        item.timerId = timerId
+        changed = true
+      }
+      try {
+        options.state?.timers?.add(timerId)
+      } catch {}
+      counts.armed += 1
+    } catch (error) {
+      item.code = CODES.NO_CLOCK
+      changed = true
+      counts.failed += 1
+      log('warn', `重排提醒 ${item.id} 失败（记录保留）`, error)
+    }
+  }
+
+  if (changed) {
+    try {
+      store.writeJson(remindersPath(roleId), { ...doc, updatedAt: new Date().toISOString(), items: doc.items })
+    } catch (error) {
+      log('warn', `回写 ${remindersPath(roleId)} 失败（定时器已按内存状态注册）`, error)
+    }
+  }
+  return counts
 }

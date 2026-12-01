@@ -13,6 +13,7 @@ import {
   parseDueAt,
   reminderAtIso,
   reminderWakeText,
+  resumeReminders,
   sortItems,
   todoAdd,
   todoDelete,
@@ -632,5 +633,96 @@ describe('tool definitions', () => {
     const failure = add.output.render({}, { ok: false, code: 'E_BAD_ARGS', error: 'bad' })
     assert.match(failure[0].text, /E_BAD_ARGS/)
     assert.doesNotThrow(() => add.output.render({}, null))
+  })
+})
+
+describe('startup re-arm (TODO-1)', () => {
+  it('re-arms future reminders and marks past ones E_MISSED instead of dropping them', () => {
+    // Regression: timers live only in the clock's memory, so after a reload a
+    // future reminder stayed in `todos.json` but was never scheduled, and one
+    // that came due during downtime was never delivered and never surfaced
+    // (TODO-1).
+    const store = createFakeStore()
+    const clock = createFakeClock({ iso: NOW })
+    const timers = new Map()
+    store.writeJson(PATH, {
+      roleId: 'role-a',
+      updatedAt: NOW,
+      items: [
+        {
+          id: 'todo-missed',
+          title: '停机期间过期',
+          body: '',
+          tags: [],
+          done: false,
+          createdAt: NOW,
+          updatedAt: NOW,
+          dueAt: '2026-03-02T09:10:00.000Z',
+          reminder: { at: '2026-03-02T08:55:00.000Z', registered: true, timerId: 'timer-stale', firedAt: null },
+        },
+        {
+          id: 'todo-future',
+          title: '未来提醒',
+          body: '',
+          tags: [],
+          done: false,
+          createdAt: NOW,
+          updatedAt: NOW,
+          dueAt: '2026-03-02T10:10:00.000Z',
+          reminder: { at: '2026-03-02T09:55:00.000Z', registered: false, timerId: null, firedAt: null },
+        },
+        {
+          id: 'todo-done',
+          title: '已完成',
+          body: '',
+          tags: [],
+          done: true,
+          createdAt: NOW,
+          updatedAt: NOW,
+          dueAt: null,
+          reminder: { at: '2026-03-02T08:00:00.000Z', registered: false, timerId: null, firedAt: null },
+        },
+      ],
+    })
+
+    const counts = resumeReminders({
+      store,
+      clock,
+      roles: createFakeRoles(),
+      timers,
+      config: config(),
+      log: () => {},
+      roleId: 'role-a',
+    })
+
+    assert.equal(counts.armed, 1)
+    assert.equal(counts.missed, 1)
+    // Exactly one live timer, for the future item.
+    assert.equal(clock.timers.size, 1)
+    assert.equal([...clock.timers.values()][0].at, '2026-03-02T09:55:00.000Z')
+
+    const doc = store.readJson(PATH, null)
+    const missed = doc.items.find(item => item.id === 'todo-missed')
+    assert.equal(missed.reminder.code, 'E_MISSED')
+    assert.equal(missed.reminder.firedAt, null, 'a missed reminder is marked, not delivered')
+    const future = doc.items.find(item => item.id === 'todo-future')
+    assert.equal(future.reminder.code, undefined)
+    assert.equal(future.reminder.registered, true)
+    assert.notEqual(future.reminder.timerId, null)
+    // A done item is never re-armed.
+    assert.equal(doc.items.find(item => item.id === 'todo-done').reminder.firedAt, null)
+
+    // `panel()` surfaces the missed count, and the item stays visible.
+    const snapshot = panel({ store, roleId: 'role-a', clock })
+    assert.equal(snapshot.missed, 1)
+    assert.equal(snapshot.items.find(item => item.id === 'todo-missed').reminder.code, 'E_MISSED')
+
+    // The re-armed timer really delivers when it comes due.
+    const timerId = future.reminder.timerId
+    clock.setTime('2026-03-02T09:55:00.000Z')
+    assert.equal(clock.fire(timerId), true)
+    const inbox = store.readJsonl(INBOX)
+    assert.equal(inbox.length, 1)
+    assert.equal(inbox[0].todoId, 'todo-future')
   })
 })

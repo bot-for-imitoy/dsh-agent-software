@@ -8,7 +8,9 @@
  *
  * @module agent-software-tools-todo/panel
  */
-import { clockNowMs, CODES, countItems, messageOf, readTodos, sortItems } from './todo.js'
+import {
+  clockNowMs, CODES, countItems, countMissedReminders, messageOf, readTodos, sortItems,
+} from './todo.js'
 
 /** Counts reported when no data can be read. */
 const ZERO_COUNTS = Object.freeze({ open: 0, done: 0, overdue: 0 })
@@ -21,18 +23,19 @@ const ZERO_COUNTS = Object.freeze({ open: 0, done: 0, overdue: 0 })
  */
 export function panel({ store, roleId, clock } = {}) {
   if (typeof roleId !== 'string' || roleId === '') {
-    return { counts: { ...ZERO_COUNTS }, items: [], error: CODES.BAD_ARGS, message: 'roleId 不能为空' }
+    return { counts: { ...ZERO_COUNTS }, missed: 0, items: [], error: CODES.BAD_ARGS, message: 'roleId 不能为空' }
   }
   if (store === undefined || store === null || typeof store.readJson !== 'function') {
-    return { counts: { ...ZERO_COUNTS }, items: [], error: CODES.NO_STORE, message: 'agentSoftwareStore 服务不可用' }
+    return { counts: { ...ZERO_COUNTS }, missed: 0, items: [], error: CODES.NO_STORE, message: 'agentSoftwareStore 服务不可用' }
   }
   try {
     const doc = readTodos(store, roleId)
     return {
       counts: countItems(doc.items, clockNowMs(clock)),
+      missed: countMissedReminders(doc.items),
       items: sortItems(doc.items),
     }
   } catch (error) {
-    return { counts: { ...ZERO_COUNTS }, items: [], error: CODES.STORE, message: messageOf(error) }
+    return { counts: { ...ZERO_COUNTS }, missed: 0, items: [], error: CODES.STORE, message: messageOf(error) }
   }
 }

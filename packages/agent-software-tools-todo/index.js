@@ -14,7 +14,7 @@
 import { loadShipped } from './lib/shipped.js'
 import { createTools } from './lib/tools.js'
 import { panel } from './lib/panel.js'
-import { DEFAULT_MAX_ITEMS, DEFAULT_REMIND_MINUTES, DEFAULT_WAKE_MAX_CHARS } from './lib/todo.js'
+import { DEFAULT_MAX_ITEMS, DEFAULT_REMIND_MINUTES, DEFAULT_WAKE_MAX_CHARS, resumeReminders } from './lib/todo.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
 const z = schemastery.default ?? schemastery
@@ -103,6 +103,52 @@ export function apply(ctx, config) {
     }
     state.timers.clear()
   })
+
+  // TODO-1: rebuild every role's reminder timers. Timers live only in the
+  // clock's memory, so a reload would otherwise leave a future reminder
+  // unscheduled and a past one silently undelivered. Future items are re-armed;
+  // past ones get `reminder.code = 'E_MISSED'` and stay visible in `panel()`.
+  const resumeAll = () => {
+    const liveStore = ctx.get('agentSoftwareStore')
+    if (liveStore === undefined || liveStore === null) return
+    const liveClock = ctx.get('companyClock')
+    const liveRoles = ctx.get('agentSoftwareRoles')
+    let roleIds = []
+    try {
+      const listed = typeof liveStore.list === 'function' ? liveStore.list('roles') : []
+      roleIds = Array.isArray(listed) ? listed.filter(id => typeof id === 'string' && id !== '') : []
+    } catch (error) {
+      log('warn', '重排待办提醒时无法列出角色目录', error)
+      return
+    }
+    let armed = 0
+    let missed = 0
+    for (const roleId of roleIds) {
+      try {
+        const counts = resumeReminders({
+          store: liveStore,
+          clock: liveClock,
+          roles: liveRoles,
+          timers: state.timers,
+          config,
+          log,
+          roleId,
+        })
+        armed += counts.armed
+        missed += counts.missed
+      } catch (error) {
+        log('warn', `重排角色 ${roleId} 的待办提醒失败`, error)
+      }
+    }
+    if (armed > 0 || missed > 0) {
+      log('info', `启动重排待办提醒：${armed} 条重新注册，${missed} 条标记 E_MISSED（停机期间已过期）`)
+    }
+  }
+  try {
+    resumeAll()
+  } catch (error) {
+    log('warn', '启动重排待办提醒失败（工具不受影响）', error)
+  }
 
   log('info', `ready；${tools.length} 个工具，默认提前 ${config.defaultRemindMinutes} 分钟提醒，上限 ${config.maxItems} 条`)
 }
