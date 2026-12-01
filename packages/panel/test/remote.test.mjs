@@ -39,6 +39,11 @@ function services() {
     agentSoftwareTodo: { panel: () => ({ counts: { open: 0, done: 0, overdue: 0 }, items: [] }) },
     agentSoftwareNote: { panel: () => ({ ok: true, count: 0, notes: [] }) },
     agentSoftwareTime: { panel: () => ({ ok: true, now: null, reminders: [] }) },
+    agentSoftwareHr: { panel: () => ({ ok: true, roster: [], retired: [] }) },
+    agentSoftwareEmail: { panel: () => ({ ok: true, counts: { outbox: 0, boxes: 0, inbound: 0 } }) },
+    agentSoftwareSkill: { panel: () => ({ ok: true, count: 0, skills: [] }) },
+    agentSoftwareTaskview: { panel: () => ({ ok: true, readOnly: true }) },
+    agentSoftwareMemory: { panel: () => ({ ok: true, total: 0, roles: [] }) },
     agentSoftwareApp: { check: () => ({ ok: true, missing: [], summary: 'ok' }) },
     settings: {
       writable: true,
@@ -108,11 +113,11 @@ test('apply provides the service and its typert binding', async () => {
 
   const snapshot = service.snapshot(null)
   assert.equal(snapshot.roleId, 'alice')
-  assert.equal(snapshot.services.length, 10)
+  assert.equal(snapshot.services.length, 15)
   assert.equal(snapshot.panel.devMode, false)
 
   const description = service['settings.describe']()
-  assert.equal(description.namespaces.length, 11)
+  assert.equal(description.namespaces.length, 16)
   const panelView = description.namespaces.find(row => row.ns === 'agent-software-panel')
   assert.equal(panelView.source, 'settings')
   assert.equal(panelView.revision, 3)

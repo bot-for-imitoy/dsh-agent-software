@@ -1,5 +1,5 @@
 /**
- * catalog.js — the eleven namespaces the panel owns, and the service method
+ * catalog.js — the sixteen namespaces the panel owns, and the service method
  * that produces each one's snapshot.
  *
  * One row per AgentSoftware package plus the panel itself. Rows are the
@@ -67,6 +67,31 @@ export const CATALOG = Object.freeze([
     entryId: 'agent-software-tools-time', service: 'agentSoftwareTime', page: 'tools',
     method: 'panel', takesRole: true, packageName: 'agent-software-tools-time',
     zh: '时间与提醒', en: 'Time and reminders',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-hr', service: 'agentSoftwareHr', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-hr',
+    zh: '人事', en: 'HR',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-email', service: 'agentSoftwareEmail', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-email',
+    zh: '邮箱', en: 'Email',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-skill', service: 'agentSoftwareSkill', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-skill',
+    zh: '技能', en: 'Skills',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-taskview', service: 'agentSoftwareTaskview', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-taskview',
+    zh: '任务总览', en: 'Task view',
+  }),
+  Object.freeze({
+    entryId: 'agent-software-tools-memory', service: 'agentSoftwareMemory', page: 'tools',
+    method: 'panel', takesRole: false, packageName: 'agent-software-tools-memory',
+    zh: '长期记忆', en: 'Memory',
   }),
   Object.freeze({
     entryId: 'agent-software-app', service: 'agentSoftwareApp', page: 'overview',

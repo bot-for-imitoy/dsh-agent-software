@@ -38,6 +38,12 @@ function company(overrides = {}) {
   const todo = { panel: roleId => ({ counts: { open: 2, done: 1, overdue: 0 }, items: [{ id: `${roleId}-1`, title: 'write', done: false }] }) }
   const note = { panel: roleId => ({ ok: true, count: 1, notes: [`${roleId}.md`] }) }
   const time = { panel: () => ({ ok: true, now: { time: '09:00' }, shift: null, reminders: [{ at: '2026-01-05T10:00:00Z' }] }) }
+  // The five P2 tool packages PANEL-2 added to the catalogue.
+  const hr = { panel: () => ({ ok: true, roster: [{ id: 'alice', state: 'working' }], retired: [], counts: { active: 1, retired: 0 } }) }
+  const email = { panel: () => ({ ok: true, counts: { outbox: 2, boxes: 1, inbound: 3 } }) }
+  const skill = { panel: () => ({ ok: true, count: 4, skills: [{ id: 'deploy' }] }) }
+  const taskview = { panel: () => ({ ok: true, plugin: 'agent-software-tools-taskview', readOnly: true }) }
+  const memory = { panel: () => ({ ok: true, total: 5, roles: [{ roleId: 'alice', count: 5 }] }) }
   const app = { check: () => ({ ok: true, missing: [], summary: 'all good' }) }
   const services = {
     agentSoftwareStore: store,
@@ -49,17 +55,22 @@ function company(overrides = {}) {
     agentSoftwareTodo: todo,
     agentSoftwareNote: note,
     agentSoftwareTime: time,
+    agentSoftwareHr: hr,
+    agentSoftwareEmail: email,
+    agentSoftwareSkill: skill,
+    agentSoftwareTaskview: taskview,
+    agentSoftwareMemory: memory,
     agentSoftwareApp: app,
     ...overrides,
   }
   return { ctx: fakeCtx(services), services }
 }
 
-test('snapshot aggregates all ten services and counts', () => {
+test('snapshot aggregates all fifteen services and counts', () => {
   const { ctx } = company()
   const reader = createSnapshot(ctx, { getConfig: () => ({ hiddenPanels: ['tools'], devMode: true }) })
   const snapshot = reader.snapshot()
-  assert.equal(snapshot.services.length, 10)
+  assert.equal(snapshot.services.length, 15)
   assert.ok(snapshot.services.every(row => row.ok === true))
   assert.equal(snapshot.roleId, 'alice', 'first role is the default scope')
   assert.equal(snapshot.counts.roles, 2)

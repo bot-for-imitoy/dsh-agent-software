@@ -341,6 +341,324 @@ export const LABELS = {
       }
     }
   },
+  "agent-software-tools-hr": {
+    "zhTitle": "人事",
+    "enTitle": "HR",
+    "fields": {
+      "recruiterTemplates": {
+        "zh": "可招聘岗位模板",
+        "en": "Recruiter templates",
+        "zhDescription": "允许招聘/解雇的岗位模板 id。默认为空：只有人类主会话能扩编/裁员。",
+        "enDescription": "Job template ids that may hire and fire. Empty by default: only the human main session can."
+      },
+      "protectedTemplates": {
+        "zh": "受保护岗位模板",
+        "en": "Protected templates",
+        "zhDescription": "不可解雇的岗位模板 id；默认保护 CEO。",
+        "enDescription": "Template ids that can never be fired; CEO by default."
+      },
+      "archiveRetired": {
+        "zh": "归档离职数据",
+        "en": "Archive on retire",
+        "zhDescription": "解雇时把 profile/state/tasks/笔记名归档到 hr/retired/。",
+        "enDescription": "Archive profile/state/tasks/note names into hr/retired/ when a role is fired."
+      },
+      "purgeOnFire": {
+        "zh": "解雇即删目录",
+        "en": "Purge on fire",
+        "zhDescription": "解雇后是否默认删除 roles/<roleId>/ 目录；单个 fire_role 可用 purge 覆盖。",
+        "enDescription": "Delete roles/<roleId>/ by default when a role is fired; one fire_role call can override with purge."
+      },
+      "includeRetired": {
+        "zh": "包含离职角色",
+        "en": "Include retired",
+        "zhDescription": "list_roster 默认是否包含已离职角色；工具参数 includeRetired 可覆盖。",
+        "enDescription": "Whether list_roster includes retired roles by default; the includeRetired argument overrides it."
+      },
+      "maxReasonChars": {
+        "zh": "解雇原因上限",
+        "en": "Reason length cap",
+        "zhDescription": "解雇原因的最大字符数（1–10000）。",
+        "enDescription": "Maximum characters for a firing reason (1–10000)."
+      }
+    }
+  },
+  "agent-software-tools-email": {
+    "zhTitle": "邮箱",
+    "enTitle": "Email",
+    "fields": {
+      "companyDomain": {
+        "zh": "公司邮箱域名",
+        "en": "Company domain",
+        "zhDescription": "公司邮箱域名；角色默认地址为 <roleId>@<companyDomain>。",
+        "enDescription": "Company mail domain; a role address defaults to <roleId>@<companyDomain>."
+      },
+      "allowExternal": {
+        "zh": "允许外发",
+        "en": "Allow external",
+        "zhDescription": "是否允许发给公司域名之外的地址；false 时外发返回 E_EXTERNAL。",
+        "enDescription": "Allow recipients outside the company domain; false returns E_EXTERNAL."
+      },
+      "wakeRecipients": {
+        "zh": "唤醒内部收件人",
+        "en": "Wake recipients",
+        "zhDescription": "内部收件人是否同时写入收件箱并唤醒该角色。",
+        "enDescription": "Also write internal recipients to their inbox and wake them."
+      },
+      "maxBodyChars": {
+        "zh": "正文长度上限",
+        "en": "Body length cap",
+        "zhDescription": "单封正文的字符上限；超出返回 E_TOO_LARGE。",
+        "enDescription": "Character cap for one body; longer mail returns E_TOO_LARGE."
+      },
+      "maxRecipients": {
+        "zh": "收件人上限",
+        "en": "Recipient limit",
+        "zhDescription": "to + cc 的收件人总数上限；超出返回 E_RECIPIENT_LIMIT。",
+        "enDescription": "Cap on to + cc recipients; more returns E_RECIPIENT_LIMIT."
+      },
+      "smtpHost": {
+        "zh": "SMTP 主机",
+        "en": "SMTP host",
+        "zhDescription": "SMTP 服务器主机；留空表示本地模式，不尝试外发。",
+        "enDescription": "SMTP server host; empty keeps local mode and never tries to send."
+      },
+      "smtpPort": {
+        "zh": "SMTP 端口",
+        "en": "SMTP port",
+        "zhDescription": "SMTP 端口（默认 587）。",
+        "enDescription": "SMTP port (587 by default)."
+      },
+      "smtpSecure": {
+        "zh": "SMTP 直连 TLS",
+        "en": "SMTP implicit TLS",
+        "zhDescription": "是否直接使用 TLS 连接（465 常用 true；587 用 STARTTLS 时为 false）。",
+        "enDescription": "Connect with TLS directly (true for 465; false for 587 with STARTTLS)."
+      },
+      "smtpStartTls": {
+        "zh": "SMTP STARTTLS",
+        "en": "SMTP STARTTLS",
+        "zhDescription": "服务器声明支持时是否升级 STARTTLS。",
+        "enDescription": "Upgrade with STARTTLS when the server advertises it."
+      },
+      "smtpUser": {
+        "zh": "SMTP 用户名",
+        "en": "SMTP user",
+        "zhDescription": "SMTP 认证用户名；留空表示不认证。",
+        "enDescription": "SMTP auth user; empty disables auth."
+      },
+      "smtpPasswordEnv": {
+        "zh": "SMTP 密码环境变量",
+        "en": "SMTP password env",
+        "zhDescription": "存放 SMTP 密码的环境变量名；密码本身不写入配置。",
+        "enDescription": "Environment variable holding the SMTP password; the secret is never stored in config."
+      },
+      "smtpFrom": {
+        "zh": "发件人地址",
+        "en": "From address",
+        "zhDescription": "外发邮件的 From 地址；留空表示用角色地址。",
+        "enDescription": "From address for outbound mail; empty uses the role address."
+      },
+      "smtpTimeoutMs": {
+        "zh": "SMTP 超时",
+        "en": "SMTP timeout",
+        "zhDescription": "单次 SMTP 会话的超时（毫秒）。",
+        "enDescription": "Timeout for one SMTP session, in milliseconds."
+      },
+      "smtpRelayInternal": {
+        "zh": "内部邮件走 SMTP",
+        "en": "Relay internal mail",
+        "zhDescription": "内部邮件是否也经 SMTP 投递，而不只是写本地文件。",
+        "enDescription": "Also deliver internal mail through SMTP instead of only local files."
+      },
+      "imapHost": {
+        "zh": "IMAP 主机",
+        "en": "IMAP host",
+        "zhDescription": "IMAP 服务器主机；留空表示不拉取邮件。",
+        "enDescription": "IMAP server host; empty disables fetching."
+      },
+      "imapPort": {
+        "zh": "IMAP 端口",
+        "en": "IMAP port",
+        "zhDescription": "IMAP 端口（默认 993）。",
+        "enDescription": "IMAP port (993 by default)."
+      },
+      "imapSecure": {
+        "zh": "IMAP 直连 TLS",
+        "en": "IMAP implicit TLS",
+        "zhDescription": "是否直接使用 TLS 连接（993 常用 true）。",
+        "enDescription": "Connect with TLS directly (true for 993)."
+      },
+      "imapUser": {
+        "zh": "IMAP 用户名",
+        "en": "IMAP user",
+        "zhDescription": "IMAP 认证用户名；留空表示不认证。",
+        "enDescription": "IMAP auth user; empty disables auth."
+      },
+      "imapPasswordEnv": {
+        "zh": "IMAP 密码环境变量",
+        "en": "IMAP password env",
+        "zhDescription": "存放 IMAP 密码的环境变量名；密码本身不写入配置。",
+        "enDescription": "Environment variable holding the IMAP password; the secret is never stored in config."
+      },
+      "imapMailbox": {
+        "zh": "IMAP 邮箱",
+        "en": "IMAP mailbox",
+        "zhDescription": "要拉取的邮箱文件夹（默认 INBOX）。",
+        "enDescription": "Mailbox to fetch (INBOX by default)."
+      },
+      "imapTimeoutMs": {
+        "zh": "IMAP 超时",
+        "en": "IMAP timeout",
+        "zhDescription": "单次 IMAP 会话的超时（毫秒）。",
+        "enDescription": "Timeout for one IMAP session, in milliseconds."
+      },
+      "imapMaxMessages": {
+        "zh": "单次拉取上限",
+        "en": "Fetch limit",
+        "zhDescription": "一次 fetch_email 最多拉取多少封邮件。",
+        "enDescription": "Maximum messages one fetch_email call pulls."
+      },
+      "imapMarkSeen": {
+        "zh": "标记已读",
+        "en": "Mark seen",
+        "zhDescription": "拉取后是否在服务器上标记为已读。",
+        "enDescription": "Whether fetched messages are marked seen on the server."
+      },
+      "wakeMaxChars": {
+        "zh": "唤醒摘录长度",
+        "en": "Wake excerpt length",
+        "zhDescription": "唤醒消息里引用邮件正文的字符上限。",
+        "enDescription": "Maximum mail body quoted in a wake message."
+      }
+    }
+  },
+  "agent-software-tools-skill": {
+    "zhTitle": "技能",
+    "enTitle": "Skills",
+    "fields": {
+      "maxSkillBytes": {
+        "zh": "单条技能上限",
+        "en": "Skill size cap",
+        "zhDescription": "单条 SKILL.md 正文的 UTF-8 字节上限；超出返回 E_TOO_LARGE。",
+        "enDescription": "UTF-8 byte cap for one SKILL.md body; larger returns E_TOO_LARGE."
+      },
+      "maxSkills": {
+        "zh": "技能数量上限",
+        "en": "Skill count limit",
+        "zhDescription": "技能库最多保留多少条；达到上限后新建返回 E_SKILL_LIMIT。",
+        "enDescription": "Maximum skills kept; creating past it returns E_SKILL_LIMIT."
+      },
+      "searchSnippetRadius": {
+        "zh": "搜索摘要半径",
+        "en": "Search snippet radius",
+        "zhDescription": "skill_search 摘要里命中位置前后保留的字符数（20–200）。",
+        "enDescription": "Characters kept around a skill_search hit (20–200)."
+      },
+      "maxIdChars": {
+        "zh": "技能 id 长度上限",
+        "en": "Skill id length cap",
+        "zhDescription": "由 name 生成 id 时的最大长度（8–64）。",
+        "enDescription": "Maximum length of an id generated from a name (8–64)."
+      },
+      "managerTemplates": {
+        "zh": "可管理技能的岗位",
+        "en": "Skill manager templates",
+        "zhDescription": "可以给其他角色挂/摘技能的岗位模板 id；默认为空，只有人类主会话能改其他角色。",
+        "enDescription": "Template ids that may attach or detach skills for others; empty means only the human main session can."
+      },
+      "allowSelfAttach": {
+        "zh": "允许自我挂载",
+        "en": "Allow self attach",
+        "zhDescription": "角色是否可以给自己挂/摘技能；默认 false。",
+        "enDescription": "Whether a role may attach or detach its own skills; false by default."
+      }
+    }
+  },
+  "agent-software-tools-taskview": {
+    "zhTitle": "任务总览",
+    "enTitle": "Task view",
+    "fields": {
+      "maxRows": {
+        "zh": "行数上限",
+        "en": "Row limit",
+        "zhDescription": "每个视图最多返回多少行（1–2000）；limit 参数不能超过它。",
+        "enDescription": "Maximum rows one view returns (1–2000); the limit argument cannot exceed it."
+      },
+      "includeRetired": {
+        "zh": "包含离职角色",
+        "en": "Include retired",
+        "zhDescription": "花名册/总览默认是否包含已离职角色；工具参数可以覆盖花名册。",
+        "enDescription": "Whether roster and overview include retired roles by default; the roster argument overrides it."
+      },
+      "todoPreviewChars": {
+        "zh": "待办预览长度",
+        "en": "Todo preview length",
+        "zhDescription": "company_todos 里待办正文预览的最大字符数（0–2000）。",
+        "enDescription": "Maximum characters of a todo preview in company_todos (0–2000)."
+      }
+    }
+  },
+  "agent-software-tools-memory": {
+    "zhTitle": "长期记忆",
+    "enTitle": "Memory",
+    "fields": {
+      "maxEntries": {
+        "zh": "记忆条数上限",
+        "en": "Memory entry limit",
+        "zhDescription": "每个角色最多保留多少条记忆；达到上限后 remember 返回 E_MEMORY_LIMIT。",
+        "enDescription": "Maximum memories kept per role; remember returns E_MEMORY_LIMIT past it."
+      },
+      "maxTextChars": {
+        "zh": "记忆正文上限",
+        "en": "Memory text cap",
+        "zhDescription": "单条记忆正文的字符上限；超出返回 E_TOO_LARGE。",
+        "enDescription": "Character cap for one memory body; longer returns E_TOO_LARGE."
+      },
+      "maxTags": {
+        "zh": "标签上限",
+        "en": "Tag limit",
+        "zhDescription": "单条记忆的标签上限。",
+        "enDescription": "Maximum tags on one memory."
+      },
+      "maxKeys": {
+        "zh": "关键词上限",
+        "en": "Key limit",
+        "zhDescription": "单条记忆的显式关键词上限；自动提取也受此上限约束。",
+        "enDescription": "Maximum explicit keys on one memory; auto-extraction is bounded by it too."
+      },
+      "defaultRecallLimit": {
+        "zh": "默认召回条数",
+        "en": "Default recall limit",
+        "zhDescription": "recall 未给 limit 时的返回条数（1–50）。",
+        "enDescription": "Entries returned when recall omits limit (1–50)."
+      },
+      "maxRecallLimit": {
+        "zh": "召回条数上限",
+        "en": "Recall limit",
+        "zhDescription": "recall 允许的最大返回条数（1–50）。",
+        "enDescription": "Largest limit recall accepts (1–50)."
+      },
+      "maxExportEntries": {
+        "zh": "导出条数上限",
+        "en": "Export entry limit",
+        "zhDescription": "一次导出最多包含多少条记忆。",
+        "enDescription": "Maximum memories included in one export."
+      },
+      "exportDir": {
+        "zh": "导出目录",
+        "en": "Export directory",
+        "zhDescription": "默认导出目录（相对数据根），例如 exports/memory。导出只能写到 exports/ 下。",
+        "enDescription": "Default export directory relative to the data root, for example exports/memory. Exports may only be written under exports/."
+      },
+      "dedupeWindowMs": {
+        "zh": "去重窗口",
+        "en": "Dedupe window",
+        "zhDescription": "相同正文的去重窗口（毫秒）；0 表示不去重。",
+        "enDescription": "Window for dropping identical bodies in milliseconds; 0 disables."
+      }
+    }
+  },
   "agent-software-app": {
     "zhTitle": "AgentSoftware 组合",
     "enTitle": "AgentSoftware composition",

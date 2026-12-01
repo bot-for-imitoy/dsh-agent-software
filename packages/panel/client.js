@@ -2303,6 +2303,8 @@ window.__ModuleLoader__.load({
       if (ns === 'agent-software-clock') return 'clock'
       if (ns === 'agent-software-roles') return 'roles'
       if (ns === 'agent-software-computers') return 'computers'
+      // hr / email / skill / taskview / memory all live on the tools page, and
+      // so does everything the catalogue adds later, so the fallback stands.
       return 'tools'
     }
 
