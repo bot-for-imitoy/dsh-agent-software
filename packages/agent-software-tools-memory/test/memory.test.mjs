@@ -2,6 +2,7 @@
  * memory.test.mjs — normal, error, permission, export, and corruption paths.
  */
 import assert from 'node:assert/strict'
+import { readFileSync, statSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
   forget,
@@ -213,6 +214,65 @@ describe('memory_export', () => {
     assert.equal((await memoryExport({ destPath: '../evil.json' }, env)).code, 'E_PATH')
     assert.equal((await memoryExport({ format: 'xml' }, env)).code, 'E_BAD_ARGS')
     assert.equal((await memoryExport({ limit: 0 }, env)).code, 'E_BAD_ARGS')
+  })
+
+  it('never overwrites runtime data outside the export area', async t => {
+    // MEM-1 regression. Before the guard, `destPath` only had to be a relative
+    // path inside the data root, so an export could atomically replace
+    // `company.json` or a role's `memory.jsonl`. Each case asserts the *side
+    // effect* (bytes and mtime unchanged), not just the error code: a guard
+    // that rejected late, after `atomicWrite`, would still pass a code-only
+    // assertion.
+    const env = fixture(t)
+    await remember({ text: '导出前记忆' }, env)
+    env.store.writeJson('company.json', { name: 'AgentSoftware', dayIndex: 7 })
+    const sentinel = JSON.stringify({ name: 'AgentSoftware', dayIndex: 7 }, null, 2) + '\n'
+    const memoryLog = env.store.readText('roles/ada/memory.jsonl')
+    const protectedFiles = {
+      'company.json': sentinel,
+      'roles/ada/memory.jsonl': memoryLog,
+    }
+    const snapshot = () => Object.fromEntries(Object.keys(protectedFiles).map(rel => {
+      const file = env.store.path(rel)
+      return [rel, { text: readFileSync(file, 'utf8'), mtimeMs: statSync(file).mtimeMs }]
+    }))
+    const before = snapshot()
+
+    const rejected = [
+      'company.json',
+      'roles/x/memory.jsonl',
+      'roles/ada/memory.jsonl',
+      'exports/../roles/x/memory.jsonl',
+      'mail/inbox.jsonl',
+      'hr/roster.jsonl',
+    ]
+    for (const destPath of rejected) {
+      const result = await memoryExport({ destPath }, env)
+      assert.notEqual(result.ok, true, `${destPath} must be rejected: ${JSON.stringify(result)}`)
+      assert.equal(result.code, 'E_PATH', `${destPath} → ${result.code}`)
+    }
+
+    const after = snapshot()
+    for (const rel of Object.keys(protectedFiles)) {
+      assert.equal(after[rel].text, before[rel].text, `${rel} content changed`)
+      assert.equal(after[rel].mtimeMs, before[rel].mtimeMs, `${rel} mtime changed`)
+    }
+  })
+
+  it('still exports to the export area, including .jsonl', async t => {
+    // Positive side of MEM-1: the guard must not break the jsonl format, whose
+    // default destination is itself a `.jsonl` file under the export area.
+    const env = fixture(t)
+    await remember({ text: '正向' }, env)
+
+    const custom = await memoryExport({ format: 'jsonl', destPath: 'exports/custom/ada.jsonl' }, env)
+    assert.equal(custom.ok, true, JSON.stringify(custom))
+    assert.equal(custom.path, 'exports/custom/ada.jsonl')
+
+    const byDefault = await memoryExport({ format: 'jsonl' }, env)
+    assert.equal(byDefault.ok, true, JSON.stringify(byDefault))
+    assert.match(byDefault.path, /^exports\/memory\/ada-.*\.jsonl$/)
+    assert.equal(env.store.exists(byDefault.path), true)
   })
 })
 

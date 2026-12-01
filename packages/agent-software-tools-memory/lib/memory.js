@@ -465,6 +465,67 @@ export function assertInside(root, target) {
 }
 
 /**
+ * Data-root subtrees that hold runtime state rather than user output.
+ *
+ * An export may never land in one of these, whatever the extension: writing
+ * `roles/<id>/memory.jsonl` would rewrite the memory log the export is meant to
+ * describe, and the rest are the company's live records.
+ */
+export const PROTECTED_EXPORT_TREES = Object.freeze([
+  'roles', 'mail', 'hr', 'client', 'panel', 'journals', 'events', 'skills',
+])
+
+/**
+ * Assert one export destination stays inside the export area.
+ *
+ * `assertInside(store.root, …)` alone is not enough: it happily accepts
+ * `company.json` or `roles/ada/memory.jsonl`, so `memory_export` could
+ * overwrite the company state or a role's memory log (MEM-1). An export is
+ * output, so it belongs under the export area — the top-level segment of
+ * `config.exportDir`, i.e. `exports/` by default. The area is the whole
+ * `exports/` tree rather than `exportDir` itself so that
+ * `exports/custom/ada.jsonl` keeps working (it is an existing, deliberate
+ * destination); `exportDir` only decides where the *default* path goes.
+ *
+ * `format: 'jsonl'` is a real export format whose default destination is
+ * `exports/memory/<role>-<ts>.jsonl`, so `.jsonl` is refused **outside** the
+ * area only, never inside it.
+ *
+ * @param {string} root absolute data root
+ * @param {string} exportDir configured export directory, relative to `root`
+ * @param {string} target absolute candidate path
+ * @returns {void}
+ * @throws {Error} `E_PATH` when the destination is outside the export area
+ */
+export function assertExportDestination(root, exportDir, target) {
+  const resolvedRoot = path.resolve(root)
+  const resolved = path.resolve(target)
+  const relative = path.relative(resolvedRoot, resolved)
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    const error = new Error(`路径越界：${target}`)
+    error.code = CODES.PATH
+    throw error
+  }
+  const segments = relative.split(path.sep).filter(segment => segment !== '')
+  const top = segments[0] ?? ''
+  if (PROTECTED_EXPORT_TREES.includes(top)) {
+    const error = new Error(`导出不能写入运行时数据目录 ${top}/：${target}`)
+    error.code = CODES.PATH
+    throw error
+  }
+  const areaName = String(exportDir ?? DEFAULT_EXPORT_DIR)
+    .split('/')
+    .filter(segment => segment !== '' && segment !== '.')[0] ?? ''
+  const area = path.resolve(resolvedRoot, areaName)
+  const inArea = path.relative(area, resolved)
+  if (areaName === '' || inArea === '' || inArea.startsWith('..') || path.isAbsolute(inArea)) {
+    const error = new Error(`导出只能写到 ${areaName || DEFAULT_EXPORT_DIR}/ 下：${target}`)
+    error.code = CODES.PATH
+    throw error
+  }
+}
+
+/**
  * Atomically replace one file.
  *
  * @param {string} file absolute path
@@ -776,6 +837,7 @@ export async function memoryExport(args, env) {
   try {
     file = services.store.path(destination)
     assertInside(services.store.root, file)
+    assertExportDestination(services.store.root, config.exportDir, file)
   } catch (error) {
     return fail(CODES.PATH, `导出路径不合法：${messageOf(error)}`)
   }
