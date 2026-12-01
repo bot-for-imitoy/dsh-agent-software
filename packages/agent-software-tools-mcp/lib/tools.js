@@ -70,9 +70,16 @@ export function createTools(env) {
           }
           const result = callEnv.manager.attach(roleId, callArgs?.servers)
           if (result.ok === true || result.attached.length > 0) {
+            // Persist the *union*: attaching a second server must not forget
+            // the first one, and the document is what `toolset.js` consults
+            // after a restart.
             const store = callEnv.ctx.get('agentSoftwareStore')
-            const written = callEnv.manager.persist?.(store, roleId, result.attached)
-            void written
+            const persisted = callEnv.manager.persist?.(store, roleId, result.attached)
+            if (persisted !== undefined && persisted.ok !== true) {
+              // The attach itself succeeded, so report it — but say the record
+              // did not stick, because that is what a restart will lose.
+              return { ...result, warning: `已挂载但记录写入失败：${persisted.error}` }
+            }
           }
           return result
         })(args, exec)

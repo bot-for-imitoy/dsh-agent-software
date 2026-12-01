@@ -26,7 +26,7 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { loadShipped } from './lib/shipped.js'
 import { DEFAULTS, normalizeConfig, roleAllowed } from './lib/config.js'
-import { createMcpManager, writeAttachments } from './lib/mcp.js'
+import { createMcpManager } from './lib/mcp.js'
 import { createTools, TOOL_NAMES } from './lib/tools.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
@@ -128,8 +128,8 @@ export function apply(ctx, config) {
       return await client.callTool(tool, args)
     },
   })
-  // Persist attachments after a successful attach.
-  manager.persist = (store, roleId, servers) => writeAttachments(store, roleId, servers)
+  // `persist` is part of the manager (see lib/mcp.js): it merges rather than
+  // overwrites, so attaching a second server keeps the first.
 
   const resolveRole = agent => {
     const roles = ctx.get('agentSoftwareRoles')

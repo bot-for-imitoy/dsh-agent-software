@@ -529,10 +529,31 @@ export function createMcpManager(options = {}) {
     }
   }
 
+  /**
+   * Merge the given servers into the role's persisted attachment document.
+   *
+   * `attach()` only registers for this process lifetime; the document is what
+   * survives a reload, so it must accumulate rather than overwrite. The store
+   * is passed in because the manager does not own it.
+   *
+   * @param {any} store `agentSoftwareStore`
+   * @param {string} roleId role id
+   * @param {string[]} servers servers to add
+   * @returns {{ ok: boolean, error?: string, servers?: string[] }} result
+   */
+  function persist(store, roleId, servers) {
+    const read = readAttachments(store, roleId)
+    if (read.ok !== true) return { ok: false, error: read.error }
+    const merged = [...new Set([...read.servers, ...(Array.isArray(servers) ? servers : [])])]
+    const written = writeAttachments(store, roleId, merged)
+    return written.ok === true ? { ok: true, servers: merged } : { ok: false, error: written.error }
+  }
+
   return {
     attach,
     detachAll,
     call,
+    persist,
     settingsOf,
     /** server names currently registered. */
     attached() {
