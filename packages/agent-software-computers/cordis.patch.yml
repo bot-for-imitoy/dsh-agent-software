@@ -2,6 +2,8 @@
     - id: agent-software-computers
       name: agent-software-computers
       config:
+        # local 是救急用法；主线是容器后端。
+        defaultBackend: docker
         backendPriority:
           - local
         localTimeoutMs: 30000

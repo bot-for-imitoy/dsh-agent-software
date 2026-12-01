@@ -88,7 +88,8 @@ for (const pkg of SOURCES) {
 // panel supplies wording here; a package that later ships its own labels wins.
 const OVERRIDES = {
   'agent-software-computers': {
-    backendPriority: ['后端优先级', 'Backend priority', '按顺序尝试的后端 id 列表，例如 local。', 'Backend ids tried in order, for example local.'],
+    defaultBackend: ['默认后端', 'Default backend', 'provision 未指定 backend 时使用的后端 id，默认 docker。docker 不可用时按 allowFallback 决定是否降级到 local；留空则回退到 backendPriority 的旧顺序。local 是救急用法。', 'Backend id used when provision names none; docker by default. When docker is unavailable allowFallback decides whether to degrade to local; empty falls back to the legacy backendPriority order. local is the escape hatch.'],
+    backendPriority: ['后端优先级', 'Backend priority', '按顺序尝试的后端 id 列表，例如 local。仅在 defaultBackend 留空时生效。', 'Backend ids tried in order, for example local. Only used when defaultBackend is empty.'],
     localTimeoutMs: ['本地命令超时', 'Local command timeout', 'local 后端单条命令的超时（毫秒）。', 'Timeout for one local command, in milliseconds.'],
     maxOutputBytes: ['输出上限', 'Output cap', 'stdout/stderr 各自的字节上限，超出截断。', 'Byte cap for stdout and stderr; longer output is truncated.'],
     maxCommandChars: ['命令长度上限', 'Command length cap', '单条命令的字符上限，超出直接拒绝。', 'Character cap for one command; longer commands are refused.'],

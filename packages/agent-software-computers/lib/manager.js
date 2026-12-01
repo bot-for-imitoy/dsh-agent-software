@@ -291,6 +291,36 @@ export function createComputerManager(options) {
       }
     }
 
+    // COMP-6: `defaultBackend` decides when the caller names no backend. The
+    // container backends are the mainline and `local` is the escape hatch, so
+    // the default is `docker` rather than whatever happens to be first in
+    // `backendPriority`. An empty `defaultBackend` keeps the old ordering.
+    const preferred = typeof settings().defaultBackend === 'string' ? settings().defaultBackend.trim() : ''
+    if (preferred !== '') {
+      const backend = registry.get(preferred)
+      if (backend !== undefined) {
+        const description = describe(backend)
+        if (description.available) return { backend, detail: description.detail, fallback: false }
+        if (settings().allowFallback === false) {
+          throw new ComputerError(CODES.BACKEND_UNAVAILABLE, `默认后端 "${preferred}" 不可用：${description.detail}`)
+        }
+        const localDescription = describe(local)
+        if (localDescription.available) {
+          return {
+            backend: local,
+            detail: localDescription.detail,
+            fallback: true,
+            warning: `默认后端 "${preferred}" 不可用（${description.detail}），已降级到 local`,
+          }
+        }
+        throw new ComputerError(CODES.BACKEND_UNAVAILABLE, `默认后端 "${preferred}" 不可用（${description.detail}），且 local 兜底也不可用：${localDescription.detail}`)
+      }
+      // Not registered: fall through to the priority list rather than failing,
+      // because a profile that does not install docker is a normal setup and
+      // `local` is still a valid (if degraded) answer under allowFallback.
+      logger.warn?.(`[agent-software-computers] 默认后端 "${preferred}" 未注册，按 backendPriority 选择`)
+    }
+
     for (const id of orderedIds()) {
       const backend = registry.get(id)
       if (backend === undefined) continue

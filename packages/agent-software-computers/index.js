@@ -26,8 +26,10 @@ export const inject = []
 
 /** Live plugin settings. */
 export const Config = z.object({
+  defaultBackend: z.string().default('docker')
+    .description('provision 未显式指定 backend 时使用的后端 id，默认 docker。docker 未注册或不可用时按 allowFallback 决定是否降级到 local；留空则回退到 backendPriority 的旧顺序。local 是救急用法，不是主线。'),
   backendPriority: z.array(z.string()).default(['local'])
-    .description('后端优先级；排在前面的先用，都不可用时降级到 local。'),
+    .description('后端优先级（仅在 defaultBackend 留空时生效）；排在前面的先用，都不可用时降级到 local。'),
   localTimeoutMs: z.number().default(30_000)
     .description('local 后端单条命令的超时（毫秒），超时 SIGKILL 并返回 124。'),
   maxOutputBytes: z.number().default(65_536)
@@ -35,7 +37,7 @@ export const Config = z.object({
   maxCommandChars: z.number().default(4_000)
     .description('单条命令的字符上限，超出直接拒绝（E_BAD_ARGS）。'),
   allowFallback: z.boolean().default(true)
-    .description('首选后端不可用或启动/执行失败时是否降级到 local；关闭则直接报错。'),
+    .description('首选后端未注册/不可用或启动/执行失败时是否降级到 local；关闭则直接报错，local 只在显式指定 backend:"local" 时使用。'),
   local: z.object({
     isolation: z.union([z.const('bwrap'), z.const('none')]).default('bwrap')
       .description('local 后端的隔离方式：bwrap（默认，bubblewrap 沙箱；探测失败时降级为未沙箱执行并在每次执行时打醒目告警，不拒绝执行）或 none（不经沙箱裸执行，每次告警并标记 unsandboxed）。'),

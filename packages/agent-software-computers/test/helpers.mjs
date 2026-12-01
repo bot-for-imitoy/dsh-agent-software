@@ -49,6 +49,9 @@ export function createTempStore() {
  */
 export function settings(overrides = {}) {
   return {
+    // Matches the plugin default: containers are the mainline, `local` is the
+    // escape hatch (COMP-6).
+    defaultBackend: 'docker',
     backendPriority: ['local'],
     localTimeoutMs: 5_000,
     maxOutputBytes: 65_536,

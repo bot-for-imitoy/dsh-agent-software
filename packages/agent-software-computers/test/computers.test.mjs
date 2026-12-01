@@ -236,6 +236,94 @@ describe('exec', () => {
     assert.equal(doc.instances['role-a'].backend, 'local')
   })
 
+  it('prefers defaultBackend (docker) over the priority list, with local only as fallback', async () => {
+    // COMP-6: `local` is the escape hatch, the container backends are the
+    // mainline. With no explicit backend the manager must pick `docker`, not
+    // the first entry of `backendPriority` (which is `local` for compatibility).
+    //
+    // Two container backends are registered and the priority list names
+    // `podman` first. Ignoring `defaultBackend` would pick podman here, so this
+    // case cannot be satisfied by the old ordering logic (note that listing
+    // `local` first would not work: `orderedIds()` always moves it last).
+    const data = store()
+    const { manager } = createManager(data, { backendPriority: ['podman'] })
+    const started = []
+    manager.register({
+      id: 'podman',
+      async provision() {
+        started.push('podman')
+        return { detail: 'podman container' }
+      },
+      async exec() {
+        return { code: 0, stdout: 'from-podman', stderr: '' }
+      },
+    })
+    manager.register({
+      id: 'docker',
+      async provision() {
+        started.push('docker')
+        return { detail: 'docker container' }
+      },
+      async exec() {
+        return { code: 0, stdout: 'from-docker', stderr: '' }
+      },
+    })
+
+    const provisioned = await manager.provision('role-a')
+    assert.equal(provisioned.backend, 'docker')
+    assert.equal(provisioned.fallback, undefined)
+    assert.deepEqual(started, ['docker'])
+    const doc = JSON.parse(data.files.get('computers.json'))
+    assert.equal(doc.instances['role-a'].backend, 'docker')
+
+    // An explicit `local` still wins: the escape hatch stays usable.
+    await manager.provision('role-b', { backend: 'local' })
+    const after = JSON.parse(data.files.get('computers.json'))
+    assert.equal(after.instances['role-b'].backend, 'local')
+  })
+
+  it('falls back to local when defaultBackend is unavailable, and refuses when allowFallback is off', async () => {
+    const data = store()
+    const { manager } = createManager(data)
+    manager.register({
+      id: 'docker',
+      available: false,
+      detail: 'docker daemon not running',
+      async provision() {
+        throw new Error('should not be reached')
+      },
+      async exec() {
+        throw new Error('should not be reached')
+      },
+    })
+    const degraded = await manager.provision('role-a')
+    assert.equal(degraded.backend, 'local')
+    assert.equal(degraded.fallback, true)
+    assert.match(degraded.warning, /docker/)
+
+    const strict = createManager(store(), { allowFallback: false })
+    strict.manager.register({
+      id: 'docker',
+      available: false,
+      detail: 'docker daemon not running',
+      async provision() { throw new Error('unavailable') },
+      async exec() { throw new Error('unavailable') },
+    })
+    await assert.rejects(strict.manager.provision('role-b'), { code: CODES.BACKEND_UNAVAILABLE })
+  })
+
+  it('keeps the old priority order when defaultBackend is empty', async () => {
+    const data = store()
+    const { manager } = createManager(data, { defaultBackend: '', backendPriority: ['podman', 'local'] })
+    manager.register({
+      id: 'podman',
+      async provision() { return { detail: 'podman container' } },
+      async exec() { return { code: 0, stdout: '', stderr: '' } },
+    })
+    const provisioned = await manager.provision('role-a')
+    assert.equal(provisioned.backend, 'podman')
+  })
+
   it('degrades with E_NO_STORE and rejects bad role ids', async () => {
     const manager = createComputerManager({ getStore: () => undefined, getSettings: () => ({}) })
     await assert.rejects(manager.exec('role-a', 'true'), { code: CODES.NO_STORE })

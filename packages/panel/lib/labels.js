@@ -159,11 +159,17 @@ export const LABELS = {
     "zhTitle": "电脑后端",
     "enTitle": "Computers",
     "fields": {
+      "defaultBackend": {
+        "zh": "默认后端",
+        "en": "Default backend",
+        "zhDescription": "provision 未指定 backend 时使用的后端 id，默认 docker。docker 不可用时按 allowFallback 决定是否降级到 local；留空则回退到 backendPriority 的旧顺序。local 是救急用法。",
+        "enDescription": "Backend id used when provision names none; docker by default. When docker is unavailable allowFallback decides whether to degrade to local; empty falls back to the legacy backendPriority order. local is the escape hatch."
+      },
       "backendPriority": {
         "zh": "后端优先级",
         "en": "Backend priority",
-        "zhDescription": "按顺序尝试的后端 id 列表，例如 local。",
-        "enDescription": "Backend ids tried in order, for example local."
+        "zhDescription": "按顺序尝试的后端 id 列表，例如 local。仅在 defaultBackend 留空时生效。",
+        "enDescription": "Backend ids tried in order, for example local. Only used when defaultBackend is empty."
       },
       "localTimeoutMs": {
         "zh": "本地命令超时",

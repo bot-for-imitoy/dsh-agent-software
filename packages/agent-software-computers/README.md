@@ -58,9 +58,12 @@ computerManager.register({
 ## 后端选择与降级
 
 1. 显式 `provision(roleId, { backend })`：已注册且可用就用它；不可用且 `allowFallback=true` → 降级 local 并返回 `fallback:true, warning`；`allowFallback=false` → 抛 `E_BACKEND_UNAVAILABLE`。
-2. 不指定后端：按 `backendPriority` 依次找第一个可用后端，最后才是 local。
-3. 首选后端 `provision()` 抛错：降级 local，返回 `fallback:true, warning`（除非关了降级）。
-4. `exec()` 时后端抛错（不是命令返回非 0）：降级 local 执行，结果带 `fallback:true`，并把 `computers.json` 的实例改成 local。
+2. 不指定后端：用 `defaultBackend`（默认 `docker`）。它可用就用；不可用且 `allowFallback=true` → 降级 local 并返回 `fallback:true, warning`；`allowFallback=false` → 抛 `E_BACKEND_UNAVAILABLE`。`defaultBackend` **未注册**时退回第 3 条（未装 docker 的 profile 仍能跑，只是会打一条告警）。
+3. `defaultBackend` 留空：按 `backendPriority` 依次找第一个可用后端，最后才是 local。
+4. 选中后端 `provision()` 抛错：降级 local，返回 `fallback:true, warning`（除非关了降级）。
+5. `exec()` 时后端抛错（不是命令返回非 0）：降级 local 执行，结果带 `fallback:true`，并把 `computers.json` 的实例改成 local。
+
+`local` 是**救急用法**，主线是容器/VM：默认 `defaultBackend: docker`，`backendPriority` 里的 `local` 只是历史默认值，仅在 `defaultBackend` 留空时参与排序。
 
 所有降级都写日志（`[computers] ...`），不静默。
 
@@ -106,11 +109,12 @@ store 缺失时 local 在 `backends()` 里标为 `available:false`（detail 说�
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `backendPriority` | `['local']` | 后端优先级 |
+| `defaultBackend` | `docker` | 未指定后端时使用的后端；留空则按 `backendPriority` 选 |
+| `backendPriority` | `['local']` | 后端优先级（仅 `defaultBackend` 留空时生效） |
 | `localTimeoutMs` | `30000` | local 命令超时 |
 | `maxOutputBytes` | `65536` | 每条流的上限 |
 | `maxCommandChars` | `4000` | 单条命令上限 |
-| `allowFallback` | `true` | 是否允许降级到 local |
+| `allowFallback` | `true` | 是否允许降级到 local；关闭后 local 只在显式指定时使用 |
 
 ## 测试
 
