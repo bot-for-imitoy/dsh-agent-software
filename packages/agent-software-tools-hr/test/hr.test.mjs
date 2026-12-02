@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { fireRole, hireRole, listJobTemplates, listRoster, readHistory } from '../lib/hr.js'
+import { authorize, fireRole, hireRole, listJobTemplates, listRoster, readHistory, setting } from '../lib/hr.js'
 import { createFakeRoles, createFakeStore, environment, makeRole } from './helpers.mjs'
 
 /**
@@ -277,5 +277,32 @@ describe('degradation and audit', () => {
     assert.equal(history.length, 2)
     assert.equal(history[0].roleId, 'hired-2')
     assert.equal(history[1].roleId, 'hired-1')
+  })
+})
+
+
+describe('reactive config (real DSH passes getter-wrapped values)', () => {
+  const roles = {
+    resolveCaller: () => 'HR',
+    get: id => (id === 'HR' ? { id: 'HR', templateId: 'HR', retired: false } : undefined),
+  }
+
+  it('a wrapped recruiterTemplates still authorizes the HR role', () => {
+    const config = { recruiterTemplates: { get: () => ['HR'] } }
+    const result = authorize({ store: {}, roles, agent: { id: 'x' }, config }, 'hire')
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(result.via, 'recruiter')
+  })
+
+  it('an unwrapped empty list still refuses', () => {
+    const result = authorize({ store: {}, roles, agent: { id: 'x' }, config: { recruiterTemplates: [] } }, 'hire')
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'E_ROLE_CALLER')
+  })
+
+  it('setting() unwraps `.get()` and passes plain values through', () => {
+    assert.deepEqual(setting({ get: () => ['HR'] }), ['HR'])
+    assert.deepEqual(setting(['HR']), ['HR'])
+    assert.equal(setting(undefined), undefined)
   })
 })

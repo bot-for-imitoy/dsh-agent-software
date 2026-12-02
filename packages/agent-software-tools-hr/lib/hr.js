@@ -143,6 +143,24 @@ export function cleanText(value, max = MAX_NAME_CHARS) {
  * @param {unknown} value raw setting
  * @returns {string[]} normalized list
  */
+/**
+ * Unwrap one live setting.
+ *
+ * DSH hands plugins a *reactive* config: values may be `{ get() }` wrappers.
+ * Reading `config.recruiterTemplates` directly therefore always produced an
+ * empty list — which is why an HR role was refused as a recruiter even with
+ * `recruiterTemplates: ['HR']` in the profile (found by the org-flow trial).
+ *
+ * @param {unknown} value raw setting
+ * @returns {unknown} plain value
+ */
+export function setting(value) {
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    try { return value.get() } catch { return undefined }
+  }
+  return value
+}
+
 export function stringList(value) {
   if (!Array.isArray(value)) return []
   const list = []
@@ -277,7 +295,7 @@ export function authorize(input, action) {
   if (caller.retired === true) {
     return fail(CODES.FORBIDDEN, `调用方角色 ${roleId} 已离职，不能管理公司`)
   }
-  const recruiters = stringList(input.config?.recruiterTemplates)
+  const recruiters = stringList(setting(input.config?.recruiterTemplates))
   if (!recruiters.includes(String(caller.templateId ?? ''))) {
     if (action === 'hire') {
       return fail(
@@ -492,7 +510,7 @@ export async function fireRole(args, env) {
     return fail(CODES.ROLE_RETIRED, `角色 ${roleId} 已经离职`)
   }
 
-  const protectedTemplates = stringList(config.protectedTemplates)
+  const protectedTemplates = stringList(setting(config.protectedTemplates))
   if (protectedTemplates.includes(String(role.templateId ?? ''))) {
     return fail(
       CODES.PROTECTED,
@@ -500,7 +518,7 @@ export async function fireRole(args, env) {
     )
   }
 
-  const reason = cleanText(args?.reason, intSetting(config.maxReasonChars, DEFAULT_MAX_REASON_CHARS, 10_000))
+  const reason = cleanText(args?.reason, intSetting(setting(config.maxReasonChars), DEFAULT_MAX_REASON_CHARS, 10_000))
   const snapshot = snapshotRole(store, roleId, role)
   const at = stamp(env.ctx?.get?.('companyClock'))
 
@@ -524,7 +542,7 @@ export async function fireRole(args, env) {
 
   let archive = null
   let archiveError
-  if (config.archiveRetired !== false) {
+  if (setting(config.archiveRetired) !== false) {
     archive = archivePath(roleId, Date.parse(at.at) || Date.now())
     try {
       store.writeJson(archive, {
@@ -542,7 +560,7 @@ export async function fireRole(args, env) {
     }
   }
 
-  const purge = args?.purge === true || config.purgeOnFire === true
+  const purge = args?.purge === true || setting(config.purgeOnFire) === true
   let purged = false
   if (purge) {
     try {
@@ -636,7 +654,7 @@ export async function listRoster(args, env) {
     return fail(CODES.STORE, `读取角色列表失败：${messageOf(error)}`)
   }
   const includeRetired = args?.includeRetired === undefined
-    ? config.includeRetired === true
+    ? setting(config.includeRetired) === true
     : args.includeRetired === true
   const group = typeof args?.group === 'string' ? args.group.trim().toLowerCase() : ''
 
