@@ -169,15 +169,19 @@ export async function hireRole(args = {}, exec, env) {
  * @param {object} env plugin environment
  * @returns {{ ok: true, count: number, templates: { id: string, title: string, titleZh: string, group: string }[] }} templates
  */
-export function listTemplates(_args, env) {
+export function listTemplates(args = {}, env) {
+  const group = typeof args.group === 'string' ? args.group.trim().toLowerCase() : ''
   const all = typeof env.store?.templates === 'function' ? env.store.templates() : []
-  const templates = all.map(template => ({
-    id: template.id,
-    title: template.title,
-    titleZh: template.titleZh ?? template.title,
-    group: template.group ?? '',
-  }))
-  return { ok: true, count: templates.length, templates }
+  const templates = all
+    .filter(template => group === '' || String(template.group ?? '').toLowerCase() === group)
+    .map(template => ({
+      id: template.id,
+      title: template.title,
+      titleZh: template.titleZh ?? template.title,
+      group: template.group ?? '',
+      isDefault: template.isDefault === true,
+    }))
+  return { ok: true, count: templates.length, templates, group: group === '' ? null : group }
 }
 
 
@@ -585,9 +589,46 @@ export function createRoleTools(env) {
       },
     }),
     defineTool({
-      name: 'list_templates',
-      description: '列出可招聘的岗位模板（id、中英文岗位名、分组），共 55 个。只返回选择所需的字段；挑好 templateId 后再调用 hire_role。',
+      name: 'seed_default_roles',
+      description: '补齐上游的 4 个默认角色（CEO/COO/HR/CFO）的常驻会话：公司初始化时它们已被登记为 offline，这个工具把会话建起来（幂等，已有会话的跳过）。人类主会话调用。',
       parameters: {},
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) {
+          return [{ type: 'text', text: `✗ ${value.code ?? 'E_SEED'}: ${value.error ?? '未知错误'}` }]
+        }
+        const lines = [
+          `✓ 默认角色会话：新建 ${value.hired.length} 个，跳过 ${value.skipped.length} 个`,
+        ]
+        if (value.hired.length > 0) lines.push(`  新建：${value.hired.join(', ')}`)
+        if (value.skipped.length > 0) lines.push(`  跳过（已有会话）：${value.skipped.join(', ')}`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 300_000,
+      async execute(args, exec) {
+        let callerRole
+        try {
+          callerRole = env.service.resolveCaller(exec?.agent)
+        } catch {
+          callerRole = undefined
+        }
+        if (callerRole !== undefined) return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能补默认角色会话。`)
+        try {
+          const outcome = await env.service.attachDefaultSessions({ parent: exec?.agent })
+          return { ok: true, hired: outcome.hired, skipped: outcome.skipped }
+        } catch (error) {
+          return failure(String(error?.code ?? 'E_SEED'), messageOf(error))
+        }
+      },
+    }),
+    defineTool({
+      name: 'list_templates',
+      description: '列出可招聘的岗位模板（id、中英文岗位名、分组、是否默认角色），共 55 个。可用 group 过滤（例如 "Leadership Group"）。挑好 templateId 后再调用 hire_role。',
+      parameters: {
+        group: {
+          type: 'string',
+          description: '只看某个分组（不区分大小写，精确匹配）；例如 Leadership Group、Testing Group。',
+        },
+      },
       output: { schema: { type: 'json' }, render: (_args, value) => render(value) },
       timeoutMs: 15_000,
       execute(args, exec) {

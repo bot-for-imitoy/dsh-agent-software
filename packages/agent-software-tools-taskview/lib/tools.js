@@ -104,6 +104,10 @@ export function createTools(env) {
           type: 'boolean',
           description: '是否包含已离职角色；默认取插件配置（false）。',
         },
+        grouped: {
+          type: 'boolean',
+          description: '按组返回花名册（upstream /api/state 的 group roster）：groups 数组，Leadership Group 排第一。',
+        },
         limit: {
           type: 'integer',
           description: '最多返回多少条（受 maxRows 限制）。',

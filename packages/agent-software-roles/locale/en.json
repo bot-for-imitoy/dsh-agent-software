@@ -40,6 +40,10 @@
     "autoCompletionHint": {
       "label": "Automatic completion hint",
       "description": "Append a “must call complete_task” requirement to every dispatched task; disable to send the body untouched."
+    },
+    "autoSeedDefaults": {
+      "label": "Seed default roles",
+      "description": "Register the four upstream default roles (CEO/COO/HR/CFO) as offline records at company init (idempotent); sessions are attached by seed_default_roles."
     }
   },
   "panel": {

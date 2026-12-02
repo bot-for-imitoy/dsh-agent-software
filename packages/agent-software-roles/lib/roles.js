@@ -467,9 +467,18 @@ export function createRolesService(options) {
     }
 
     const strictSession = hireOptions.strictSession === true
+    // `reuseRoleId` attaches a session to a role that already exists without one
+    // (the default roles seeded at company init). Without it hire() would create
+    // a duplicate CEO-2 instead of waking up the seeded one.
+    const reuseRoleId = String(hireOptions.reuseRoleId ?? '').trim()
     const taken = new Set(store.list('roles'))
     const name = String(hireOptions.name ?? '').trim() || template.titleZh || template.title
-    const roleId = uniqueRoleId(template.id, name, taken)
+    const roleId = reuseRoleId !== '' ? reuseRoleId : uniqueRoleId(template.id, name, taken)
+    if (reuseRoleId !== '') {
+      const existing = get(reuseRoleId)
+      if (existing === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(reuseRoleId)}。`)
+      if (existing.sessionId !== null) return existing
+    }
 
     const model = String(hireOptions.model ?? settings.model).trim()
     const modelProvider = String(hireOptions.modelProvider ?? settings.modelProvider).trim()
@@ -495,21 +504,24 @@ export function createRolesService(options) {
       createdAt,
       updatedAt: createdAt,
     }
-    store.writeJson(pathsOf(roleId).profile, profile)
-    patchState(roleId, {
-      state: 'offline',
-      retired: false,
-      sessionId: null,
-      wakeCount: 0,
-      lastWakeAt: null,
-      currentTask: null,
-      createdAt,
-    })
+    if (reuseRoleId === '') {
+      store.writeJson(pathsOf(roleId).profile, profile)
+      patchState(roleId, {
+        state: 'offline',
+        retired: false,
+        sessionId: null,
+        wakeCount: 0,
+        lastWakeAt: null,
+        currentTask: null,
+        createdAt,
+      })
+    }
 
     let warning
     try {
+      const liveRole = reuseRoleId === '' ? { ...profile, sessionId: null, defaultTools: profile.defaultTools } : { ...get(roleId), sessionId: null }
       const { sessionId, parentId } = await startSession({
-        role: { ...profile, sessionId: null, defaultTools: profile.defaultTools },
+        role: liveRole,
         template,
         parent: hireOptions.parent,
       })
@@ -873,6 +885,141 @@ export function createRolesService(options) {
   }
 
   /**
+   * Roles grouped for the roster view, Leadership first (upstream `/api/state`).
+   *
+   * Upstream `AgentSystem` exposes a group roster where the Leadership group is
+   * listed first; our port only ever used `group` as a label. This is the data
+   * half of "进组" — the tool/panel halves read it.
+   *
+   * @param {{ includeRetired?: boolean }} [options] options
+   * @returns {{ groups: { group: string, count: number, roles: object[] }[], total: number }} roster
+   */
+  function groupRoster(options = {}) {
+    const roles = list().filter(role => options.includeRetired === true || role.retired !== true)
+    const buckets = new Map()
+    for (const role of roles) {
+      const group = typeof role.group === 'string' && role.group !== '' ? role.group : 'Ungrouped'
+      if (!buckets.has(group)) buckets.set(group, [])
+      buckets.get(group).push(role)
+    }
+    const order = [...buckets.keys()].sort((left, right) => {
+      const leftFirst = /^leadership/i.test(left) ? 0 : 1
+      const rightFirst = /^leadership/i.test(right) ? 0 : 1
+      if (leftFirst !== rightFirst) return leftFirst - rightFirst
+      return left.localeCompare(right)
+    })
+    return {
+      groups: order.map(group => ({
+        group,
+        count: buckets.get(group).length,
+        roles: buckets.get(group).map(role => ({
+          id: role.id,
+          name: role.name,
+          title: role.titleZh ?? role.title,
+          group,
+          state: role.state,
+          retired: role.retired === true,
+          templateId: role.templateId ?? null,
+        })),
+      })),
+      total: roles.length,
+    }
+  }
+
+  /**
+   * Register the four upstream default roles (CEO/COO/HR/CFO) without sessions.
+   *
+   * Equivalent of upstream `AgentSystem.addDefaultRoles()`: on a fresh company
+   * those four exist before anyone hires. Sessions need a parent agent, so this
+   * creates the role records as `offline`; `attachDefaultSessions()` (the
+   * `seed_default_roles` tool) hires them properly from a human session.
+   *
+   * Idempotent: a role whose template `isDefault` is true and already exists is
+   * skipped, so repeated triggers never duplicate anybody.
+   *
+   * @returns {{ created: string[], skipped: string[] }} outcome
+   */
+  function registerDefaultRoles() {
+    const templates = typeof store.templates === 'function' ? store.templates() : []
+    const defaults = templates.filter(template => template?.isDefault === true)
+    const existing = new Set(list().map(role => role.templateId).filter(Boolean))
+    const created = []
+    const skipped = []
+    for (const template of defaults) {
+      if (existing.has(template.id)) {
+        skipped.push(template.id)
+        continue
+      }
+      const roleId = String(template.id)
+      const profile = {
+        id: roleId,
+        name: typeof template.personaName === 'string' && template.personaName !== '' ? template.personaName : roleId,
+        title: template.title ?? roleId,
+        titleZh: template.titleZh ?? template.title ?? roleId,
+        templateId: template.id,
+        group: template.group ?? 'Leadership Group',
+        skills: Array.isArray(template.skills) ? template.skills.slice() : [],
+        defaultTools: Array.isArray(template.defaultTools) ? template.defaultTools.slice() : [],
+        model: { provider: settings.modelProvider, model: settings.model },
+        context: '',
+        hiringSessionId: null,
+        isDefault: true,
+        createdAt: new Date().toISOString(),
+        source: 'default-role',
+      }
+      store.writeJson(pathsOf(roleId).profile, profile)
+      store.writeJson(pathsOf(roleId).state, {
+        state: 'offline',
+        retired: false,
+        sessionId: null,
+        wakeCount: 0,
+        lastWakeAt: null,
+        currentTask: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      created.push(roleId)
+    }
+    if (created.length > 0) logger.info?.(`[agent-software-roles] 已登记默认角色（无会话）：${created.join(', ')}`)
+    return { created, skipped }
+  }
+
+  /**
+   * Attach sessions to default roles that were seeded as `offline`.
+   *
+   * @param {{ parent?: object }} [options] hiring parent (the human session)
+   * @returns {Promise<{ hired: string[], skipped: string[] }>} outcome
+   */
+  async function attachDefaultSessions(options = {}) {
+    const templates = typeof store.templates === 'function' ? store.templates() : []
+    const defaults = templates.filter(template => template?.isDefault === true)
+    const hired = []
+    const skipped = []
+    for (const template of defaults) {
+      const role = get(String(template.id))
+      if (role === undefined) {
+        await hire(String(template.id), { parent: options.parent })
+        hired.push(String(template.id))
+        continue
+      }
+      if (role.sessionId !== null) {
+        skipped.push(role.id)
+        continue
+      }
+      // Existing record without a session: hire() would refuse (template already
+      // registered), so re-attach through the same path hire() uses.
+      try {
+        await hire(String(template.id), { parent: options.parent, reuseRoleId: role.id })
+        hired.push(role.id)
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 默认角色 ${role.id} 会话建立失败：${messageOf(error)}`, error)
+        skipped.push(role.id)
+      }
+    }
+    return { hired, skipped }
+  }
+
+  /**
    * Reply to a role without necessarily waking it.
    *
    * The first real review loop (round 2) hit this gap: the product manager asked
@@ -1182,6 +1329,7 @@ export function createRolesService(options) {
       count: roles.length,
       recentWakes: recent.slice(0, 20),
       episode: episodeView(),
+      groups: groupRoster(),
       tasks: tasksView(),
       budget: {
         dailyLimitUsd: settings.dailyBudgetUsd,
@@ -1295,6 +1443,9 @@ export function createRolesService(options) {
     wake,
     assign,
     reply,
+    groupRoster,
+    registerDefaultRoles,
+    attachDefaultSessions,
     startEpisode,
     episode: episodeView,
     completeTask,

@@ -385,3 +385,34 @@ export function roleAllowed(settings, roleId) {
   if (typeof roleId !== 'string' || roleId === '') return false
   return settings.roleAllowlist.includes(roleId)
 }
+
+/**
+ * Read the upstream group→MCP-tool-group mapping (`mcp_group_rules.json`).
+ *
+ * Upstream assigns MCP tool groups to role groups. This port only **reads and
+ * reports** the file for now: wiring it into tool permissions is deliberately
+ * out of scope (it would change which tools a role may call, which needs its own
+ * audit). The panel marks it `wired: false`.
+ *
+ * @param {{ readJson?: Function } | undefined} store `agentSoftwareStore`
+ * @returns {{ ok: boolean, wired: false, file: string, servers: string[], groups: { name: string, match: string[] }[] }} rules
+ */
+export function readGroupRules(store) {
+  const file = 'mcp_group_rules.json'
+  const empty = { ok: false, wired: false, file, servers: [], groups: [] }
+  if (store === undefined || store === null || typeof store.readJson !== 'function') return empty
+  let doc
+  try {
+    doc = store.readJson(file, null)
+  } catch {
+    return empty
+  }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return empty
+  const servers = Array.isArray(doc.servers) ? doc.servers.filter(item => typeof item === 'string') : []
+  const groups = Array.isArray(doc.groups)
+    ? doc.groups
+      .filter(item => item !== null && typeof item === 'object' && typeof item.name === 'string')
+      .map(item => ({ name: item.name, match: Array.isArray(item.match) ? item.match.filter(m => typeof m === 'string') : [] }))
+    : []
+  return { ok: true, wired: false, file, servers, groups }
+}

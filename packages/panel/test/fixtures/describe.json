@@ -278,7 +278,8 @@
         "hireTimeoutMs": 60000,
         "autoDailyWrap": true,
         "staleAfterHours": 2,
-        "autoCompletionHint": true
+        "autoCompletionHint": true,
+        "autoSeedDefaults": true
       }
     },
     {

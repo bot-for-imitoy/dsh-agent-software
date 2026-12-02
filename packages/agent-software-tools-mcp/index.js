@@ -27,6 +27,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { loadShipped } from './lib/shipped.js'
 import { DEFAULTS, normalizeConfig, roleAllowed } from './lib/config.js'
 import { createMcpManager } from './lib/mcp.js'
+import { readGroupRules } from './lib/config.js'
 import { createTools, TOOL_NAMES } from './lib/tools.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
@@ -165,6 +166,7 @@ export function apply(ctx, config) {
           envAllowlist: entry.transport === 'stdio' ? [...entry.envAllowlist] : [],
         })),
         roleAllowlist: [...settings.roleAllowlist],
+        groupRules: readGroupRules(ctx.get('agentSoftwareStore')),
         attached: manager.attached(),
         callTimeoutMs: settings.callTimeoutMs,
         maxOutputBytes: settings.maxOutputBytes,

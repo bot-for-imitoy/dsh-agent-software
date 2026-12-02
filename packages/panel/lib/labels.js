@@ -164,6 +164,12 @@ export const LABELS = {
         "en": "Automatic completion hint",
         "zhDescription": "派活时自动在唤醒消息末尾追加“必须调用 complete_task”的要求；关掉后消息原样发送。",
         "enDescription": "Append a “must call complete_task” requirement to every dispatched task; disable to send the body untouched."
+      },
+      "autoSeedDefaults": {
+        "zh": "初始化默认角色",
+        "en": "Seed default roles",
+        "zhDescription": "公司初始化时登记上游 4 个默认角色（CEO/COO/HR/CFO）为 offline 记录（幂等）；会话由 seed_default_roles 补齐。",
+        "enDescription": "Register the four upstream default roles (CEO/COO/HR/CFO) as offline records at company init (idempotent); sessions are attached by seed_default_roles."
       }
     }
   },

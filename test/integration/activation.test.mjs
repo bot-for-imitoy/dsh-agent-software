@@ -42,7 +42,7 @@ const PACKAGES = [
 
 /** Tools the P1 packages must register, by owning package. */
 const EXPECTED_TOOLS = {
-  'agent-software-roles': ['assign_task', 'complete_task', 'hire_role', 'list_templates', 'reply_to_role', 'start_episode'],
+  'agent-software-roles': ['assign_task', 'complete_task', 'hire_role', 'list_templates', 'reply_to_role', 'seed_default_roles', 'start_episode'],
   'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
   'agent-software-tools-client': ['talk_to_client'],
   'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
@@ -153,7 +153,9 @@ async function activateAll() {
       idlePollMs: 100,
       maxWaitMs: 60_000,
     },
-    'agent-software-roles': { subagentProvider: 'spawn' },
+    // The activation integration test counts exactly the roles it hires; the
+    // default-role seeding has its own tests (roles/defaults-groups.test.mjs).
+    'agent-software-roles': { subagentProvider: 'spawn', autoSeedDefaults: false },
   }
   mods.forEach((mod, index) => {
     ctx.plugin(mod, configs[mod.name] ?? {})
@@ -249,7 +251,7 @@ test('tools refuse calls without a role identity', async t => {
   const templates = await call('list_templates')
   assert.equal(templates.ok, true)
   assert.equal(templates.count, 55)
-  assert.ok(templates.templates.every(template => Object.keys(template).length === 4))
+  assert.ok(templates.templates.every(template => Object.keys(template).length === 5), 'id/title/titleZh/group/isDefault')
 
   const unknownHire = await call('hire_role', { templateId: 'no-such-template' })
   assert.equal(unknownHire.ok, false)

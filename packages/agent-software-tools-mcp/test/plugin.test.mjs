@@ -109,7 +109,10 @@ describe('plugin surface', () => {
     assert.deepEqual(panel.servers.map(entry => entry.name), ['github'])
     assert.deepEqual(panel.servers[0].envAllowlist, ['PATH'])
     // Only names and counts — never argv contents or env values.
-    assert.equal(JSON.stringify(panel).includes('s.js'), false)
+    // Exact argv pair, not the bare "s.js" substring: `mcp_group_rules.json`
+    // legitimately contains "s.js".
+    assert.equal(JSON.stringify(panel).includes('node s.js'), false)
+    assert.equal(JSON.stringify(panel).includes('"s.js"'), false)
     assert.equal(JSON.stringify(panel).includes('/usr/bin'), false)
   })
 })

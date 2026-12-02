@@ -350,3 +350,28 @@ describe('inbox single-write (A1)', () => {
     assert.deepEqual(env.roles.wakes[0].options, { skipInbox: true })
   })
 })
+
+describe('group semantics on talk records (upstream parity)', () => {
+  it('records fromGroup/toGroup/sameGroup', async () => {
+    const env = environment()
+    // Give the fake roles a group so the record can carry it.
+    env.roles.list = () => ([
+      { id: 'role-a', name: '阿甲', group: 'Frontend Development Group' },
+      { id: 'role-b', name: '阿乙', group: 'Frontend Development Group' },
+      { id: 'role-c', name: '阿丙', group: 'Testing Group' },
+    ])
+    env.roles.get = id => env.roles.list().find(role => role.id === id)
+    const inside = await talk({ to: 'role-b', message: '组内同步' }, env)
+    assert.equal(inside.ok, true)
+    const recordIn = env.store.readJsonl('roles/role-b/inbox.jsonl').at(-1)
+    assert.equal(recordIn.fromGroup, 'Frontend Development Group')
+    assert.equal(recordIn.toGroup, 'Frontend Development Group')
+    assert.equal(recordIn.sameGroup, true)
+
+    const across = await talk({ to: 'role-c', message: '跨组同步' }, env)
+    assert.equal(across.ok, true)
+    const recordCross = env.store.readJsonl('roles/role-c/inbox.jsonl').at(-1)
+    assert.equal(recordCross.sameGroup, false)
+    assert.equal(recordCross.toGroup, 'Testing Group')
+  })
+})

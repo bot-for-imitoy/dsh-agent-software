@@ -407,8 +407,16 @@ export async function talk(args, env) {
 
   const stamp = stampOf(env.ctx)
   const fromName = roleName((() => { try { return roles.get?.(from) } catch { return undefined } })()) || from
+  const fromRole = (() => { try { return roles.get?.(from) } catch { return undefined } })()
+  const fromGroup = typeof fromRole?.group === 'string' ? fromRole.group : ''
+  const toGroup = typeof target?.group === 'string' ? target.group : ''
   const record = {
     id: `msg-${randomUUID()}`,
+    fromGroup,
+    toGroup,
+    // Upstream `/api/state` treats group as a real dimension; here the record
+    // carries it so rosters/trace can tell in-group from cross-group talk.
+    sameGroup: fromGroup !== '' && fromGroup === toGroup,
     ts: new Date().toISOString(),
     at: new Date().toISOString(),
     atVirtual: `${stamp.date}T${stamp.time}:00`,

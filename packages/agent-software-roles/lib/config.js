@@ -35,6 +35,8 @@ export const Config = z.object({
     .description('hire() 等待子代理会话发布完成的超时（毫秒）。'),
   autoDailyWrap: z.boolean().default(true)
     .description('收到 clock 的 shift-end 时，自动为在岗角色写日终总结并压缩上下文。'),
+  autoSeedDefaults: z.boolean().default(true)
+    .description('公司初始化时登记上游的 4 个默认角色（CEO/COO/HR/CFO，模板 isDefault=true）为 offline 记录；会话由 seed_default_roles 工具补。幂等，已存在的跳过。'),
   autoCompletionHint: z.boolean().default(true)
     .description('派活时自动在唤醒消息末尾追加"必须调用 complete_task(taskId, ...)"的收口要求，避免交付依赖人记得写。关掉后消息原样发送。'),
   staleAfterHours: z.number().default(2)
@@ -97,6 +99,7 @@ export function readConfig(config = {}) {
   }
 
   return {
+    autoSeedDefaults: setting(config.autoSeedDefaults) !== false,
     autoCompletionHint: setting(config.autoCompletionHint) !== false,
     staleAfterHours,
     subagentProvider,

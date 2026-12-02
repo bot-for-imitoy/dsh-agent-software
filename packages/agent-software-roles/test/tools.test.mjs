@@ -111,7 +111,7 @@ test('list_templates trims every template to the four selection fields', async (
     assert.equal(result.ok, true)
     assert.equal(result.count, 2)
     for (const template of result.templates) {
-      assert.deepEqual(Object.keys(template).sort(), ['group', 'id', 'title', 'titleZh'])
+      assert.deepEqual(Object.keys(template).sort(), ['group', 'id', 'isDefault', 'title', 'titleZh'])
       assert.equal('responsibilities' in template, false)
       assert.equal('skills' in template, false)
       assert.equal('systemPromptExtra' in template, false)
@@ -140,6 +140,7 @@ test('list_templates returns the full 55-entry library without template bodies',
       title: 'System Architect',
       titleZh: '系统架构师',
       group: 'Architecture & Release Group',
+      isDefault: false,
     })
     assert.equal(JSON.stringify(result).includes('responsibilities'), false)
   } finally {

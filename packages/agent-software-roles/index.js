@@ -67,6 +67,22 @@ export function apply(ctx, config) {
 
   ctx.effect?.(() => () => { void roles.dispose() })
 
+  // Upstream `AgentSystem.addDefaultRoles()`: a fresh company already knows its
+  // CEO/COO/HR/CFO. Sessions need a parent agent, so this seeds records and the
+  // `seed_default_roles` tool attaches sessions later.
+  if (settings.autoSeedDefaults === true) {
+    try {
+      const seeded = roles.registerDefaultRoles()
+      if (seeded.created.length > 0) {
+        ctx.logger?.warn?.(
+          `[agent-software-roles] 已登记默认角色（无会话）：${seeded.created.join(', ')}；用 seed_default_roles 补会话。`,
+        )
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`[agent-software-roles] 默认角色登记失败（不影响启动）：${messageOf(error)}`, error)
+    }
+  }
+
   let toolsRegistration = { registered: [], reason: 'skipped' }
   try {
     toolsRegistration = registerRoleTools({

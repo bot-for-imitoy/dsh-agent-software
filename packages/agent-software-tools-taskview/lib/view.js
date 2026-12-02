@@ -179,6 +179,30 @@ export function clientChannelOf(ctx) {
   }
 }
 
+/**
+ * Group the roster the way upstream `/api/state` does: Leadership first.
+ *
+ * @param {{ roleId: string, name: string, group?: string, state?: string, retired?: boolean }[]} rows rows
+ * @returns {{ groups: { group: string, count: number, roleIds: string[] }[] }} grouped roster
+ */
+export function groupRoster(rows) {
+  const buckets = new Map()
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const group = typeof row.group === 'string' && row.group !== '' ? row.group : 'Ungrouped'
+    if (!buckets.has(group)) buckets.set(group, [])
+    buckets.get(group).push(row)
+  }
+  const order = [...buckets.keys()].sort((left, right) => {
+    const leftFirst = /^leadership/i.test(left) ? 0 : 1
+    const rightFirst = /^leadership/i.test(right) ? 0 : 1
+    if (leftFirst !== rightFirst) return leftFirst - rightFirst
+    return left.localeCompare(right)
+  })
+  return {
+    groups: order.map(group => ({ group, count: buckets.get(group).length, roleIds: buckets.get(group).map(row => row.id ?? row.roleId) })),
+  }
+}
+
 export function resolveServices(env) {
   const get = name => {
     try {
@@ -560,6 +584,7 @@ export async function companyRoster(args, env) {
     source: collected.source,
     filters: { group: args?.group ?? null, state, includeRetired },
     roles: enriched,
+    grouped: args?.grouped === true ? groupRoster(enriched).groups : null,
     readOnly: true,
   }
 }
