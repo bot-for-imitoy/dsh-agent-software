@@ -660,7 +660,10 @@ export function registerRoleTools(options) {
     return { registered: [], reason: 'no-tools-service' }
   }
 
-  const definitions = createRoleTools({ service, store, logger, hireTimeoutMs: options.hireTimeoutMs })
+  // `ctx` must travel with the tools: hire_role asks the HR service whether this
+  // caller may recruit, and without ctx `env.ctx.get('agentSoftwareHr')` is always
+  // undefined — which silently refused every role-initiated hire.
+  const definitions = createRoleTools({ ctx, service, store, logger, hireTimeoutMs: options.hireTimeoutMs })
   const registered = []
   for (const definition of definitions) {
     try {

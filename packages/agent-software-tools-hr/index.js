@@ -94,7 +94,14 @@ export function apply(ctx, config) {
         role = undefined
       }
       if (role === undefined || role === null || role.retired === true) return false
-      const allowed = Array.isArray(config.recruiterTemplates) ? config.recruiterTemplates : []
+      // The roles bootstrap tool calls this; DSH hands a *reactive* config, so
+      // `config.recruiterTemplates` can be a `{ get() }` wrapper. Reading it raw
+      // made HR永远不是 recruiter（组织链路试运行当场卡住）。
+      const raw = config?.recruiterTemplates
+      const resolved = raw !== null && raw !== undefined && typeof raw === 'object' && typeof raw.get === 'function'
+        ? (() => { try { return raw.get() } catch { return undefined } })()
+        : raw
+      const allowed = Array.isArray(resolved) ? resolved : []
       return allowed.includes(String(role.templateId ?? ''))
     },
     history({ limit = 50 } = {}) {

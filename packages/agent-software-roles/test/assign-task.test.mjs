@@ -351,3 +351,39 @@ test('reply_to_role with repliedTo writes client/replies.jsonl and marks the req
     h.cleanup()
   }
 })
+
+test('hire_role asks the HR service when the caller is an allowed recruiter', async () => {
+  const h = createHarness()
+  try {
+    await h.service.hire('tester', { name: 'Eve' })
+    // Register a fake HR service the way tools-hr does, and allow the tester template.
+    h.ctx.provided.set('agentSoftwareHr', {
+      canRecruit: roleId => roleId === 'eve',
+    })
+    const eve = h.service.get('eve')
+    const result = await h.tool('hire_role').execute(
+      { templateId: 'architect', name: 'Newbie' },
+      { agent: { id: eve.sessionId } },
+    )
+    assert.equal(result.ok, true, JSON.stringify(result))
+    assert.equal(result.name, 'Newbie')
+    assert.equal(h.service.list().length, 2, "Eve + the new hire")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('hire_role still refuses a role the HR service does not allow', async () => {
+  const h = createHarness()
+  try {
+    await h.service.hire('tester', { name: 'Eve' })
+    h.ctx.provided.set('agentSoftwareHr', { canRecruit: () => false })
+    const eve = h.service.get('eve')
+    const result = await h.tool('hire_role').execute({ templateId: 'architect' }, { agent: { id: eve.sessionId } })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'E_ROLE_CALLER')
+    assert.equal(h.service.list().length, 1)
+  } finally {
+    h.cleanup()
+  }
+})
