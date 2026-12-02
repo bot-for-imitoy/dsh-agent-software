@@ -32,3 +32,42 @@
 - 组织链路**前半段真实跑通**：客户→CEO→COO→HR→（HR 受阻上报）→COO 降级复用开发→开发交付→QA 设计/执行→逐级上报（QA→COO、COO→CEO 可见）。
 - **HR 按组招聘**：授权已修好（能走完 `list_templates(group=...)` → `hire_role` 授权），但**会话创建受 DSH runtime owner 限制**，目前只能靠人类主会话代为补会话，或改由人类主会话执行招聘。
 - 选项（待决策）：① 招聘统一由人类主会话执行（HR 只发起申请，不直接 hire）；② 让 DSH 支持在 resumed agent 下 spawn 子代理；③ 角色招聘时由 roles 插件把 parent 提升到根会话（需 DSH 暴露根 agent 句柄）。
+
+
+## 四、O2 处理（用户裁定方向 ①：HR 申请、人类执行招聘）
+
+实现后链路改为：
+
+```
+HR: request_recruitment({templateId, group, justification})
+    → roles/HR/recruitment-requests.jsonl（status=pending）
+    → company_overview: 「招聘通道：待人类批准 N 条」
+人类: approve_recruitment({requestId})  → 真正 hire（strictSession）
+      失败 → 降级链 reuse-same-group → reuse-any-group → escalate
+             → hr/staffing-log.jsonl（含 hireError）+ 给承接角色派任务并唤醒
+      reject_recruitment({requestId, reason}) → 只记录，不建角色
+```
+
+- **失败回滚**：会话建不起来的角色目录归档到 `roles/_failed/<id>-<ts>/`（含 `failure.json`），并从 roster 消失——不再出现「看板里有个叫 fullstack_dev_2 的员工但唤不醒」。
+- **实测（2026-12-02 19:22–19:24）**：HR 提申请（`recr-4a644782…`，fullstack_dev_2）→ 人类批准 → hire 失败（`cannot allocate a role id based on 2`，已修）→ 降级 `reuse-any-group` → 承接人 `business_analyst`；`roles/HR/recruitment-requests.jsonl` 有 request/approve/fallback 三个事件，`hr/staffing-log.jsonl` 有决策与 hireError。
+- **发现并修掉的三个副作用**：① `staffing-log.jsonl` 曾误写进 `roles/` 根目录，被当成角色目录枚举，导致 overview/roster 报 `E_STORE` → 迁到 `hr/`；② 降级只记账、没通知承接人 → 现在会给承接角色派任务并唤醒；③ 中文标题 slug 成纯数字导致角色 id 分配失败 → `uniqueRoleId` 回退到模板 id slug。
+- **遗留**：跨组借用只按「空闲」挑，不按岗位相近度（本次把工程活借给了产品经理）——需在下一轮把「岗位族匹配」加进降级权重。
+
+## 五、"为什么这么快"：时间证据
+
+用任务记录里的虚拟时间（`startedVirtual → completedVirtual`）逐环节拆：
+
+| 环节 | 虚拟耗时 | 性质 |
+| --- | --- | --- |
+| 客户派单 → CEO 接单并拆给 COO | 10:27 → 10:29（**2 分钟**） | 决策/传递，**无实质产出**：CEO 只写目标与规则，不做实现 |
+| COO 拆解 → 向 HR 提用人申请 | 10:29 → 10:31（2 分钟） | 同上 |
+| HR 处理申请（含被拒/上报） | 10:31 → 10:42（11 分钟） | 真实工作：读模板库、校验 recruiter、写申请、上报阻塞 |
+| COO 降级复用开发并派 T2 | 10:42（即时） | 决策 |
+| 开发实现 + 自测 | 10:42 → 10:59（**17 分钟**） | **真实工作**：写 13 KB 脚本、生成 HTML、自测 |
+| 测试设计 | 10:39 → 10:47（8 分钟） | 真实工作 |
+| 测试执行 | 10:59 → 未收口（>30 分钟真实观察窗口） | 真实工作（逐条验收） |
+| 逐级上报 | 11:05（即时一波 talk） | 汇报/传递 |
+
+**结论：38 分钟里，真正产生交付物的只有「开发 17 分钟 + 测试 ≥8 分钟」；其余是决策与传递。**
+对照真实公司同环节：需求评审 2–4 小时、排期半天、开发 2–3 天、测试 1–2 天；agent 把"决策/传递"压到分钟级、"实现"压到十几分钟，所以总时长看起来"太快"。
+**这不能证明跳步**：每个环节的 `assign_task`/`talk`/`tasks.json` 时间戳都在（见 §1），链路是串行走完的；快的原因是**单角色没有会议、没有等待人类回复的日历时间、工具调用即产出**。若需要"更真实"的节奏，应该给流程加**人为门禁与等待**（例如强制 CEO 等待客户确认、测试挂起等待构建），而不是让 agent 变慢。

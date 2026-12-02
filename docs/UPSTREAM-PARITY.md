@@ -43,4 +43,4 @@
 | `talk` 消息带 group（区分组内） | `talk` 记录新增 `fromGroup`/`toGroup`/`sameGroup` | ✅ 已实现 |
 | 按组招聘（`list_templates --group`） | `list_templates({group})` + HR 的 `list_job_templates` | ✅ 已实现 |
 | `mcp_group_rules.json` 按组分配 MCP 工具组 | 只读取并记录（`tools-mcp` 的 `panel.groupRules.wired=false`），**未接工具权限** | ⚠️ 按约定"读入 + 记录"，未接线 |
-| HR 角色可招聘（`recruiterTemplates`） | 授权已修（roles 传 ctx + HR 解包配置）；但**会话创建**受 DSH runtime owner 限制 | ⚠️ 部分（见 `docs/ORG-FLOW-TRIAL.md` O2） |
+| HR 角色可招聘（`recruiterTemplates`） | 授权已修；但 DSH 不允许角色会话 spawn 子代理 → 改为 **HR 申请 + 人类批准执行**（`request_recruitment`/`approve_recruitment`/`reject_recruitment`），失败按降级链复用并留痕 | ✅ 按裁定实现（`docs/ORG-FLOW-TRIAL.md` §四） |
