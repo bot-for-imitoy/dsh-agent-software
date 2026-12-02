@@ -313,3 +313,41 @@ test('completing the last open task returns the role to idle with idleSince', as
     h.cleanup()
   }
 })
+
+test('reply_to_role with repliedTo writes client/replies.jsonl and marks the request read', async () => {
+  const h = createHarness()
+  try {
+    // Minimal client plugin double that behaves like agent-software-tools-client.
+    const inboxRecords = [{ id: 'client-1', askReply: true, status: 'awaiting-reply', read: false }]
+    const replies = []
+    h.ctx.provided.set('agentSoftwareClient', {
+      reply({ requestId, message, atVirtual }) {
+        const reply = { id: 'reply-1', requestId, repliedTo: requestId, message, atVirtual, at: new Date().toISOString() }
+        replies.push(reply)
+        const record = inboxRecords.find(item => item.id === requestId)
+        if (record) record.read = true
+        return { ok: true, reply }
+      },
+      panel() {
+        return { ok: true, total: inboxRecords.length, unread: inboxRecords.filter(r => !r.read).length, awaitingReply: inboxRecords.filter(r => r.askReply && !r.read).length }
+      },
+    })
+    const role = await h.service.hire('tester', { name: 'Eve' })
+    const result = await h.tool('reply_to_role').execute(
+      { roleId: 'eve', text: '同意变更，按 v1.0 执行。', repliedTo: 'client-1' },
+      { agent: h.parent },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.kind, 'reply')
+    assert.equal(result.woken, false)
+    assert.equal(replies.length, 1)
+    assert.equal(replies[0].repliedTo, 'client-1')
+    assert.equal(result.clientReply.repliedTo, 'client-1')
+    assert.equal(inboxRecords[0].read, true, 'the client request is marked answered')
+    assert.equal(h.ctx.provided.get('agentSoftwareClient').panel().awaitingReply, 0)
+    assert.equal(typeof result.atVirtual, 'string')
+    assert.equal(role.id, 'eve')
+  } finally {
+    h.cleanup()
+  }
+})

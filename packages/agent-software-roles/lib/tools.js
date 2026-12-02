@@ -332,9 +332,10 @@ export async function replyToRole(args = {}, exec, env) {
     return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能使用 reply_to_role（这是人类→角色的通道）；角色之间请用 talk。`)
   }
   const wake = args.wake === true
+  const repliedTo = typeof args.repliedTo === 'string' ? args.repliedTo.trim() : ''
   let outcome
   try {
-    outcome = await env.service.reply(target.roleId, text, { wake })
+    outcome = await env.service.reply(target.roleId, text, { wake, repliedTo })
   } catch (error) {
     return failure(String(error?.code ?? 'E_REPLY'), messageOf(error), { roleId: target.roleId })
   }
@@ -348,6 +349,8 @@ export async function replyToRole(args = {}, exec, env) {
     woken: outcome.woken === true,
     via: outcome.via ?? null,
     at: outcome.record?.at ?? null,
+    atVirtual: outcome.record?.atVirtual ?? null,
+    clientReply: outcome.clientReply ?? null,
   }
 }
 
@@ -521,6 +524,10 @@ export function createRoleTools(env) {
           type: 'boolean',
           description: 'true 表示立即唤醒/打断角色去读这条回复；默认 false（只投递）。',
         },
+        repliedTo: {
+          type: 'string',
+          description: '要回复的客户请求 id（角色 talk_to_client 返回的 id）。填了就会同时写 client/replies.jsonl（带 repliedTo）并把该请求标为已读，形成闭环。',
+        },
       },
       output: { schema: { type: 'json' }, render: (_args, value) => {
         if (value.ok !== true) {
@@ -529,8 +536,11 @@ export function createRoleTools(env) {
         const lines = [
           `✓ 回复已投递给 ${value.name}（${value.roleId}），kind=reply`,
           `  唤醒：${value.woken === true ? `是（via ${value.via ?? 'wake'}）` : '否（等角色下一轮自己看到）'}`,
-          `  时间：${value.at ?? '—'}`,
+          `  时间：${value.atVirtual ?? value.at ?? '—'}`,
         ]
+        if (value.clientReply !== null && value.clientReply !== undefined) {
+          lines.push(`  客户回执：已写入 client/replies.jsonl（repliedTo=${value.clientReply.repliedTo ?? value.clientReply.requestId}）`)
+        }
         return [{ type: 'text', text: lines.join('\n') }]
       } },
       timeoutMs: 30_000,

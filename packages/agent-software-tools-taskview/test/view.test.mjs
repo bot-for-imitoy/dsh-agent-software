@@ -253,6 +253,22 @@ describe('read-only and degradation', () => {
   })
 })
 
+describe('client channel visibility (A2)', () => {
+  it('company_overview shows how many client requests wait for the human', async t => {
+    const env = fixture(t)
+    const inner = env.ctx
+    env.ctx = {
+      ...inner,
+      get: name => (name === 'agentSoftwareClient'
+        ? { panel: () => ({ ok: true, total: 3, unread: 2, awaitingReply: 2 }) }
+        : inner.get(name)),
+    }
+    const result = await companyOverview({}, env)
+    assert.equal(result.ok, true)
+    assert.deepEqual(result.client, { unread: 2, awaitingReply: 2, total: 3 }, 'the waiting list is visible where the human looks')
+  })
+})
+
 describe('episode filtering (R3-1)', () => {
   it('shows current-episode tasks and hides legacy/stale ones', async t => {
     const env = fixture(t)

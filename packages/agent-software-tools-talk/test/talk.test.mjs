@@ -332,3 +332,21 @@ describe('talk budget (role-to-role ack loops)', () => {
     assert.equal((await talk({ to: 'role-b', message: 'A→B again' }, env)).code, 'E_TALK_LIMIT')
   })
 })
+
+describe('inbox single-write (A1)', () => {
+  it('one talk adds exactly one inbox record, with from and both clocks', async () => {
+    const env = environment()
+    const before = env.store.readJsonl('roles/role-b/inbox.jsonl').length
+    const result = await talk({ to: 'role-b', message: '评审请回：方案 A 还是 B？' }, env)
+    assert.equal(result.ok, true)
+    const inbox = env.store.readJsonl('roles/role-b/inbox.jsonl')
+    assert.equal(inbox.length, before + 1, 'talk must not also write a kind=task copy')
+    assert.equal(inbox.at(-1).kind, 'talk')
+    assert.equal(inbox.at(-1).from, 'role-a')
+    assert.equal(typeof inbox.at(-1).atVirtual, 'string')
+    assert.equal(typeof inbox.at(-1).at, 'string')
+    // The wake itself must not append another record.
+    assert.equal(env.roles.wakes.length, 1)
+    assert.deepEqual(env.roles.wakes[0].options, { skipInbox: true })
+  })
+})

@@ -90,8 +90,8 @@ export function createFakeRoles({ roles = [], resolveCaller = () => 'role-a' } =
     get(id) {
       return roles.find(role => role.id === id)
     },
-    wake(id, text) {
-      wakes.push({ id, text })
+    wake(id, text, options) {
+      wakes.push({ id, text, options })
       return Promise.resolve()
     },
     assign() {

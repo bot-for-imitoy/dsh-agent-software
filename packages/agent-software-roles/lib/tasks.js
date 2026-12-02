@@ -75,6 +75,8 @@ export function createTaskRecord({ id, roleId, title, body = '', nowIso, clockIs
     createdAt: nowIso,
     updatedAt: nowIso,
     startedAt: nowIso,
+    // Same convention as inbox records: wall clock for forensics, virtual for humans.
+    atVirtual: typeof clockIso === 'string' ? clockIso : null,
     startedVirtual: typeof clockIso === 'string' ? clockIso : null,
     completedAt: null,
     completedVirtual: null,

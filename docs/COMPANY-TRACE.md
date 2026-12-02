@@ -119,13 +119,15 @@ human ──(经 talk_to_client 反方向)◄── 产品经理 4 次  ✗ 无�
 
 ## 4. 异常审计（逐条带证据）
 
-### A1. `talk` 双写收件箱（插件缺陷，已修）
+### A1. `talk` 双写收件箱（插件缺陷，**已修**）
 - 证据：`roles/business_analyst/inbox.jsonl` L2（`kind=talk, from=qa_engineer`）与 L3（同时间 `kind=task`，标题"来自 测试 的消息"，**无 from 字段**）；QA L1/L2、L3/L4、L5/L6，dev L1/L2、L5/L6 同型。57 条收件中 **14 条** 是这类副本，与 14 条 talk 边一一对应。
 - 影响：收件统计虚高（PM 显示 24 条，实际 17 条内容），且副本看起来像"人类派的任务"。
+- **修复（2026-12-02）**：`talk` 只写一条 `kind=talk`（带 `from/fromName/at/atVirtual`），唤醒时传 `skipInbox: true` 不再写 task 副本；读取端按 `(title, body 前缀, 2 秒)` 去重历史数据（`roles/lib/inbox.js`）。测试：一次 talk → inbox 净增 1；日终统计不再虚高。
 
-### A2. 客户通道空转（流程设计问题）
+### A2. 客户通道空转（流程设计问题，**已修**）
 - 证据：`client/inbox.jsonl` 4 条（PM 的评审请求/知会）；`ls client/replies.jsonl` → 不存在；PM 的 `talk_to_client` 调用 4 次（`b876b824…` 会话）。
 - 影响：PM 按岗位职责"提交客户评审"，但人类主会话读不到该通道，实际决策全走 `assign_task`；评审闭环靠人写文件（`client/PROJECT-BOOKKEEPING.md`）。
+- **修复（2026-12-02）**：① `talk_to_client` 默认 `askReply: true`（可显式关），且不再阻塞（阻塞要 `waitReply`）；② `company_overview` 与面板显示"待人类回复 N 条"；③ `reply_to_role({repliedTo})` 同时写 `client/replies.jsonl`（`repliedTo` 指回请求）并把该请求标已读，形成闭环。
 
 ### A3. 46% 的归档任务是 `stale`（流程/收口纪律问题）
 - 证据：`archive/tasks-20261201223507031.json` → `counts={tasks:26, roles:3}`，状态分布 `{stale:12, done:14}`。

@@ -154,6 +154,31 @@ export function normalizeConfig(config = {}) {
  * @param {any} env plugin environment
  * @returns {{ ok: true, store: any, roles: any, clock: any } | FailResult} services
  */
+/**
+ * Read the client (human) channel state for the overview.
+ *
+ * A2: the product manager sent four review requests that nobody ever saw,
+ * because "waiting for the human" lived only inside the client plugin. The
+ * overview must show it where the human actually looks.
+ *
+ * @param {object} ctx plugin context
+ * @returns {{ unread: number, awaitingReply: number, total: number } | null} channel state
+ */
+export function clientChannelOf(ctx) {
+  let panel
+  try {
+    panel = ctx?.get?.('agentSoftwareClient')?.panel?.()
+  } catch {
+    return null
+  }
+  if (panel?.ok !== true) return null
+  return {
+    unread: Number.isInteger(panel.unread) ? panel.unread : 0,
+    awaitingReply: Number.isInteger(panel.awaitingReply) ? panel.awaitingReply : 0,
+    total: Number.isInteger(panel.total) ? panel.total : 0,
+  }
+}
+
 export function resolveServices(env) {
   const get = name => {
     try {
@@ -461,6 +486,7 @@ export async function companyOverview(_args, env) {
   return {
     ok: true,
     generatedAt: new Date(now).toISOString(),
+    client: clientChannelOf(env.ctx),
     company: {
       name: typeof company?.name === 'string' ? company.name : 'AgentSoftware',
       currency: typeof company?.currency === 'string' ? company.currency : 'USD',

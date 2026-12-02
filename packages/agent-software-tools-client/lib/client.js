@@ -190,7 +190,19 @@ export function appendReply(store, input) {
   const message = cleanText(input?.message)
   if (requestId === '') return fail(CODES.BAD_ARGS, 'requestId 不能为空')
   if (message === '') return fail(CODES.BAD_ARGS, 'message 不能为空')
-  const reply = { requestId, ts: new Date().toISOString(), from: 'client', message }
+  const wall = new Date().toISOString()
+  const reply = {
+    id: `reply-${wall.replace(/[-:.TZ]/g, '')}`,
+    requestId,
+    // `repliedTo` is the explicit back-pointer a reader can join on; `requestId`
+    // stays for older consumers.
+    repliedTo: requestId,
+    at: wall,
+    atVirtual: typeof input?.atVirtual === 'string' ? input.atVirtual : null,
+    ts: wall,
+    from: 'client',
+    message,
+  }
   store.appendJsonl(REPLIES_FILE, reply)
   try {
     markRecordsRead(store, [requestId])
@@ -271,6 +283,26 @@ export async function maybeEmail(options) {
 }
 
 /**
+ * Virtual (company) stamp for one record, or null when no clock runs.
+ *
+ * Inbox/reply records carry **two clocks on purpose**: `at`/`ts` is the wall
+ * clock (forensics only) and `atVirtual` is company time (every "when did this
+ * happen" display uses it). They are never equal by construction.
+ *
+ * @param {any} ctx plugin context
+ * @returns {string | null} `YYYY-MM-DDTHH:mm:ss`
+ */
+export function virtualStampOf(ctx) {
+  try {
+    const now = ctx?.get?.('companyClock')?.now?.()
+    if (now !== null && typeof now === 'object' && typeof now.date === 'string' && typeof now.time === 'string') {
+      return `${now.date}T${now.time}:00`
+    }
+  } catch {}
+  return null
+}
+
+/**
  * Compose the text delivered into the human's DSH session.
  *
  * @param {any} record inbox record
@@ -299,7 +331,11 @@ export async function talkToClient(args, env) {
   const log = env.log ?? (() => {})
   const message = cleanText(args?.message, Number(config.maxMessageChars ?? MAX_MESSAGE_CHARS))
   if (message === '') return fail(CODES.BAD_ARGS, 'message 不能为空')
-  const askReply = args?.askReply === true
+  // Round 2/3 evidence: the product manager sent four review requests and none
+  // carried `askReply`, so nothing ever showed up as "waiting for the human" and
+  // the channel was a one-way shout. A message *to the client* is a request by
+  // default; `askReply: false` is the explicit opt-out for pure FYI notices.
+  const askReply = args?.askReply === false ? false : true
   const timeoutMs = clampTimeout(args?.timeoutMs, {
     min: config.minTimeoutMs,
     max: config.maxTimeoutMs,
@@ -324,6 +360,8 @@ export async function talkToClient(args, env) {
   const record = {
     id: requestId,
     ts: new Date().toISOString(),
+    at: new Date().toISOString(),
+    atVirtual: virtualStampOf(env.ctx),
     roleId,
     roleName: name,
     message,
@@ -352,8 +390,14 @@ export async function talkToClient(args, env) {
   }
   const email = await maybeEmail({ ctx: env.ctx, record, config, log })
 
-  const base = { ok: true, id: requestId, at: record.ts, roleId, roleName: name, session, email }
-  if (!askReply) return base
+  const base = { ok: true, id: requestId, at: record.ts, atVirtual: record.atVirtual, roleId, roleName: name, session, email }
+  // `askReply` means "this message expects a human answer and must show up in the
+  // waiting list". Blocking for the answer is a *separate* decision: a role that
+  // parks inside talk_to_client for minutes cannot do anything else, so waiting
+  // only happens when the caller explicitly asks for it (`waitReply` or an
+  // explicit `timeoutMs`).
+  const shouldWait = args?.waitReply === true || typeof args?.timeoutMs === 'number'
+  if (!shouldWait) return { ...base, awaited: false }
 
   const reply = await waitForReply({
     store,

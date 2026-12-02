@@ -98,3 +98,18 @@ test('episode.json stores only the start day: no projectDay field to drift', () 
     cleanup()
   }
 })
+
+test('historical talk duplicates are deduped by (title, body prefix, 2s)', async () => {
+  const { dedupeInbox } = await import('../lib/inbox.js')
+  const base = { title: '来自 测试 的消息', body: '门禁确认：已按约定只做测试准备' }
+  const records = [
+    { ...base, kind: 'talk', at: '2026-12-01T00:06:21.000Z' },
+    { ...base, kind: 'task', at: '2026-12-01T00:06:21.500Z' },
+    { ...base, kind: 'talk', at: '2026-12-01T00:10:00.000Z' },
+    { ...base, title: '另一件事', body: '门禁确认：已按约定只做测试准备', kind: 'talk', at: '2026-12-01T00:06:21.600Z' },
+  ]
+  const { kept, dropped } = dedupeInbox(records)
+  assert.equal(kept.length, 3, 'the 0.5s copy collapses; the later message and the other title stay')
+  assert.equal(dropped.length, 1)
+  assert.equal(kept[0].kind, 'talk')
+})

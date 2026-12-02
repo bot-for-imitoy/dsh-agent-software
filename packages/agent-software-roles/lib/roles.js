@@ -21,6 +21,7 @@ import { createDelivery } from './delivery.js'
 import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
 import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
+import { dedupeInbox } from './inbox.js'
 
 /** The four role states from SPEC-P1 §2.3. */
 export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
@@ -579,16 +580,24 @@ export function createRolesService(options) {
       currentTask: { title, at: currentStamp.at },
     })
     const kind = options.kind === 'reply' ? 'reply' : 'task'
-    store.appendJsonl(pathsOf(roleId).inbox, {
-      at: currentStamp.at,
-      date: currentStamp.date,
-      time: currentStamp.time,
-      kind,
-      ...(kind === 'reply' ? { from: options.from ?? 'human', fromName: options.fromName ?? '客户' } : {}),
-      title,
-      body,
-      ...(kind === 'reply' ? { message: body } : {}),
-    })
+    // A1: `talk` already wrote its own `kind=talk` record and passes
+    // `skipInbox`, so one message is one inbox line. Without this every talk
+    // produced a second `kind=task` copy that looked like a human assignment.
+    if (options.skipInbox !== true) {
+      store.appendJsonl(pathsOf(roleId).inbox, {
+        // Two clocks, on purpose: `at` is the wall clock (forensics), `atVirtual`
+        // is company time (everything a human reads uses this one).
+        at: new Date().toISOString(),
+        atVirtual: `${currentStamp.date}T${currentStamp.time}:00`,
+        date: currentStamp.date,
+        time: currentStamp.time,
+        kind,
+        ...(kind === 'reply' ? { from: options.from ?? 'human', fromName: options.fromName ?? '客户' } : {}),
+        title,
+        body,
+        ...(kind === 'reply' ? { message: body } : {}),
+      })
+    }
 
     let via
     try {
@@ -839,6 +848,31 @@ export function createRolesService(options) {
   }
 
   /**
+   * Append the human's answer to `client/replies.jsonl` via the client plugin.
+   *
+   * @param {object} pluginCtx cordis context
+   * @param {unknown} repliedTo client request id
+   * @param {string} message reply text
+   * @param {string} atVirtual virtual instant
+   * @param {object} logger logger
+   * @returns {object | null} the appended reply record, or null when not applicable
+   */
+  function writeClientReply(pluginCtx, repliedTo, message, atVirtual, logger) {
+    const requestId = typeof repliedTo === 'string' ? repliedTo.trim() : ''
+    if (requestId === '') return null
+    try {
+      const inbox = pluginCtx?.get?.('agentSoftwareClient')
+      const outcome = inbox?.reply?.({ requestId, message, atVirtual })
+      if (outcome?.ok === true) return outcome.reply ?? null
+      logger?.warn?.(`[agent-software-roles] 写客户回执失败：${outcome?.error ?? 'agentSoftwareClient.reply() 不可用'}`)
+      return null
+    } catch (error) {
+      logger?.warn?.('[agent-software-roles] 写客户回执失败', error)
+      return null
+    }
+  }
+
+  /**
    * Reply to a role without necessarily waking it.
    *
    * The first real review loop (round 2) hit this gap: the product manager asked
@@ -851,8 +885,8 @@ export function createRolesService(options) {
    *
    * @param {string} roleId role id
    * @param {string} text reply body
-   * @param {{ wake?: boolean }} [options] whether to wake the role immediately
-   * @returns {Promise<{ record: object, woken: boolean, via: string | null }>} outcome
+   * @param {{ wake?: boolean, repliedTo?: string }} [options] whether to wake the role, and which client request this answers
+   * @returns {Promise<{ record: object, woken: boolean, via: string | null, clientReply: object | null }>} outcome
    */
   async function reply(roleId, text, options = {}) {
     const role = get(roleId)
@@ -862,15 +896,20 @@ export function createRolesService(options) {
     if (body === '') throw new AgentSoftwareError('E_REPLY', 'reply_to_role 需要非空正文。')
     const current = stamp()
     const title = '来自 客户的回复'
+    // Close the loop on the *client* side too: when this answers one of the
+    // role's client requests, append it to client/replies.jsonl (repliedTo) and
+    // mark that request read, using the client plugin's own service.
+    const clientReply = writeClientReply(ctx, options.repliedTo, body, `${current.date}T${current.time}:00`, logger)
     if (options.wake === true) {
       await wake(roleId, { title, body }, { kind: 'reply', from: 'human', fromName: '客户' })
       const last = store.readJsonl(pathsOf(roleId).inbox, { limit: 1 })[0] ?? null
       const wakeRecord = store.readJsonl(pathsOf(roleId).wakes, { limit: 1 })[0] ?? null
-      return { record: last, woken: true, via: wakeRecord?.via ?? null }
+      return { record: last, woken: true, via: wakeRecord?.via ?? null, clientReply }
     }
     const record = {
       id: `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-      at: current.at,
+      at: new Date().toISOString(),
+      atVirtual: `${current.date}T${current.time}:00`,
       date: current.date,
       time: current.time,
       kind: 'reply',
@@ -882,7 +921,7 @@ export function createRolesService(options) {
       message: body,
     }
     store.appendJsonl(pathsOf(roleId).inbox, record)
-    return { record, woken: false, via: null }
+    return { record, woken: false, via: null, clientReply }
   }
 
   /**
@@ -1027,7 +1066,9 @@ export function createRolesService(options) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     const date = wrapOptions.date ?? stamp().date
-    const inbox = store.readJsonl(pathsOf(roleId).inbox, { limit: 500 })
+    // Historical `talk` produced a second copy per message; count messages, not lines.
+    const inboxRaw = store.readJsonl(pathsOf(roleId).inbox, { limit: 500 })
+    const inbox = dedupeInbox(inboxRaw).kept
       .filter(record => record?.date === date)
     const wakes = store.readJsonl(pathsOf(roleId).wakes, { limit: 500 })
       .filter(record => record?.date === date)

@@ -102,8 +102,9 @@ describe('talk_to_client', () => {
     assert.equal(inbox[0].message, '报告：已完成')
     assert.equal(inbox[0].roleId, 'role-a')
     assert.equal(inbox[0].roleName, '阿甲')
-    assert.equal(inbox[0].askReply, false)
-    assert.equal(inbox[0].status, 'unread')
+    assert.equal(inbox[0].askReply, true, 'a message to the client expects an answer by default')
+    assert.equal(inbox[0].status, 'awaiting-reply')
+    assert.equal(typeof inbox[0].atVirtual === 'string' || inbox[0].atVirtual === null, true, 'atVirtual is always present')
   })
 
   it('delivers into the parent DSH session and reports the session id', async () => {
@@ -183,7 +184,7 @@ describe('talk_to_client', () => {
         original('client/replies.jsonl', { requestId, ts: new Date().toISOString(), from: 'client', message: '同意' })
       }
     }
-    const result = await talkToClient({ message: '要上线吗？', askReply: true }, env)
+    const result = await talkToClient({ message: '要上线吗？', askReply: true, waitReply: true }, env)
     assert.equal(result.replied, true)
     assert.equal(result.reply.message, '同意')
     assert.equal(result.id, requestId)
@@ -192,7 +193,7 @@ describe('talk_to_client', () => {
   it('times out with ok:true and replied:false', async () => {
     const env = environment({ config: { minTimeoutMs: 1, replyPollMs: 2 } })
     const started = Date.now()
-    const result = await talkToClient({ message: '在吗？', askReply: true, timeoutMs: 25 }, env)
+    const result = await talkToClient({ message: '在吗？', askReply: true, waitReply: true, timeoutMs: 25 }, env)
     assert.equal(result.ok, true)
     assert.equal(result.replied, false)
     assert.equal(result.timedOut, true)
@@ -361,5 +362,39 @@ describe('small helpers', () => {
     assert.equal(result.sent, false)
     assert.equal(result.skipped, true)
     assert.equal(result.code, CODES.NO_EMAIL)
+  })
+})
+
+
+describe('client channel visibility (A2)', () => {
+  it('defaults to awaiting-reply and shows up in the inbox service counts', async () => {
+    const env = environment()
+    await talkToClient({ message: '需求能否变更？' }, env)
+    await talkToClient({ message: '仅知会：已上线。', askReply: false }, env)
+    const inbox = env.store.readJsonl('client/inbox.jsonl')
+    assert.equal(inbox.length, 2)
+    assert.equal(inbox[0].status, 'awaiting-reply')
+    assert.equal(inbox[1].status, 'unread')
+    // The service is what the overview/panel read; it must report the waiting list.
+    const service = createClientInbox({ ctx: env.ctx, getConfig: env.getConfig })
+    const snapshot = service.panel()
+    assert.equal(snapshot.ok, true)
+    assert.equal(snapshot.awaitingReply, 1, 'askReply:true is visible as waiting')
+    assert.equal(snapshot.unread, 2)
+  })
+
+  it('a reply closes the loop: replies.jsonl carries repliedTo and the request becomes read', async () => {
+    const env = environment()
+    const sent = await talkToClient({ message: '要拍板吗？' }, env)
+    const inboxService = createClientInbox({ ctx: env.ctx, getConfig: env.getConfig })
+    const reply = inboxService.reply({ requestId: sent.id, message: '同意，按 v1.0 执行' })
+    assert.equal(reply.ok, true)
+    const replies = env.store.readJsonl('client/replies.jsonl')
+    assert.equal(replies.length, 1)
+    assert.equal(replies[0].repliedTo, sent.id)
+    assert.equal(replies[0].requestId, sent.id)
+    assert.equal(typeof replies[0].atVirtual === 'string' || replies[0].atVirtual === null, true)
+    const after = inboxService.panel()
+    assert.equal(after.awaitingReply, 0, 'a replied request leaves the waiting list')
   })
 })

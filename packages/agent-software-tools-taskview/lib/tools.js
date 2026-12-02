@@ -69,6 +69,9 @@ export function createTools(env) {
           `角色 ${roles.total ?? 0} 人：在岗 ${roles.active ?? 0}，离职 ${roles.retired ?? 0}；` +
             `idle ${roles.byState?.idle ?? 0} / working ${roles.byState?.working ?? 0} / resting ${roles.byState?.resting ?? 0} / offline ${roles.byState?.offline ?? 0}`,
           `待办 ${todos.total ?? 0} 条：未完成 ${todos.open ?? 0}，已完成 ${todos.done ?? 0}，逾期 ${todos.overdue ?? 0}`,
+          value.client === null || value.client === undefined
+            ? '客户通道：未安装 agent-software-tools-client'
+            : `客户通道：待人类回复 ${value.client.awaitingReply} 条 / 未读 ${value.client.unread} 条（用 reply_to_role(repliedTo=…) 回复）`,
           `任务 ${tasks.total ?? 0} 条：in_progress ${tasks.in_progress ?? 0}，done ${tasks.done ?? 0}（已交付 ${tasks.delivered ?? 0}），stale ${tasks.stale ?? 0}，failed ${tasks.failed ?? 0}`,
         ]
         const wakes = Array.isArray(value.recentWakes) ? value.recentWakes : []

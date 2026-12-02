@@ -50,7 +50,7 @@ export function createTools(env) {
   return [
     defineTool({
       name: 'talk_to_client',
-      description: '向"客户"（真人）汇报或提问：消息写进客户收件箱（client/inbox.jsonl），并尽量同时投递到 DSH 会话、按配置发邮件。askReply=true 时会等待客户回复（超时返回 replied:false，不报错）。',
+      description: '向"客户"（真人）汇报或提问：消息写进客户收件箱（client/inbox.jsonl），并尽量同时投递到 DSH 会话、按配置发邮件。**默认 askReply=true**（会出现在公司的"待人类回复"计数里）；纯知会请显式 askReply=false。等待回复超时返回 replied:false，不报错。',
       parameters: {
         message: {
           type: 'string',
@@ -59,11 +59,15 @@ export function createTools(env) {
         },
         askReply: {
           type: 'boolean',
-          description: '是否等待客户回复，默认 false（只汇报）。',
+          description: '是否等待/期待客户回复，默认 true（进"待人类回复"）。纯知会设 false。',
+        },
+        waitReply: {
+          type: 'boolean',
+          description: '是否阻塞等待客户回复，默认 false（不阻塞，只登记"待回复"）。',
         },
         timeoutMs: {
           type: 'number',
-          description: '等待回复的超时毫秒数；省略时用插件配置 defaultTimeoutMs，并夹在 minTimeoutMs–maxTimeoutMs 之间。',
+          description: '给定时会阻塞等待回复（毫秒）；夹在 minTimeoutMs–maxTimeoutMs 之间。不给且 waitReply=false 则不等待。',
         },
       },
       output: {

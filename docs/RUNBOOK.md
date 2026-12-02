@@ -164,6 +164,24 @@ node scripts/verify-snake.mjs <目录或 index.html>     # 19 项检查；--json
 
 见 `docs/TRIAL-2026-12-01.md`：启动命令、雇了谁、产物、验收输出、发现的插件 bug 与修复、重启一致性、时钟与期限结论。
 
+## 8.5 客户通道怎么用（A2 修复后）
+
+角色 → 客户：
+- `talk_to_client({ message })` 写 `client/inbox.jsonl`，**默认 `askReply: true`**（进"待人类回复"）；纯知会显式 `askReply: false`。
+- 默认**不阻塞**等回复；要等就 `waitReply: true`（或给 `timeoutMs`）。
+
+人类 → 角色（闭环）：
+1. 先看有哪些在等：`company_overview` 的返回里有一行
+   `客户通道：待人类回复 N 条 / 未读 M 条（用 reply_to_role(repliedTo=…) 回复）`；面板的客户卡同样显示。
+2. 回复：`reply_to_role({ roleId, text, repliedTo: "<client/inbox.jsonl 里的 id>", wake?: false })`
+   - 角色收件箱里出现 `kind=reply`（默认不唤醒）；
+   - **同时**写 `client/replies.jsonl`（`repliedTo` 指回原请求）并把该请求标为已读，待回复计数 -1。
+3. 不传 `repliedTo` 只投递、不闭环；适合非请求类的答复。
+
+时间字段：`at` 是墙钟，`atVirtual` 是虚拟时间；**展示一律用 `atVirtual`**。
+
+历史数据：早期 `talk` 会多写一条 `kind=task` 副本，读取端已按 `(title, body 前缀, 2 秒内)` 去重（`roles/lib/inbox.js`）。
+
 ## 9. 环境自检与恢复
 
 **自检（30 秒，不启动公司）**

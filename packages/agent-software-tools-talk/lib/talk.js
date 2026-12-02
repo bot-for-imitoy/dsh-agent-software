@@ -303,12 +303,12 @@ export function pruneSeen(seen, windowMs, nowMs) {
  * @param {(level: string, message: string, error?: unknown) => void} log logger
  * @returns {Promise<{ woken: boolean, error?: { code: string, error: string } }>} wake outcome
  */
-export async function wakeRole(roles, roleId, payload, log) {
+export async function wakeRole(roles, roleId, payload, log, options = {}) {
   if (typeof roles?.wake !== 'function') {
     return { woken: false, error: { code: 'E_NO_WAKE', error: 'agentSoftwareRoles.wake() 不可用' } }
   }
   try {
-    await roles.wake(roleId, payload)
+    await roles.wake(roleId, payload, options)
     return { woken: true }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -409,8 +409,9 @@ export async function talk(args, env) {
   const fromName = roleName((() => { try { return roles.get?.(from) } catch { return undefined } })()) || from
   const record = {
     id: `msg-${randomUUID()}`,
-    ts: stamp.at,
-    at: stamp.at,
+    ts: new Date().toISOString(),
+    at: new Date().toISOString(),
+    atVirtual: `${stamp.date}T${stamp.time}:00`,
     date: stamp.date,
     time: stamp.time,
     kind: 'talk',
@@ -423,7 +424,9 @@ export async function talk(args, env) {
   }
   store.appendJsonl(`roles/${toId}/inbox.jsonl`, record)
   seen.set(key, now)
-  const wake = await wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 2_000)), log)
+  // A1: the inbox line above *is* the delivery record; the wake must not append
+  // a second `kind=task` copy (it used to, and the copy looked like a human task).
+  const wake = await wakeRole(roles, toId, wakeText(record, Number(config.wakeMaxChars ?? 2_000)), log, { skipInbox: true })
   log('info', `${from} → ${toId} 已投递（${message.length} 字${wake.woken ? '' : '，未唤醒'}）`)
   return {
     ok: true,
