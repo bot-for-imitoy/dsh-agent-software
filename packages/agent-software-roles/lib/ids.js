@@ -35,7 +35,13 @@ export function slugify(name) {
  * @returns {string} free role id
  */
 export function uniqueRoleId(templateId, name, taken) {
-  const base = slugify(name) || String(templateId).replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40) || 'role'
+  const fromName = slugify(name)
+  const fromTemplate = slugify(templateId)
+  // Role ids must start with a letter; a Chinese title ending in a digit slugged
+  // to "2" and every candidate ("2-2"…) failed the pattern, so hiring threw
+  // "cannot allocate a role id based on 2".
+  const raw = /^[a-z]/.test(fromName) ? fromName : (fromTemplate !== '' ? fromTemplate : 'role')
+  const base = /^[a-z]/.test(raw) ? raw : `role-${raw.replace(/^-+/, '') || 'x'}`
   if (!taken.has(base) && ROLE_ID_PATTERN.test(base)) return base
   for (let ordinal = 2; ordinal < 10_000; ordinal += 1) {
     const candidate = `${base}-${ordinal}`

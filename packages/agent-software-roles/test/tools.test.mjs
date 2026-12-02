@@ -88,7 +88,7 @@ test('a role session cannot hire another role', async () => {
   }
 })
 
-test('hire_role reports E_HIRE_TIMEOUT and leaves the role offline', async () => {
+test('hire_role reports E_HIRE_TIMEOUT and rolls the role back to _failed', async () => {
   const h = createHarness({ config: { hireTimeoutMs: 1000 } })
   try {
     h.ctx.provided.get('subagents').startActivation = () => new Promise(() => {})
@@ -96,9 +96,8 @@ test('hire_role reports E_HIRE_TIMEOUT and leaves the role offline', async () =>
     assert.equal(result.ok, false)
     assert.equal(result.code, 'E_HIRE_TIMEOUT')
     assert.equal(result.roleId, 'slowpoke')
-    const role = h.service.get('slowpoke')
-    assert.equal(role.state, 'offline')
-    assert.equal(role.sessionId, null)
+    assert.equal(h.service.get('slowpoke'), undefined, 'no offline zombie on the roster')
+    assert.equal(h.store.list('roles/_failed').length, 1)
   } finally {
     h.cleanup()
   }

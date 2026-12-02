@@ -72,6 +72,9 @@ export function createTools(env) {
           value.client === null || value.client === undefined
             ? '客户通道：未安装 agent-software-tools-client'
             : `客户通道：待人类回复 ${value.client.awaitingReply} 条 / 未读 ${value.client.unread} 条（用 reply_to_role(repliedTo=…) 回复）`,
+          value.recruitment === null || value.recruitment === undefined
+            ? '招聘通道：roles 服务未暴露招聘申请'
+            : `招聘通道：待人类批准 ${value.recruitment.pending} 条（用 approve_recruitment(requestId) / reject_recruitment(requestId) 处理；降级链 ${value.recruitment.fallback.join(' → ')}）`,
           `任务 ${tasks.total ?? 0} 条：in_progress ${tasks.in_progress ?? 0}，done ${tasks.done ?? 0}（已交付 ${tasks.delivered ?? 0}），stale ${tasks.stale ?? 0}，failed ${tasks.failed ?? 0}`,
         ]
         const wakes = Array.isArray(value.recentWakes) ? value.recentWakes : []

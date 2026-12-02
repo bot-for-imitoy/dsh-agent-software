@@ -279,7 +279,12 @@
         "autoDailyWrap": true,
         "staleAfterHours": 2,
         "autoCompletionHint": true,
-        "autoSeedDefaults": true
+        "autoSeedDefaults": true,
+        "staffingFallback": [
+          "reuse-same-group",
+          "reuse-any-group",
+          "escalate"
+        ]
       }
     },
     {

@@ -203,6 +203,33 @@ export function groupRoster(rows) {
   }
 }
 
+/**
+ * Pending recruitment requests, when the roles service exposes them.
+ *
+ * A2's sibling: HR asks the human for headcount; the human session approves.
+ * Kept as its own field/line so "waiting for a reply" and "waiting for an
+ * approval" are never mixed.
+ *
+ * @param {object} ctx plugin context
+ * @returns {{ pending: number, total: number, fallback: string[] } | null} state
+ */
+export function recruitmentOf(ctx) {
+  let service
+  try {
+    service = ctx?.get?.('agentSoftwareRoles')
+  } catch {
+    return null
+  }
+  if (service === undefined || service === null || typeof service.recruitmentRequests !== 'function') return null
+  try {
+    const all = service.recruitmentRequests()
+    const pending = all.filter(request => request.status === 'pending').length
+    return { pending, total: all.length, fallback: Array.isArray(service.staffingFallback) ? service.staffingFallback : [] }
+  } catch {
+    return null
+  }
+}
+
 export function resolveServices(env) {
   const get = name => {
     try {
@@ -511,6 +538,7 @@ export async function companyOverview(_args, env) {
     ok: true,
     generatedAt: new Date(now).toISOString(),
     client: clientChannelOf(env.ctx),
+    recruitment: recruitmentOf(env.ctx),
     company: {
       name: typeof company?.name === 'string' ? company.name : 'AgentSoftware',
       currency: typeof company?.currency === 'string' ? company.currency : 'USD',

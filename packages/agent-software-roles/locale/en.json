@@ -44,6 +44,10 @@
     "autoSeedDefaults": {
       "label": "Seed default roles",
       "description": "Register the four upstream default roles (CEO/COO/HR/CFO) as offline records at company init (idempotent); sessions are attached by seed_default_roles."
+    },
+    "staffingFallback": {
+      "label": "Staffing fallback chain",
+      "description": "Fallback order after a failed hire: reuse-same-group → reuse-any-group → escalate. Each step is appended to roles/staffing-log.jsonl."
     }
   },
   "panel": {

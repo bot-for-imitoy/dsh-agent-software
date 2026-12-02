@@ -35,6 +35,8 @@ export const Config = z.object({
     .description('hire() 等待子代理会话发布完成的超时（毫秒）。'),
   autoDailyWrap: z.boolean().default(true)
     .description('收到 clock 的 shift-end 时，自动为在岗角色写日终总结并压缩上下文。'),
+  staffingFallback: z.array(z.string()).default(['reuse-same-group', 'reuse-any-group', 'escalate'])
+    .description('招聘失败后的降级链（默认 同组复用 → 跨组借用 → 上报人类）。每一步都会写 roles/staffing-log.jsonl。'),
   autoSeedDefaults: z.boolean().default(true)
     .description('公司初始化时登记上游的 4 个默认角色（CEO/COO/HR/CFO，模板 isDefault=true）为 offline 记录；会话由 seed_default_roles 工具补。幂等，已存在的跳过。'),
   autoCompletionHint: z.boolean().default(true)
@@ -98,7 +100,11 @@ export function readConfig(config = {}) {
     throw new AgentSoftwareError('E_CONFIG', `staleAfterHours 必须 0–720 的数字，收到 ${JSON.stringify(setting(config.staleAfterHours))}。`)
   }
 
+  const staffingFallback = Array.isArray(setting(config.staffingFallback))
+    ? setting(config.staffingFallback).filter(step => typeof step === 'string')
+    : ['reuse-same-group', 'reuse-any-group', 'escalate']
   return {
+    staffingFallback,
     autoSeedDefaults: setting(config.autoSeedDefaults) !== false,
     autoCompletionHint: setting(config.autoCompletionHint) !== false,
     staleAfterHours,

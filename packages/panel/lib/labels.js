@@ -170,6 +170,12 @@ export const LABELS = {
         "en": "Seed default roles",
         "zhDescription": "公司初始化时登记上游 4 个默认角色（CEO/COO/HR/CFO）为 offline 记录（幂等）；会话由 seed_default_roles 补齐。",
         "enDescription": "Register the four upstream default roles (CEO/COO/HR/CFO) as offline records at company init (idempotent); sessions are attached by seed_default_roles."
+      },
+      "staffingFallback": {
+        "zh": "招聘降级链",
+        "en": "Staffing fallback chain",
+        "zhDescription": "招聘失败后的降级顺序：reuse-same-group（同组空闲复用）→ reuse-any-group（跨组借用）→ escalate（上报人类）。每一步写 roles/staffing-log.jsonl。",
+        "enDescription": "Fallback order after a failed hire: reuse-same-group → reuse-any-group → escalate. Each step is appended to roles/staffing-log.jsonl."
       }
     }
   },

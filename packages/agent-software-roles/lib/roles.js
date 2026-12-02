@@ -22,6 +22,15 @@ import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
 import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
 import { dedupeInbox } from './inbox.js'
+import {
+  DEFAULT_STAFFING_FALLBACK,
+  STAFFING_LOG,
+  appendRecruitmentEvent,
+  appendRecruitmentRequest,
+  chooseFallbackRole,
+  foldRecruitmentRequests,
+  readRecruitmentEvents,
+} from './recruitment.js'
 
 /** The four role states from SPEC-P1 §2.3. */
 export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
@@ -446,6 +455,39 @@ export function createRolesService(options) {
   }
 
   /**
+   * Move a role that never got a session into `roles/_failed/`.
+   *
+   * `_failed` is not a valid role id (leading underscore), so `get()`/`list()`
+   * ignore it: the roster stays honest while the evidence (profile, state and a
+   * failure.json) is kept. Archive, never delete.
+   *
+   * @param {string} roleId role id
+   * @param {{ reason?: string, templateId?: string }} [failure] why it failed
+   * @returns {string} relative archive path
+   */
+  function archiveFailedRole(roleId, failure = {}) {
+    const stampKey = new Date().toISOString().replace(/[-:.TZ]/g, '')
+    const target = `roles/_failed/${roleId}-${stampKey}`
+    const files = ['profile.json', 'state.json', 'tasks.json']
+    for (const name of files) {
+      try {
+        const doc = store.readJson(`roles/${roleId}/${name}`, null)
+        if (doc !== null) store.writeJson(`${target}/${name}`, doc)
+      } catch {}
+    }
+    try {
+      store.writeJson(`${target}/failure.json`, {
+        roleId,
+        reason: String(failure.reason ?? ''),
+        templateId: failure.templateId ?? null,
+        archivedAt: new Date().toISOString(),
+      })
+    } catch {}
+    try { store.remove(`roles/${roleId}`) } catch {}
+    return target
+  }
+
+  /**
    * Hire one role.
    *
    * @param {string} templateId template id
@@ -533,16 +575,19 @@ export function createRolesService(options) {
       logger.info?.(`[agent-software-roles] 已招聘 ${roleId}（${name}），会话 ${sessionId}`)
     } catch (error) {
       warning = messageOf(error)
-      patchState(roleId, { state: 'offline', sessionId: null })
-      logger.warn?.(`[agent-software-roles] 角色 ${roleId} 已登记但会话未建立：${warning}`, error)
+      // A failed hire must not leave a person behind: the roster would count a
+      // colleague who cannot be woken, and the next hire could reuse the zombie.
+      const archived = archiveFailedRole(roleId, { reason: warning, templateId: template.id })
+      logger.warn?.(`[agent-software-roles] 角色 ${roleId} 会话未建立，已回滚到 ${archived}：${warning}`, error)
       if (strictSession) {
         const code = error instanceof AgentSoftwareError ? error.code : 'E_SESSION_START'
         throw new AgentSoftwareError(
           code,
-          `角色 ${roleId} 已登记为 offline，但常驻会话未建立：${warning}`,
-          { cause: error, details: { roleId, name, templateId: template.id } },
+          `角色 ${roleId} 的常驻会话未建立，已回滚（归档到 ${archived}）：${warning}`,
+          { cause: error, details: { roleId, name, templateId: template.id, archived } },
         )
       }
+      return { id: roleId, name, templateId: template.id, warning, archived, failed: true }
     }
 
     const role = get(roleId)
@@ -674,6 +719,151 @@ export function createRolesService(options) {
       logger.warn?.(`[agent-software-roles] 写回 roles/${roleId}/tasks.json 失败`, error)
       return false
     }
+  }
+
+  /**
+   * Current recruitment requests (folded from the append-only log).
+   *
+   * @param {{ status?: string }} [options] filter
+   * @returns {object[]} requests, newest first
+   */
+  function recruitmentRequests(options = {}) {
+    const all = foldRecruitmentRequests(readRecruitmentEvents(store))
+    const status = typeof options.status === 'string' ? options.status : ''
+    return status === '' ? all : all.filter(request => request.status === status)
+  }
+
+  /**
+   * HR requests a hire; the human approves it later and the *human session*
+   * performs the actual `hire()` (roles must not spawn children themselves —
+   * DSH refuses under a cold-resumed role: `agent has no active runtime owner`).
+   *
+   * @param {{ templateId?: string, group?: string, justification?: string, requestedBy?: string }} input request fields
+   * @returns {object} the pending request
+   */
+  function requestRecruitment(input = {}) {
+    const templateId = String(input.templateId ?? '').trim()
+    if (templateId === '') throw new AgentSoftwareError('E_TASK', 'request_recruitment 需要 templateId。')
+    const template = typeof store.template === 'function' ? store.template(templateId) : undefined
+    if (template === undefined) {
+      throw new AgentSoftwareError('E_TEMPLATE_NOT_FOUND', `没有岗位模板 ${JSON.stringify(templateId)}。`)
+    }
+    const current = stamp()
+    const request = appendRecruitmentRequest(store, {
+      templateId,
+      group: String(input.group ?? template.group ?? ''),
+      justification: String(input.justification ?? ''),
+      requestedBy: String(input.requestedBy ?? ''),
+      at: new Date().toISOString(),
+      atVirtual: `${current.date}T${current.time}:00`,
+    })
+    logger.info?.(`[agent-software-roles] 招聘申请 ${request.id}（${templateId}）待人类批准`)
+    return request
+  }
+
+  /**
+   * Approve one request: the human session hires, and if the hire fails the
+   * configured fallback chain decides who works instead (recorded).
+   *
+   * Idempotent: an already-approved request returns its original roleId and
+   * never hires twice.
+   *
+   * @param {string} requestId request id
+   * @param {{ parent?: object, approvedBy?: string }} [options] hiring parent
+   * @returns {Promise<object>} outcome `{ request, action, roleId, fallback }`
+   */
+  async function approveRecruitment(requestId, options = {}) {
+    const wanted = String(requestId ?? '').trim()
+    if (wanted === '') throw new AgentSoftwareError('E_TASK', 'approve_recruitment 需要 requestId。')
+    const existing = recruitmentRequests().find(request => request.id === wanted)
+    if (existing === undefined) throw new AgentSoftwareError('E_TASK_NOT_FOUND', `没有招聘申请 ${JSON.stringify(wanted)}。`)
+    if (existing.status === 'approved') {
+      return { request: existing, action: 'already-approved', roleId: existing.roleId, fallback: existing.fallback ?? null }
+    }
+    if (existing.status === 'rejected') {
+      return { request: existing, action: 'already-rejected', roleId: null, fallback: null }
+    }
+    const now = new Date().toISOString()
+    try {
+      // strictSession: a silent `{ failed: true }` would be counted as a hire.
+      const role = await hire(existing.templateId, { parent: options.parent, strictSession: true })
+      const roleId = role?.id ?? null
+      const request = appendRecruitmentEvent(store, {
+        type: 'approve',
+        id: wanted,
+        roleId,
+        approvedBy: String(options.approvedBy ?? 'human'),
+        at: now,
+      })
+      return { request: { ...existing, status: 'approved', roleId }, action: 'hired', roleId, fallback: null }
+    } catch (error) {
+      // Hire failed (e.g. no runtime owner): fall back deterministically.
+      const decision = chooseFallbackRole({
+        roles: list(),
+        group: existing.group,
+        exclude: [String(options.excludeRoleId ?? '')],
+      })
+      appendRecruitmentEvent(store, { type: 'approve', id: wanted, roleId: null, approvedBy: String(options.approvedBy ?? 'human'), at: now })
+      appendRecruitmentEvent(store, {
+        type: 'fallback',
+        id: wanted,
+        action: decision.action,
+        roleId: decision.roleId,
+        at: now,
+      })
+      store.appendJsonl(STAFFING_LOG, {
+        requestId: wanted,
+        templateId: existing.templateId,
+        group: existing.group,
+        action: decision.action,
+        roleId: decision.roleId,
+        reason: decision.reason,
+        hireError: messageOf(error),
+        at: now,
+        atVirtual: `${stamp().date}T${stamp().time}:00`,
+      })
+      logger.warn?.(`[agent-software-roles] 招聘 ${wanted} 失败（${messageOf(error)}）→ 降级：${decision.action} ${decision.roleId ?? ''}`)
+      if (decision.roleId !== null) {
+        // A decision nobody is told about is not a decision: put the work on the
+        // chosen role's board and wake it (same task model as assign_task).
+        try {
+          await assign(decision.roleId, {
+            title: `承接招聘申请 ${wanted}`,
+            body: `招聘 ${existing.templateId}（${existing.group || '未分组'}）未成功（${messageOf(error)}）。按降级链 ${decision.action}，由你承接该需求。`,
+          })
+        } catch (notifyError) {
+          logger.warn?.(`[agent-software-roles] 降级承接通知 ${decision.roleId} 失败：${messageOf(notifyError)}`, notifyError)
+        }
+      }
+      return {
+        request: { ...existing, status: 'approved', fallback: { action: decision.action, roleId: decision.roleId } },
+        action: decision.action,
+        roleId: decision.roleId,
+        fallback: decision,
+        hireError: messageOf(error),
+      }
+    }
+  }
+
+  /**
+   * Reject one request (no role is created).
+   *
+   * @param {string} requestId request id
+   * @param {{ reason?: string }} [options] reason
+   * @returns {object} the rejected request
+   */
+  function rejectRecruitment(requestId, options = {}) {
+    const wanted = String(requestId ?? '').trim()
+    const existing = recruitmentRequests().find(request => request.id === wanted)
+    if (existing === undefined) throw new AgentSoftwareError('E_TASK_NOT_FOUND', `没有招聘申请 ${JSON.stringify(wanted)}。`)
+    if (existing.status !== 'pending') return existing
+    appendRecruitmentEvent(store, {
+      type: 'reject',
+      id: wanted,
+      reason: String(options.reason ?? ''),
+      at: new Date().toISOString(),
+    })
+    return { ...existing, status: 'rejected', reason: String(options.reason ?? '') }
   }
 
   /**
@@ -1330,6 +1520,11 @@ export function createRolesService(options) {
       recentWakes: recent.slice(0, 20),
       episode: episodeView(),
       groups: groupRoster(),
+      recruitment: {
+        pending: recruitmentRequests({ status: 'pending' }).length,
+        total: recruitmentRequests().length,
+        fallback: [...(settings.staffingFallback ?? DEFAULT_STAFFING_FALLBACK)],
+      },
       tasks: tasksView(),
       budget: {
         dailyLimitUsd: settings.dailyBudgetUsd,
@@ -1444,6 +1639,11 @@ export function createRolesService(options) {
     assign,
     reply,
     groupRoster,
+    recruitmentRequests,
+    requestRecruitment,
+    approveRecruitment,
+    rejectRecruitment,
+    staffingFallback: settings.staffingFallback ?? [...DEFAULT_STAFFING_FALLBACK],
     registerDefaultRoles,
     attachDefaultSessions,
     startEpisode,

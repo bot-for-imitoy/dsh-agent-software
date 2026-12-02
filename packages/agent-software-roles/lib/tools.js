@@ -308,6 +308,98 @@ export async function startEpisodeTool(args = {}, exec, env) {
 }
 
 /**
+ * Run one `request_recruitment` call (HR asks, human approves).
+ *
+ * @param {{ templateId?: unknown, group?: unknown, justification?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} the pending request or a failure
+ */
+export async function requestRecruitmentTool(args = {}, exec, env) {
+  const templateId = String(args.templateId ?? '').trim()
+  if (templateId === '') return failure('E_BAD_ARGS', 'request_recruitment 需要 templateId。')
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  try {
+    const request = env.service.requestRecruitment({
+      templateId,
+      group: args.group,
+      justification: args.justification,
+      requestedBy: callerRole ?? 'human',
+    })
+    return { ok: true, ...request, requestedBy: request.requestedBy || callerRole || 'human' }
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_TASK'), messageOf(error))
+  }
+}
+
+/**
+ * Run one `approve_recruitment` call (human only): hire, or fall back.
+ *
+ * @param {{ requestId?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} outcome
+ */
+export async function approveRecruitmentTool(args = {}, exec, env) {
+  const requestId = String(args.requestId ?? '').trim()
+  if (requestId === '') return failure('E_BAD_ARGS', 'approve_recruitment 需要 requestId。')
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  if (callerRole !== undefined) return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能批准招聘申请（人类主会话批准）。`)
+  try {
+    const outcome = await env.service.approveRecruitment(requestId, { parent: exec?.agent, approvedBy: 'human' })
+    return {
+      ok: true,
+      requestId,
+      action: outcome.action,
+      roleId: outcome.roleId,
+      fallback: outcome.fallback ?? null,
+      hireError: outcome.hireError ?? null,
+    }
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_TASK'), messageOf(error))
+  }
+}
+
+/**
+ * Run one `reject_recruitment` call (human only).
+ *
+ * @param {{ requestId?: unknown, reason?: unknown }} args tool arguments
+ * @param {{ agent?: object } | undefined} exec tool execution context
+ * @param {{ service: object }} env plugin environment
+ * @returns {Promise<object>} outcome
+ */
+export async function rejectRecruitmentTool(args = {}, exec, env) {
+  const requestId = String(args.requestId ?? '').trim()
+  if (requestId === '') return failure('E_BAD_ARGS', 'reject_recruitment 需要 requestId。')
+  let callerRole
+  try {
+    callerRole = env.service.resolveCaller(exec?.agent)
+  } catch {
+    callerRole = undefined
+  }
+  if (callerRole !== undefined) return failure('E_ROLE_CALLER', `角色 ${callerRole} 不能驳回招聘申请（人类主会话驳回）。`)
+  try {
+    const request = env.service.rejectRecruitment(requestId, { reason: args.reason })
+    return { ok: true, requestId, status: request.status, reason: request.reason ?? null }
+  } catch (error) {
+    return failure(String(error?.code ?? 'E_TASK'), messageOf(error))
+  }
+}
+
+/**
+ * Create the tool definitions.
+
+/**
  * Run one `reply_to_role` call.
  *
  * A reply is not a task: it must not flip the role to `working` unless the
@@ -509,6 +601,55 @@ export function createRoleTools(env) {
       async execute(args, exec) {
         return startEpisodeTool(args, exec, env)
       },
+    }),
+    defineTool({
+      name: 'request_recruitment',
+      description: 'HR 发起招聘申请（岗位/组/理由）：写 roles/HR/recruitment-requests.jsonl，status=pending，等人类批准。角色可以调用；人类主会话批准后会真正 hire。',
+      parameters: {
+        templateId: { type: 'string', required: true, description: '要招的岗位模板 id（先 list_templates({group}) 挑）。' },
+        group: { type: 'string', description: '所属组（默认取模板的 group）。' },
+        justification: { type: 'string', description: '用人理由。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: [
+          `✓ 招聘申请已提交：${value.id}`,
+          `  岗位：${value.templateId}（${value.group || '未分组'}）`,
+          `  状态：${value.status}`,
+          '  等人类主会话 approve_recruitment；批准前不会建角色。',
+        ].join('\n') }]
+      } },
+      timeoutMs: 20_000,
+      async execute(args, exec) { return requestRecruitmentTool(args, exec, env) },
+    }),
+    defineTool({
+      name: 'approve_recruitment',
+      description: '人类批准一条招聘申请并真正招聘；若招聘失败（如 DSH runtime 限制）按降级链自动决定（同组空闲→跨组借用→上报人类），并写 roles/staffing-log.jsonl。重复批准幂等。',
+      parameters: { requestId: { type: 'string', required: true, description: '招聘申请 id。' } },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        const lines = [`✓ 招聘申请 ${value.requestId} 处理完成：${value.action}`]
+        if (value.roleId) lines.push(`  承接人/新角色：${value.roleId}`)
+        if (value.hireError) lines.push(`  招聘失败原因：${value.hireError}`)
+        if (value.fallback) lines.push(`  降级：${value.fallback.action}（${value.fallback.reason}）`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 180_000,
+      async execute(args, exec) { return approveRecruitmentTool(args, exec, env) },
+    }),
+    defineTool({
+      name: 'reject_recruitment',
+      description: '人类驳回一条招聘申请（不创建角色），记录原因。',
+      parameters: {
+        requestId: { type: 'string', required: true, description: '招聘申请 id。' },
+        reason: { type: 'string', description: '驳回原因。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: `✓ 已驳回 ${value.requestId}${value.reason ? `：${value.reason}` : ''}` }]
+      } },
+      timeoutMs: 20_000,
+      async execute(args, exec) { return rejectRecruitmentTool(args, exec, env) },
     }),
     defineTool({
       name: 'reply_to_role',

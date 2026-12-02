@@ -256,6 +256,9 @@ export function createHarness(options = {}) {
   if (options.subagents !== false) {
     ctx.provided.set('subagents', {
       async startActivation(spec) {
+        if (options.subagentsFail === true) {
+          throw new Error('agent has no active runtime owner')
+        }
         const childId = `session-child-${++seq}`
         activations.push({ spec, childId })
         const agent = makeAgent(childId)

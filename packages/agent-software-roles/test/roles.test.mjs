@@ -254,14 +254,16 @@ test('resolveCaller maps every agent/session shape and never maps the hiring par
   }
 })
 
-test('hire degrades without subagents or a parent instead of losing the role', async () => {
+test('a hire that cannot start a session is rolled back, not left as an offline colleague', async () => {
   const noSubagents = createHarness({ subagents: false })
   try {
     const role = await noSubagents.service.hire('tester', { name: 'Bob' })
-    assert.equal(role.state, 'offline')
-    assert.equal(role.sessionId, null)
+    assert.equal(role.failed, true)
     assert.match(role.warning, /subagents/)
-    await assert.rejects(noSubagents.service.wake(role.id, 'x'), error => error.code === 'E_ROLE_OFFLINE')
+    assert.match(role.archived, /^roles\/_failed\//)
+    assert.equal(noSubagents.service.get('bob'), undefined, 'the roster must not keep an unwakeable person')
+    assert.deepEqual(noSubagents.service.list(), [])
+    assert.equal(noSubagents.store.readJson(`${role.archived}/failure.json`).roleId, 'bob')
   } finally {
     noSubagents.cleanup()
   }
@@ -270,8 +272,9 @@ test('hire degrades without subagents or a parent instead of losing the role', a
   try {
     noParent.agents.currentInitiator = () => undefined
     const role = await noParent.service.hire('tester', { name: 'Cara' })
-    assert.equal(role.state, 'offline')
+    assert.equal(role.failed, true)
     assert.match(role.warning, /招聘方 Agent/)
+    assert.deepEqual(noParent.service.list(), [])
   } finally {
     noParent.cleanup()
   }
