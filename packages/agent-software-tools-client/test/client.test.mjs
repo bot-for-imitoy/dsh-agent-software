@@ -398,3 +398,27 @@ describe('client channel visibility (A2)', () => {
     assert.equal(after.awaitingReply, 0, 'a replied request leaves the waiting list')
   })
 })
+
+describe('legacy request compatibility', () => {
+  it('replying to a pre-fix record (no askReply/atVirtual) does not throw and still records repliedTo', async () => {
+    const env = environment()
+    // A historical record exactly like the four in the real data root.
+    env.store.appendJsonl('client/inbox.jsonl', { id: 'client-legacy-1', ts: '2026-12-01T12:46:06.000Z', roleId: 'business_analyst', roleName: '产品经理', message: '需求草案请评审', askReply: false, status: 'unread' })
+    const service = createCtx({ agentSoftwareStore: env.store })
+    const inbox = createClientInbox({ ctx: service, getConfig: env.getConfig })
+    const reply = inbox.reply({ requestId: 'client-legacy-1', message: '批准' })
+    assert.equal(reply.ok, true, JSON.stringify(reply))
+    const replies = env.store.readJsonl('client/replies.jsonl')
+    assert.equal(replies.length, 1)
+    assert.equal(replies[0].repliedTo, 'client-legacy-1')
+    assert.equal(replies[0].requestId, 'client-legacy-1')
+    // The legacy record is marked read even though it never had askReply.
+    const panel = inbox.panel()
+    assert.equal(panel.ok, true)
+    assert.equal(panel.awaitingReply, 0)
+
+    const unknown = inbox.reply({ requestId: 'client-does-not-exist', message: '仍应成功' })
+    assert.equal(unknown.ok, true, 'an unknown request id must not fail the reply')
+    assert.equal(env.store.readJsonl('client/replies.jsonl').length, 2)
+  })
+})
