@@ -30,3 +30,17 @@
 
 ## 逐角色差异明细（仅列有差异的字段原文）
 
+
+
+## 行为对齐状态（2026-12-02）
+
+模板数据本身已与上游 **55/55 完全一致**（`isDefault` 4 个也为 true），此前"看不到默认角色"是**行为**缺失：
+
+| 上游行为 | 本移植 | 状态 |
+| --- | --- | --- |
+| `RoleLoader.DEFAULT_ROLES` + `AgentSystem.addDefaultRoles()` | `registerDefaultRoles()`（幂等，建 4 个 offline 默认角色）+ `seed_default_roles` 工具补会话 + `autoSeedDefaults` 配置 | ✅ 已实现，实测公司初始化后 CEO/COO/HR/CFO 存在且 `isDefault=true` |
+| `/api/state` group roster（Leadership 第一） | `roles.groupRoster()` / `panel.groups` / `company_roster({grouped:true})` | ✅ 已实现（Leadership 排第一，单测覆盖） |
+| `talk` 消息带 group（区分组内） | `talk` 记录新增 `fromGroup`/`toGroup`/`sameGroup` | ✅ 已实现 |
+| 按组招聘（`list_templates --group`） | `list_templates({group})` + HR 的 `list_job_templates` | ✅ 已实现 |
+| `mcp_group_rules.json` 按组分配 MCP 工具组 | 只读取并记录（`tools-mcp` 的 `panel.groupRules.wired=false`），**未接工具权限** | ⚠️ 按约定"读入 + 记录"，未接线 |
+| HR 角色可招聘（`recruiterTemplates`） | 授权已修（roles 传 ctx + HR 解包配置）；但**会话创建**受 DSH runtime owner 限制 | ⚠️ 部分（见 `docs/ORG-FLOW-TRIAL.md` O2） |
