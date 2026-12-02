@@ -109,17 +109,117 @@ export function clampTimeout(value, bounds = {}) {
   return Math.min(Math.max(Math.round(picked), min), max)
 }
 
+/** Stores already migrated (one migration per store object). */
+const MIGRATED = new WeakSet()
+
 /**
- * Read the client read-state document.
+ * Read the legacy read-state document, if any.
  *
  * @param {any} store `agentSoftwareStore` service
- * @returns {{ readIds: string[] }} state
- * @throws when the document is corrupt (core backs it up first)
+ * @returns {{ readIds: string[] }} legacy state (empty when absent)
  */
 export function readState(store) {
   const state = store.readJson(STATE_FILE, { readIds: [] })
   const ids = Array.isArray(state?.readIds) ? state.readIds.filter(id => typeof id === 'string') : []
   return { readIds: ids }
+}
+
+/**
+ * Read every inbox record, in file order.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @returns {any[]} records
+ */
+export function readInboxRecords(store) {
+  return store.readJsonl(INBOX_FILE, { limit: 5_000 })
+}
+
+/**
+ * Rewrite the inbox atomically (status updates in place).
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {any[]} records records in file order
+ * @returns {void}
+ */
+export function writeInboxRecords(store, records) {
+  store.writeJsonl(INBOX_FILE, records)
+}
+
+/**
+ * Reconcile `status` with the reply log.
+ *
+ * A reply can exist without the record having been rewritten (old code, or a
+ * crash between the two writes). `status` must still be the single truth a
+ * reader uses, so the answered ones are promoted to `replied` here. Idempotent.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {{ info?: Function }} [logger] logger
+ * @returns {{ reconciled: number }} how many records were promoted
+ */
+export function reconcileRepliedStatus(store, logger = {}) {
+  let replies
+  try {
+    replies = readReplies(store, { limit: 500 })
+  } catch {
+    return { reconciled: 0 }
+  }
+  const answered = new Set(replies.map(reply => reply?.requestId).filter(id => typeof id === 'string' && id !== ''))
+  if (answered.size === 0) return { reconciled: 0 }
+  const records = readInboxRecords(store)
+  let reconciled = 0
+  const next = records.map(record => {
+    if (record === null || typeof record !== 'object' || !answered.has(record.id)) return record
+    if (record.status === 'replied') return record
+    reconciled += 1
+    return { ...record, status: 'replied', repliedAt: record.repliedAt ?? new Date().toISOString(), reconciled: true }
+  })
+  if (reconciled > 0) {
+    writeInboxRecords(store, next)
+    logger?.info?.(`[tools-client] ${reconciled} 条记录已有回执但 status 不是 replied，已修正（status 单源）。`)
+  }
+  return { reconciled }
+}
+
+/**
+ * Migrate the legacy `client/state.json` read ids into the records themselves.
+ *
+ * `status` is the single source of truth (`unread / awaiting-reply / replied /
+ * read`); `read` is derived from it. The old side file is renamed to
+ * `client/state.migrated.json` — evidence kept, authority gone — and only one
+ * migration runs per process.
+ *
+ * @param {any} store `agentSoftwareStore` service
+ * @param {{ info?: Function, warn?: Function }} [logger] logger
+ * @returns {{ migrated: number }} how many records were marked read
+ */
+export function migrateLegacyReadState(store, logger = {}) {
+  if (store === null || typeof store !== 'object' || MIGRATED.has(store)) return { migrated: 0 }
+  MIGRATED.add(store)
+  let legacy
+  try {
+    legacy = readState(store)
+  } catch {
+    return { migrated: 0 }
+  }
+  if (legacy.readIds.length === 0) {
+    // Nothing to migrate; make sure a stale empty file never becomes a second source.
+    try { store.remove?.(STATE_FILE) } catch {}
+    return { migrated: 0 }
+  }
+  const wanted = new Set(legacy.readIds)
+  const records = readInboxRecords(store)
+  let migrated = 0
+  const next = records.map(record => {
+    if (record === null || typeof record !== 'object' || !wanted.has(record.id)) return record
+    if (record.status === 'replied') return record
+    if (record.status === 'read') return record
+    migrated += 1
+    return { ...record, status: 'read', readMigratedAt: new Date().toISOString() }
+  })
+  if (migrated > 0) writeInboxRecords(store, next)
+  try { store.remove?.(STATE_FILE) } catch {}
+  logger?.info?.(`[tools-client] 已把 ${migrated} 条历史已读状态从 client/state.json 迁到记录 status；state.json 已移除（双源收敛）。`)
+  return { migrated }
 }
 
 /**
@@ -130,17 +230,18 @@ export function readState(store) {
  * @returns {{ marked: number, readIds: string[] }} newly marked count and the stored list
  */
 export function markRecordsRead(store, ids) {
-  const state = readState(store)
-  const known = new Set(state.readIds)
-  let marked = 0
-  for (const id of ids) {
-    if (typeof id !== 'string' || id === '' || known.has(id)) continue
-    known.add(id)
-    marked += 1
-  }
-  const readIds = [...known].slice(-READ_IDS_LIMIT)
-  store.writeJson(STATE_FILE, { readIds })
-  return { marked, readIds }
+  const wanted = new Set((Array.isArray(ids) ? ids : []).filter(id => typeof id === 'string' && id !== ''))
+  if (wanted.size === 0) return { marked: 0, readIds: [] }
+  const records = readInboxRecords(store)
+  const newlyMarked = []
+  const next = records.map(record => {
+    if (record === null || typeof record !== 'object' || !wanted.has(record.id)) return record
+    if (record.status === 'read' || record.status === 'replied') return record
+    newlyMarked.push(record.id)
+    return { ...record, status: 'read', readAt: new Date().toISOString() }
+  })
+  if (newlyMarked.length > 0) writeInboxRecords(store, next)
+  return { marked: newlyMarked.length, readIds: newlyMarked.slice(-READ_IDS_LIMIT) }
 }
 
 /**
@@ -154,15 +255,17 @@ export function markRecordsRead(store, ids) {
 export function readInbox(store, replies = [], options = {}) {
   const scan = Number.isInteger(options.scan) && options.scan > 0 ? options.scan : 500
   const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 20
-  const state = readState(store)
-  const readIds = new Set(state.readIds)
-  const replied = new Set(replies.map(reply => reply?.requestId).filter(Boolean))
+  // `status` is the only source: `read`/`replied` are derived, never stored twice.
   return store.readJsonl(INBOX_FILE, { limit: scan })
-    .map(record => ({
-      ...record,
-      read: readIds.has(record?.id),
-      replied: replied.has(record?.id),
-    }))
+    .map(record => {
+      const status = typeof record?.status === 'string' ? record.status : 'unread'
+      return {
+        ...record,
+        status,
+        read: status === 'read' || status === 'replied',
+        replied: status === 'replied',
+      }
+    })
     .reverse()
     .slice(0, limit)
 }
@@ -204,8 +307,17 @@ export function appendReply(store, input) {
     message,
   }
   store.appendJsonl(REPLIES_FILE, reply)
+  // Single source of truth: the request record itself moves to `replied`.
   try {
-    markRecordsRead(store, [requestId])
+    const records = readInboxRecords(store)
+    let changed = false
+    const next = records.map(record => {
+      if (record === null || typeof record !== 'object' || record.id !== requestId) return record
+      if (record.status === 'replied') return record
+      changed = true
+      return { ...record, status: 'replied', repliedAt: wall }
+    })
+    if (changed) writeInboxRecords(store, next)
   } catch {}
   return { ok: true, reply }
 }
@@ -280,6 +392,26 @@ export async function maybeEmail(options) {
     log?.('warn', `邮件通知失败（消息已写入收件箱）：${message}`, error)
     return { sent: false, code: CODES.EMAIL, error: message }
   }
+}
+
+/**
+ * Whether one inbox record still deserves a session re-delivery.
+ *
+ * Round 3 evidence: a request that had already been answered was pumped into
+ * the human session again, and the human session answered it a second time.
+ * Delivery is for **new, still-waiting** requests only, and only once per id
+ * (`deliveredAt` lives on the record itself — same file, same status source).
+ *
+ * @param {any} record inbox record
+ * @returns {boolean} deliver now?
+ */
+export function shouldDeliverToSession(record) {
+  if (record === null || typeof record !== 'object') return false
+  if (record.from === 'client') return false
+  if (record.askReply !== true) return false
+  if (record.status !== 'awaiting-reply') return false
+  if (typeof record.deliveredAt === 'string' && record.deliveredAt !== '') return false
+  return true
 }
 
 /**
@@ -376,7 +508,7 @@ export async function talkToClient(args, env) {
   }
 
   let session = { delivered: false, skipped: true, code: 'E_DISABLED' }
-  if (config.deliverToSession !== false) {
+  if (config.deliverToSession !== false && shouldDeliverToSession(record)) {
     session = await deliverToClientSession({
       ctx: env.ctx,
       agent: env.agent,
@@ -386,7 +518,19 @@ export async function talkToClient(args, env) {
       id: requestId,
       createMessage: env.createClientMessage,
     })
-    if (session.delivered !== true) log('info', `消息未投递进 DSH 会话：${session.error ?? session.code}`)
+    if (session.delivered !== true) {
+      log('info', `消息未投递进 DSH 会话：${session.error ?? session.code}`)
+    } else {
+      // Remember that this id was delivered, so a retry/re-entry never pumps the
+      // same request into the human session twice.
+      try {
+        const records = readInboxRecords(store)
+        const next = records.map(item => (item?.id === requestId ? { ...item, deliveredAt: new Date().toISOString() } : item))
+        writeInboxRecords(store, next)
+      } catch (error) {
+        log('warn', '记录 deliveredAt 失败（不影响投递）', error)
+      }
+    }
   }
   const email = await maybeEmail({ ctx: env.ctx, record, config, log })
 
@@ -451,12 +595,16 @@ export function createClientInbox(options) {
    * @returns {OkResult | FailResult} items
    */
   const list = (query = {}) => guarded(store => {
+    migrateLegacyReadState(store, options.logger)
+    reconcileRepliedStatus(store, options.logger)
     const limit = Math.min(Math.max(Number(query.limit ?? 20), 1), 200)
     const replies = readReplies(store, { limit: 200 })
     let items = readInbox(store, replies, { limit })
     const status = query.status ?? 'all'
     if (status === 'unread') items = items.filter(item => item.read !== true)
-    if (status === 'awaiting-reply') items = items.filter(item => item.askReply === true && item.replied !== true)
+    if (status === 'awaiting-reply') items = items.filter(item => item.status === 'awaiting-reply')
+    if (status === 'replied') items = items.filter(item => item.status === 'replied')
+    if (status === 'read') items = items.filter(item => item.status === 'read')
     return { ok: true, items, count: items.length }
   })
 
@@ -504,6 +652,8 @@ export function createClientInbox(options) {
      */
     panel() {
       return guarded(store => {
+        migrateLegacyReadState(store, options.logger)
+        reconcileRepliedStatus(store, options.logger)
         const replies = readReplies(store, { limit: 200 })
         const items = readInbox(store, replies, { limit: 500 })
         const unread = items.filter(item => item.read !== true)
@@ -511,7 +661,9 @@ export function createClientInbox(options) {
           ok: true,
           total: items.length,
           unread: unread.length,
-          awaitingReply: items.filter(item => item.askReply === true && item.replied !== true).length,
+          // Counts come from the record's own status; `read`/`replied` are derived.
+          awaitingReply: items.filter(item => item.status === 'awaiting-reply').length,
+          replied: items.filter(item => item.status === 'replied').length,
           recentUnread: unread.slice(0, 5),
         }
       })

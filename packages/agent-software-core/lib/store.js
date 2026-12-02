@@ -329,6 +329,29 @@ export function createStore(options) {
     },
 
     /**
+     * Atomically rewrite one JSONL file.
+     *
+     * Needed by records whose status must change in place (a client request that
+     * got answered): appending cannot express an update, and keeping the status
+     * in a second file is exactly the double-source drift this project keeps
+     * paying for.
+     *
+     * @param {string} rel relative file path
+     * @param {unknown[]} records JSON-serializable records
+     * @returns {void}
+     */
+    writeJsonl(rel, records) {
+      const list = Array.isArray(records) ? records : []
+      let text
+      try {
+        text = list.map(record => `${JSON.stringify(record)}\n`).join('')
+      } catch (error) {
+        throw new AgentSoftwareError(CODES.IO, `记录无法序列化为 JSON（${rel}）：${messageOf(error)}`, { cause: error })
+      }
+      atomicWriteFile(resolveRelative(rel), text)
+    },
+
+    /**
      * Append one record as a JSON line.
      *
      * @param {string} rel relative file path

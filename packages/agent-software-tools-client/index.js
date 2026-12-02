@@ -12,7 +12,7 @@
  */
 import { loadShipped } from './lib/shipped.js'
 import { createTools } from './lib/tools.js'
-import { createClientInbox } from './lib/client.js'
+import { createClientInbox, migrateLegacyReadState } from './lib/client.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
 const z = schemastery.default ?? schemastery
@@ -63,7 +63,16 @@ export function apply(ctx, config) {
     log('warn', 'agentSoftwareStore 不可用：talk_to_client 将返回 E_NO_STORE，客户收件箱服务也会降级')
   }
 
-  const inbox = createClientInbox({ ctx, getConfig })
+  const inbox = createClientInbox({ ctx, getConfig, logger: { info: (...a) => log('info', ...a), warn: (...a) => log('warn', ...a) } })
+  // Converge the legacy read-state file into the records once, at load.
+  if (store !== undefined && store !== null) {
+    try {
+      const migrated = migrateLegacyReadState(store, { info: (...a) => log('info', ...a) })
+      if (migrated.migrated > 0) log('info', `客户通道已读状态迁移：${migrated.migrated} 条（client/state.json 已移除）`)
+    } catch (error) {
+      log('warn', '客户通道已读状态迁移失败（按未读处理，不影响写入）', error)
+    }
+  }
   // `agentSoftwareClient` is the name the roles plugin probes when it resolves
   // a role's tool set; the longer name is the documented inbox API.
   inbox.plugin = name

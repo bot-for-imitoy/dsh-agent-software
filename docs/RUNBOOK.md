@@ -180,6 +180,8 @@ node scripts/verify-snake.mjs <目录或 index.html>     # 19 项检查；--json
 
 时间字段：`at` 是墙钟，`atVirtual` 是虚拟时间；**展示一律用 `atVirtual`**。
 
+状态单源（2026-12-02 收敛）：`client/inbox.jsonl` 每条记录的 `status`（`unread / awaiting-reply / replied / read`）是唯一真相，`read`/`replied` 都由它派生；旧的 `client/state.json: readIds` 已废弃（读到就一次性迁移进记录并删文件，日志会打印）。同一请求**只回灌主会话一次**（记录上的 `deliveredAt`），已回复/已读的不会再灌。
+
 历史数据：早期 `talk` 会多写一条 `kind=task` 副本，读取端已按 `(title, body 前缀, 2 秒内)` 去重（`roles/lib/inbox.js`）。
 
 ## 9. 环境自检与恢复

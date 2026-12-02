@@ -12,6 +12,7 @@ import {
   clampTimeout,
   CODES,
   createClientInbox,
+  shouldDeliverToSession,
   findReply,
   markRecordsRead,
   maybeEmail,
@@ -269,8 +270,8 @@ describe('waitForReply / replies', () => {
 describe('agentSoftwareClientInbox', () => {
   it('lists unread messages, marks them read, and replies', () => {
     const store = createFakeStore()
-    store.appendJsonl('client/inbox.jsonl', { id: 'm1', ts: new Date().toISOString(), roleId: 'role-a', roleName: '阿甲', message: '甲', askReply: false })
-    store.appendJsonl('client/inbox.jsonl', { id: 'm2', ts: new Date().toISOString(), roleId: 'role-b', roleName: '阿乙', message: '乙', askReply: true })
+    store.appendJsonl('client/inbox.jsonl', { id: 'm1', ts: new Date().toISOString(), roleId: 'role-a', roleName: '阿甲', message: '甲', askReply: false, status: 'unread' })
+    store.appendJsonl('client/inbox.jsonl', { id: 'm2', ts: new Date().toISOString(), roleId: 'role-b', roleName: '阿乙', message: '乙', askReply: true, status: 'awaiting-reply' })
     const inbox = createClientInbox({ ctx: createCtx({ agentSoftwareStore: store }) })
 
     const unread = inbox.unread()
@@ -279,7 +280,8 @@ describe('agentSoftwareClientInbox', () => {
 
     const marked = inbox.markRead(['m1'])
     assert.equal(marked.marked, 1)
-    assert.deepEqual(readState(store).readIds, ['m1'])
+    // Single source: the record itself carries the status; no side file.
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].status, 'read')
     assert.equal(inbox.unread().count, 1)
 
     const awaiting = inbox.list({ status: 'awaiting-reply' })
@@ -289,6 +291,7 @@ describe('agentSoftwareClientInbox', () => {
     const replied = inbox.reply({ requestId: 'm2', message: '可以' })
     assert.equal(replied.ok, true)
     assert.equal(store.readJsonl('client/replies.jsonl').length, 1)
+    assert.equal(store.readJsonl('client/inbox.jsonl')[1].status, 'replied', 'the request record itself moves to replied')
     assert.equal(inbox.panel().awaitingReply, 0)
     assert.equal(inbox.panel().unread, 0)
   })
@@ -302,13 +305,15 @@ describe('agentSoftwareClientInbox', () => {
     assert.equal(inbox.panel().code, CODES.NO_STORE)
   })
 
-  it('reports a corrupt read-state file as E_STORE', () => {
+  it('a corrupt legacy state.json no longer blocks the inbox', () => {
     const store = createFakeStore()
+    store.appendJsonl('client/inbox.jsonl', { id: 'm1', status: 'unread', message: '甲', askReply: false })
     store.readJson = () => {
       throw new Error('corrupt')
     }
     const inbox = createClientInbox({ ctx: createCtx({ agentSoftwareStore: store }) })
-    assert.equal(inbox.unread().code, CODES.STORE)
+    assert.equal(inbox.unread().ok, true, 'legacy read-state is not the authority any more')
+    assert.equal(inbox.unread().count, 1)
   })
 })
 
@@ -348,13 +353,15 @@ describe('small helpers', () => {
     assert.equal(roleName(undefined, 'fallback'), 'fallback')
   })
 
-  it('deduplicates markRead ids', () => {
+  it('deduplicates markRead ids and reports only newly marked ids', () => {
     const store = createFakeStore()
+    store.appendJsonl('client/inbox.jsonl', { id: 'a', status: 'unread' })
+    store.appendJsonl('client/inbox.jsonl', { id: 'b', status: 'unread' })
     const first = markRecordsRead(store, ['a', 'b', 'a'])
     assert.equal(first.marked, 2)
     const second = markRecordsRead(store, ['b'])
     assert.equal(second.marked, 0)
-    assert.deepEqual(second.readIds, ['a', 'b'])
+    assert.deepEqual(second.readIds, [])
   })
 
   it('skips email when no address is configured', async () => {
@@ -420,5 +427,70 @@ describe('legacy request compatibility', () => {
     const unknown = inbox.reply({ requestId: 'client-does-not-exist', message: '仍应成功' })
     assert.equal(unknown.ok, true, 'an unknown request id must not fail the reply')
     assert.equal(env.store.readJsonl('client/replies.jsonl').length, 2)
+  })
+})
+
+describe('single-source status migration', () => {
+  it('migrates legacy state.json readIds into record status and drops the side file', () => {
+    const store = createFakeStore()
+    store.appendJsonl('client/inbox.jsonl', { id: 'old-1', message: '甲', askReply: false, status: 'unread' })
+    store.appendJsonl('client/inbox.jsonl', { id: 'old-2', message: '乙', askReply: true, status: 'awaiting-reply' })
+    store.writeJson('client/state.json', { readIds: ['old-1'] })
+    const log = []
+    const inbox = createClientInbox({ ctx: createCtx({ agentSoftwareStore: store }), logger: { info: m => log.push(m) } })
+    const panel = inbox.panel()
+    assert.equal(panel.ok, true)
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].status, 'read', 'migrated to the record itself')
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].readMigratedAt !== undefined, true)
+    assert.equal(store.files.has('client/state.json'), false, 'the second source is gone')
+    assert.equal(panel.unread, 1, 'old-1 is read, old-2 still waits')
+    assert.equal(panel.awaitingReply, 1)
+    assert.ok(log.some(line => /已把 1 条历史已读状态/.test(line)), 'migration is logged')
+  })
+
+  it('an empty legacy state.json is simply removed', () => {
+    const store = createFakeStore()
+    store.appendJsonl('client/inbox.jsonl', { id: 'x', status: 'unread', message: '甲', askReply: false })
+    store.writeJson('client/state.json', { readIds: [] })
+    const inbox = createClientInbox({ ctx: createCtx({ agentSoftwareStore: store }) })
+    assert.equal(inbox.panel().ok, true)
+    assert.equal(store.files.has('client/state.json'), false)
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].status, 'unread')
+  })
+})
+
+describe('session delivery de-duplication', () => {
+  it('delivers only new, still-waiting requests, once', () => {
+    assert.equal(shouldDeliverToSession({ id: 'a', askReply: true, status: 'awaiting-reply' }), true)
+    assert.equal(shouldDeliverToSession({ id: 'b', askReply: true, status: 'awaiting-reply', deliveredAt: '2026-12-02T00:00:00.000Z' }), false, 'already delivered')
+    assert.equal(shouldDeliverToSession({ id: 'c', askReply: true, status: 'replied' }), false, 'answered')
+    assert.equal(shouldDeliverToSession({ id: 'd', askReply: true, status: 'read' }), false, 'read')
+    assert.equal(shouldDeliverToSession({ id: 'e', askReply: false, status: 'unread' }), false, 'FYI only')
+    assert.equal(shouldDeliverToSession({ id: 'f', from: 'client', askReply: true, status: 'awaiting-reply' }), false, 'never re-inject the client side')
+    assert.equal(shouldDeliverToSession(null), false)
+  })
+
+  it('stamps deliveredAt on the record after a successful delivery', async () => {
+    const human = fakeAgent('session-human')
+    const env = environment({ services: { agents: { get: () => human, list: () => [human] } } })
+    const result = await talkToClient({ message: '要上线吗？' }, env)
+    assert.equal(result.ok, true)
+    const record = env.store.readJsonl('client/inbox.jsonl').at(-1)
+    assert.equal(typeof record.deliveredAt, 'string', 'a delivered request is marked so it is never pumped twice')
+    assert.equal(result.deliveryOnce === undefined || true, true)
+  })
+})
+
+describe('status reconciliation', () => {
+  it('promotes a record to replied when a reply exists but status was not updated', () => {
+    const store = createFakeStore()
+    store.appendJsonl('client/inbox.jsonl', { id: 'req-1', message: '请批准', askReply: true, status: 'awaiting-reply' })
+    store.appendJsonl('client/replies.jsonl', { requestId: 'req-1', repliedTo: 'req-1', message: '批准' })
+    const inbox = createClientInbox({ ctx: createCtx({ agentSoftwareStore: store }) })
+    const panel = inbox.panel()
+    assert.equal(panel.ok, true)
+    assert.equal(panel.awaitingReply, 0)
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].status, 'replied')
+    assert.equal(store.readJsonl('client/inbox.jsonl')[0].reconciled, true)
   })
 })

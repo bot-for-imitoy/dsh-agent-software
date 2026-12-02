@@ -38,6 +38,9 @@ export function createFakeStore(root = '/tmp/agent-software-test') {
       const previous = files.get(rel) ?? ''
       files.set(rel, `${previous}${JSON.stringify(record)}\n`)
     },
+    writeJsonl(rel, records) {
+      files.set(rel, (Array.isArray(records) ? records : []).map(record => `${JSON.stringify(record)}\n`).join(''))
+    },
     readJsonl(rel, options = {}) {
       const text = files.get(rel) ?? ''
       const records = text.split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line))

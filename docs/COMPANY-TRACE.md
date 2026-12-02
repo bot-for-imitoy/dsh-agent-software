@@ -127,7 +127,15 @@ human ──(经 talk_to_client 反方向)◄── 产品经理 4 次  ✗ 无�
 ### A2. 客户通道空转（流程设计问题，**已修**）
 - 证据：`client/inbox.jsonl` 4 条（PM 的评审请求/知会）；`ls client/replies.jsonl` → 不存在；PM 的 `talk_to_client` 调用 4 次（`b876b824…` 会话）。
 - 影响：PM 按岗位职责"提交客户评审"，但人类主会话读不到该通道，实际决策全走 `assign_task`；评审闭环靠人写文件（`client/PROJECT-BOOKKEEPING.md`）。
-- **修复（2026-12-02）**：① `talk_to_client` 默认 `askReply: true`（可显式关），且不再阻塞（阻塞要 `waitReply`）；② `company_overview` 与面板显示"待人类回复 N 条"；③ `reply_to_role({repliedTo})` 同时写 `client/replies.jsonl`（`repliedTo` 指回请求）并把该请求标已读，形成闭环。
+- **修复（2026-12-02）**：① `talk_to_client` 默认 `askReply: true`（可显式关），且不再阻塞（阻塞要 `waitReply`）；② `company_overview` 与面板显示"待人类回复 N 条"；③ `reply_to_role({repliedTo})` 同时写 `client/replies.jsonl`（`repliedTo` 指回请求）并把该请求置 `status=replied`。
+- **已验证（真实链路，2026-12-02 11:20）**——不再只是单测：
+  - 第 5 条 inbox 记录（PM 调 `talk_to_client`，**未传 `askReply`**）：
+    `{"id":"client-23b20d46-9b25-421d-97a4-56fc81b64637","askReply":true,"status":"awaiting-reply","at":"2026-12-02T03:23:20.671Z","atVirtual":"2026-12-07T09:39:00"}`
+  - `company_overview` 当时原文：`客户通道：待人类回复 1 条 / 未读 5 条（用 reply_to_role(repliedTo=…) 回复）`
+  - `reply_to_role({roleId:'business_analyst', repliedTo:'client-23b2…'})` → `唤醒：否`；`client/replies.jsonl`：
+    `{"repliedTo":"client-23b2…","atVirtual":"2026-12-07T09:40:00","message":"批准，按草案执行"}`
+  - 闭环后：`company_overview` → `待人类回复 0 条`；PM `wakes` 末条仍是任务唤醒、`wakeCount` 未增、`state=idle`（**未被误唤醒**）。
+- **双源收敛（2026-12-02 12:22 对真实数据执行）**：`client/state.json` 的 `readIds` 迁到记录 `status` 后删除该文件；已有回执但 `status!=replied` 的记录被修正。迁移日志：`已把 1 条历史已读状态从 client/state.json 迁到记录 status；state.json 已移除（双源收敛）` + `1 条记录已有回执但 status 不是 replied，已修正`；迁移后 `panel={total:5, unread:4, awaitingReply:0, replied:1}`。
 
 ### A3. 46% 的归档任务是 `stale`（流程/收口纪律问题）
 - 证据：`archive/tasks-20261201223507031.json` → `counts={tasks:26, roles:3}`，状态分布 `{stale:12, done:14}`。
