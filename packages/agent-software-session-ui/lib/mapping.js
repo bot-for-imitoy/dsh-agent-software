@@ -153,6 +153,47 @@ export function titleSyncPlan({ roles, currentTitleOf }) {
 }
 
 /**
+ * Compute renames for EVERY employee-mapped session whose title is not the
+ * employee name — not only the recorded `role.sessionId`.
+ *
+ * `titleSyncPlan` covers the one session each role records in `state.json`.
+ * Repeated hires leave additional role sessions behind (each with a frozen
+ * `role:<id>` subagent label but not the recorded id) that keep their stale
+ * automatic title. This plan maps each candidate by the full `resolveMapping`
+ * rule set (recorded id, subagent label, session name) and renames the ones
+ * whose title still differs, so no employee session renders an old auto-title.
+ *
+ * A candidate with no employee mapping (e.g. a task/test session) is skipped;
+ * one already named after its employee is idempotent-skipped.
+ *
+ * @param {object} input plan input
+ * @param {readonly RoleRef[]} input.roles known roles
+ * @param {readonly { id: string, title?: string|null, label?: string|null }[]} input.sessions candidate sessions
+ * @returns {Array<{ sessionId: string, roleId: string, from: string|null, to: string }>} renames to apply
+ */
+export function broadTitleSyncPlan({ roles, sessions }) {
+  const plan = []
+  for (const session of sessions ?? []) {
+    if (session === null || typeof session !== 'object') continue
+    const id = typeof session.id === 'string' ? session.id : ''
+    if (id === '') continue
+    const label = typeof session.label === 'string' && session.label !== '' ? session.label : null
+    // `roleLabelOf` strips the `role:` prefix; restore it so `resolveMapping`'s
+    // subagent-label rule sees a well-formed descriptor label.
+    const raw = label === null ? null : (label.startsWith('role:') ? label : `role:${label}`)
+    const events = raw === null ? [] : [{ type: 'subagent/descriptor', data: { label: raw } }]
+    const mapping = resolveMapping({ sessionId: id, sessionTitle: session.title ?? null, events, roles })
+    if (mapping === null) continue
+    const to = mapping.employee !== '' ? mapping.employee : mapping.roleId
+    if (to === '') continue
+    const from = typeof session.title === 'string' ? session.title.trim() : ''
+    if (from.toLowerCase() === to.toLowerCase()) continue
+    plan.push({ sessionId: id, roleId: mapping.roleId, from: session.title ?? null, to })
+  }
+  return plan
+}
+
+/**
  * Fold the roles service shape (`agentSoftwareRoles.list()`) into `RoleRef`s.
  *
  * Unknown fields are ignored so an older roles plugin still maps; a role

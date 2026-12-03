@@ -122,3 +122,47 @@ test('remote descriptors cover the three Host methods with matching wire names',
     }[row.method])
   }
 })
+
+test('stripSubagentOrigin removes only the navigation marker, keeps titles', async () => {
+  const { __test } = await loadClient()
+  const snapshot = {
+    byId: {
+      'sess-emp': { id: 'sess-emp', origin: 'subagent', displayTitle: 'CEO', parentId: 'sess-parent' },
+      'sess-human': { id: 'sess-human', displayTitle: '验证招聘申请批准降级链路' },
+      'sess-null': null,
+    },
+  }
+  const next = __test.stripSubagentOrigin(snapshot)
+  assert.equal(next.byId['sess-emp'].origin, undefined, 'origin marker must be gone')
+  assert.equal(next.byId['sess-emp'].displayTitle, 'CEO', 'the employee name must survive')
+  assert.equal(next.byId['sess-emp'].parentId, 'sess-parent', 'parent linkage must survive (open semantics)')
+  assert.equal(next.byId['sess-human'].displayTitle, '验证招聘申请批准降级链路')
+  assert.equal(next.byId['sess-null'], null)
+  // Idempotent: a second pass returns the identical snapshot (no loop).
+  assert.equal(__test.stripSubagentOrigin(next), next)
+  // Untouched snapshots keep identity (no needless re-render).
+  const clean = { byId: { a: { id: 'a' } } }
+  assert.equal(__test.stripSubagentOrigin(clean), clean)
+})
+
+test('showSubagentRows sweeps once per store push and unsubscribes cleanly', async () => {
+  const { __test } = await loadClient()
+  let state = { byId: { 's1': { id: 's1', origin: 'subagent', displayTitle: 'CFO' } } }
+  const listeners = new Set()
+  let sets = 0
+  const store = {
+    getSnapshot: () => state,
+    set: next => { sets += 1; state = next; for (const fn of listeners) fn() },
+    subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn) },
+  }
+  const unsubscribe = __test.showSubagentRows(store)
+  assert.equal(state.byId.s1.origin, undefined, 'initial sweep strips the marker')
+  assert.equal(sets, 1)
+  // A server push re-introduces the marker -> stripped again.
+  state = { byId: { 's1': { id: 's1', origin: 'subagent', displayTitle: 'CFO' } } }
+  for (const fn of listeners) fn()
+  assert.equal(state.byId.s1.origin, undefined)
+  assert.equal(sets, 2)
+  unsubscribe()
+  assert.equal(listeners.size, 0)
+})

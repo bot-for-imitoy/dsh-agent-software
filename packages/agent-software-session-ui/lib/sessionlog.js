@@ -89,6 +89,45 @@ export function findLogFile(dshHome, sessionId, fsApi = {}) {
 }
 
 /**
+ * List every session id (directory name) under `<dshHome>/sessions`.
+ *
+ * DSH groups sessions by a workspace slug; this scans each group's session
+ * directories and returns their names (the session ids). Role-hire sessions use
+ * a bare `<uuid>` directory name while task/test sessions use `session-<uuid>`;
+ * callers can filter on that convention.
+ *
+ * @param {string} dshHome DSH home directory
+ * @param {{ readdir?: Function, stat?: Function }} [fsApi] filesystem seams for tests
+ * @returns {string[]} session ids
+ */
+export function listSessionIds(dshHome, fsApi = {}) {
+  const readdir = fsApi.readdir ?? readdirSync
+  if (typeof dshHome !== 'string' || dshHome === '') return []
+  const sessionsRoot = path.join(dshHome, 'sessions')
+  let groups
+  try {
+    groups = readdir(sessionsRoot, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const ids = []
+  for (const group of groups) {
+    if (!group.isDirectory?.()) continue
+    let entries
+    try {
+      entries = readdir(path.join(sessionsRoot, group.name), { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory?.()) continue
+      ids.push(entry.name)
+    }
+  }
+  return ids
+}
+
+/**
  * Create a session-log reader with an identity-keyed cache.
  *
  * @param {object} [options] reader options
@@ -105,6 +144,14 @@ export function createLogReader(options = {}) {
   const cache = new Map()
 
   return {
+    /**
+     * List every session id discoverable under the DSH home.
+     *
+     * @returns {string[]} session ids
+     */
+    listIds() {
+      return listSessionIds(dshHome(), fsApi)
+    },
     /**
      * Read one session's log events.
      *

@@ -27,7 +27,7 @@ import { readdirSync } from 'node:fs'
 import { loadShipped } from './lib/shipped.js'
 import { Config, readConfig } from './lib/config.js'
 import { SERVICE_KEY, markRemoteMethods } from './lib/remote.js'
-import { normalizeRoles, resolveMapping, titleSyncPlan } from './lib/mapping.js'
+import { normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan, broadTitleSyncPlan } from './lib/mapping.js'
 import {
   countsOf, mergeEntries, pageEvents, sessionEventsToEntries, storeRecordsToEntries,
 } from './lib/activity.js'
@@ -207,10 +207,18 @@ export class AgentSoftwareSessionUi extends Service {
   async 'mapping.syncTitles'() {
     const settings = this.settings()
     const { roles } = this.roles()
+    // Recorded role sessions first (the authoritative `role.sessionId`).
     const plan = titleSyncPlan({
       roles,
       currentTitleOf: sessionId => AgentSoftwareSessionUi.titleOf(this.sessionEvents(sessionId).events),
     })
+    // Plus every other employee role-hire session: repeated hires leave extra
+    // role sessions behind (each with a frozen `role:<id>` label but not the
+    // recorded id) that keep their stale automatic title. Only bare `<uuid>`
+    // role sessions are touched; `session-*` task/test sessions keep theirs.
+    const seen = new Set(plan.map(item => item.sessionId))
+    const candidates = this.roleSessionCandidates().filter(item => !seen.has(item.id))
+    plan.push(...broadTitleSyncPlan({ roles, sessions: candidates }))
     if (!settings.titleSync) {
       return { ok: true, enabled: false, renames: plan.map(item => ({ ...item, status: 'disabled' })) }
     }
@@ -219,6 +227,34 @@ export class AgentSoftwareSessionUi extends Service {
       renames.push({ ...item, status: await this.renameOne(item.sessionId, item.to) })
     }
     return { ok: true, enabled: true, renames }
+  }
+
+  /**
+   * Employee role-session candidates for broad naming: every bare-`<uuid>`
+   * session (the role-hire convention) with its folded title and `role:` label.
+   * `session-<uuid>` task/test sessions are excluded so they keep their titles.
+   *
+   * @returns {{ id: string, title: string|null, label: string|null }[]} candidates
+   */
+  roleSessionCandidates() {
+    const out = []
+    let ids = []
+    try {
+      ids = typeof this.logReader.listIds === 'function' ? this.logReader.listIds() : []
+    } catch {
+      return out
+    }
+    for (const id of ids) {
+      if (typeof id !== 'string' || id === '') continue
+      if (id.startsWith('session-')) continue
+      const read = this.sessionEvents(id)
+      out.push({
+        id,
+        title: AgentSoftwareSessionUi.titleOf(read.events),
+        label: roleLabelOf(read.events),
+      })
+    }
+    return out
   }
 
   /**

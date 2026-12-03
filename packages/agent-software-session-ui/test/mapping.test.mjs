@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { employeeNameOf, normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan } from '../lib/mapping.js'
+import { employeeNameOf, normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan, broadTitleSyncPlan } from '../lib/mapping.js'
 
 const ROLES = [
   { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo' },
@@ -141,4 +141,33 @@ test('resolveMapping matches the employee name of a hyphenated role id', () => {
   assert.equal(mapping.roleId, 'business-analyst')
   assert.equal(mapping.employee, 'business_analyst')
   assert.equal(mapping.mappedBy, 'session-name')
+})
+
+test('broadTitleSyncPlan renames stale-titled employee sessions by subagent label', () => {
+  const roles = [
+    { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-recorded' },
+    { id: 'qa_engineer', name: '测试', sessionId: 'sess-qa' },
+  ]
+  const plan = broadTitleSyncPlan({
+    roles,
+    sessions: [
+      // Orphaned role session (frozen role: label, not the recorded id) with a stale auto-title.
+      { id: 'sess-orphan-ceo', title: '你是「Lin Zong」，岗位：首席', label: 'CEO' },
+      // Already named -> idempotent skip.
+      { id: 'sess-qa', title: 'qa_engineer', label: 'qa_engineer' },
+      // Task/test session with no employee mapping -> skipped.
+      { id: 'session-task', title: '验证招聘申请批准降级链路', label: null },
+    ],
+  })
+  assert.equal(plan.length, 1)
+  assert.deepEqual(plan[0], { sessionId: 'sess-orphan-ceo', roleId: 'CEO', from: '你是「Lin Zong」，岗位：首席', to: 'CEO' })
+})
+
+test('broadTitleSyncPlan accepts a raw role: label and a stripped one alike', () => {
+  const roles = [{ id: 'HR', name: 'Wang Renshi', sessionId: null }]
+  const stripped = broadTitleSyncPlan({ roles, sessions: [{ id: 'a', title: '你是「Wang Renshi」，岗位：人', label: 'HR' }] })
+  const raw = broadTitleSyncPlan({ roles, sessions: [{ id: 'a', title: '你是「Wang Renshi」，岗位：人', label: 'role:HR' }] })
+  assert.equal(stripped.length, 1)
+  assert.deepEqual(stripped[0], raw[0])
+  assert.equal(stripped[0].to, 'HR')
 })

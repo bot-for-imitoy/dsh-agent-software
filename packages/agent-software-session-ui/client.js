@@ -330,7 +330,17 @@ window.__ModuleLoader__.load({
           }
         }
         try {
-          return await fn.apply(namespace, args)
+          const out = await fn.apply(namespace, args)
+          // The Typert remote wraps each host method's return in an
+          // `{ ok: true, value: <hostResult> }` envelope. The host methods
+          // already return their own `{ ok, ...fields }` object, so unwrap the
+          // envelope here — every caller then reads the real result shape
+          // (`result.mapping`, `result.events`, …). Host methods never return a
+          // `value` field, so this is unambiguous.
+          if (out && typeof out === 'object' && out.ok === true && out.value && typeof out.value === 'object') {
+            return out.value
+          }
+          return out
         } catch (error) {
           return { ok: false, error: { code: 'E_REMOTE', message: String((error && error.message) || error) } }
         }
@@ -389,6 +399,67 @@ window.__ModuleLoader__.load({
       return String(template ?? '').replace(/\{(\w+)\}/g, (match, key) => (
         Object.prototype.hasOwnProperty.call(values || {}, key) ? String(values[key]) : match
       ))
+    }
+
+    /**
+     * Neutralize the sidebar's subagent-row hiding at the row store.
+     *
+     * The sidebar predicate (`dsh-client-ui-workspace` tree filter) drops every
+     * row with `origin === 'subagent'`, which hides the virtual company's
+     * employee sessions entirely. The row field is documented as "coarse
+     * durable origin for navigation filtering; not a continuation capability",
+     * so removing it from the list snapshot affects only visibility — opening
+     * the session (including subagent addressing) is untouched. Rows keep
+     * their `displayTitle`, which for employees is the pinned employee name.
+     *
+     * @param {object} snapshot list snapshot
+     * @returns {object} snapshot with `origin` stripped from rows (identity when unchanged)
+     */
+    function stripSubagentOrigin(snapshot) {
+      if (snapshot === null || typeof snapshot !== 'object' || snapshot.byId === null || typeof snapshot.byId !== 'object') {
+        return snapshot
+      }
+      let changed = false
+      const byId = {}
+      for (const [id, row] of Object.entries(snapshot.byId)) {
+        if (row !== null && typeof row === 'object' && row.origin === 'subagent') {
+          const rest = { ...row }
+          delete rest.origin
+          byId[id] = rest
+          changed = true
+        } else {
+          byId[id] = row
+        }
+      }
+      return changed ? { ...snapshot, byId } : snapshot
+    }
+
+    /**
+     * Keep the row store free of the navigation-filter marker.
+     *
+     * @param {object} store list snapshot store (`sessions.list`)
+     * @returns {() => void} unsubscribe
+     */
+    function showSubagentRows(store) {
+      if (store === null || typeof store !== 'object' || typeof store.getSnapshot !== 'function' || typeof store.set !== 'function') {
+        return () => {}
+      }
+      let applying = false
+      const sweep = () => {
+        if (applying) return
+        const current = store.getSnapshot()
+        const next = stripSubagentOrigin(current)
+        if (next === current) return
+        applying = true
+        try {
+          store.set(next)
+        } finally {
+          applying = false
+        }
+      }
+      sweep()
+      if (typeof store.subscribe !== 'function') return () => {}
+      return store.subscribe(sweep)
     }
 
     // ---------------------------------------------------------------------
@@ -680,6 +751,8 @@ window.__ModuleLoader__.load({
       timeLabel,
       format,
       taskStatusText,
+      stripSubagentOrigin,
+      showSubagentRows,
       DESCRIPTORS,
     }
 
@@ -713,6 +786,23 @@ window.__ModuleLoader__.load({
         const call = createCall(ctx, mountState)
         const subscribeLocale = callback => ctx.locale.subscribe(callback)
         const currentLocale = () => (ctx.locale.getSnapshot().active === 'zh' ? 'zh' : 'en')
+
+        // The sidebar list predicate hides `origin: 'subagent'` rows, and the
+        // virtual company's employee sessions ARE subagent sessions — so the
+        // employees never rendered as rows at all. Neutralize the marker at
+        // the row store (safe: `origin` is documented as navigation-filtering
+        // only, "not a continuation capability"). The `sessions` service may
+        // provision after this plugin runs, so attach through ctx.inject.
+        const attachRowFix = target => {
+          const service = target?.get?.('sessions') ?? target?.sessions
+          if (service === undefined || service === null || service.list === undefined) return () => {}
+          return target.effect(() => showSubagentRows(service.list), 'agent-software-session-ui: show subagent rows')
+        }
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['sessions'], child => attachRowFix(child))
+        } else {
+          ctx.effect(() => attachRowFix(ctx), 'agent-software-session-ui: show subagent rows (direct)')
+        }
 
         ctx.effect(() => ctx.slots.inject('conversation.view', () => ctx.slots.register({
           name: 'conversation.view',
