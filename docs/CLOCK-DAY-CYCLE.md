@@ -30,7 +30,8 @@ ctx.companyClock.now()
 
 ```js
 {
-  now, date, time, dayIndex, running, paused, tickMs, startHour, endHour, timezone,
+  now, date, time, dayIndex, running, paused, pauseReason, waitingForTasks, tickMs,
+  startHour, endHour, timezone,
   initializeAtShiftStart,
   nextShiftStart, nextShiftEnd,
   autoAdvance: {
@@ -44,8 +45,14 @@ ctx.companyClock.now()
     last: { from, to, dayIndex, at, reason, waitedMs, timedOut } | null,
   },
   nextAdvance: { at, date, dayIndex, reason } | null,
+  taskQueue: { pending, known, total, source, at } | null,   // 任务队列探针现读
+  autoSkip: { enabled, last: { from, to, reason: 'idle-skip', queue, occupancy, ... } | null },
+  autoPause: { enabled },
 }
 ```
+
+`pauseReason`：`null` | `'manual'` | `'waiting-for-tasks'`；`waitingForTasks` 是面板
+显示「等待任务」的直接依据。
 
 ## 3. 自动跳天状态机
 
@@ -79,11 +86,45 @@ ctx.companyClock.now()
 - **暂停/停止**：`pause()` / `stop()` 会取消等待；暂停期间 `tick()` 不推进，也不会补算暂停期间的真实时间。`resume()` 不会重新武装已取消的等待，下一次 `shift-end` 才会。
 - **手动覆盖**：`advanceToNextDay()` 立即跳到下一天 `startHour`（暂停中也生效）；`skipToNextShift()` 跳到下一个上班边界并取消等待。
 
+## 3A. 不再空转：空闲跳天与「等待任务」（2026-12-03）
+
+上游 Java 版的两条时钟行为，在这里由 clock 的**自动化**（探针由 roles 单向安装）复刻：
+
+```
+班内 tick：
+  全员空闲（占用探针：无 working/resting，且角色池非空）
+  && 任务队列为空（队列探针：pending=0；无探针=未知，绝不跳）
+    → 生成当日日终总结（emit shift-end → roles wrap，按 角色×日期 防重复）
+    → 跳过当天剩余时间 → 下一天 startHour（同 §3 的事件顺序，同一天只跳一次）
+
+每天上班（shift-start，任意来源：自然 tick / 自动跳天 / 手动跳班）：
+  任务队列没有待办任务 → 自动暂停：pauseReason='waiting-for-tasks'，
+  面板显示「等待任务（Waiting for tasks）」；时钟真的停走（tick 不推进）
+  新任务（assign/wake）或客户消息（reply_to_role）→ notifyWorkArrived 自动恢复
+  （手动 pause('manual') 不会被自动恢复）
+```
+
+要点：
+
+- **无宽限期（既定设计）**：不等待、不观察一段时间——先查任务队列，真空才跳。
+- **日终总结防重复**：空闲跳天先生成总结再跳；`advanceToNextDay()`、正常 18:00
+  `shift-end` 等任何路径对**同一日期**再次触发 wrap，都不会生成第二份总结
+  （roles 的 `dailyWrap` 按 角色×日期 记账，`alreadyWrapped: true` 直接返回）。
+- **公司创建不自动暂停**：创建走的是「clock 从当天 startHour 起跑」，不发
+  `shift-start` 事件；且 roles 在创建时给 CEO 幂等写入「客户沟通」开局任务，
+  队列非空 → 公司直接开始运行。
+- **任务队列** = 所有未退休角色 `tasks.json` 里的 open（`in_progress`/`queued`）
+  任务；`stale`/`done`/`failed` 不算。探针每次现读，不缓存。
+
 ## 4. 配置
+
+
 
 | 配置 | 默认 | 范围 | 说明 |
 | --- | --- | --- | --- |
 | `autoAdvanceDay` | `true` | boolean | 是否启用下班后自动跳天。 |
+| `autoSkipIdleDay` | `true` | boolean | 全员空闲且任务队列为空时，先生成当日日终总结再跳过当天剩余时间（无宽限期）。 |
+| `autoPauseWithoutWork` | `true` | boolean | 每天上班时任务队列没有待办任务就自动暂停（“等待任务”）；新任务/客户消息到达自动恢复。 |
 | `idlePollMs` | `5000` | 100–300000 | 等待全员空闲时的轮询间隔（毫秒）。 |
 | `maxWaitMs` | `1800000` | 1000–86400000 | 等待上限（毫秒）；超时警告后强制推进。 |
 | `startHour` | `8` | 0–23 | 上班时刻，也是跳天后的落点。 |
@@ -160,8 +201,11 @@ clock.timeline().map(e => e.event)
 
 ```sh
 node --test packages/agent-software-clock/test/day-cycle.test.mjs
+node --test packages/agent-software-clock/test/idle-automation.test.mjs
 node --test packages/agent-software-roles/test/roles.test.mjs
+node --test packages/agent-software-roles/test/idle-automation.test.mjs
+node --test packages/panel/test/clock-status.test.mjs
 node --test test/integration/activation.test.mjs
 ```
 
-单测覆盖：`now()` 字段、全 idle 跳天、working 等待、超时、暂停不推进、手动覆盖、重复触发幂等、事件顺序、重启持久化、探针抛错；集成测试覆盖真实 clock + roles 的跳天与 `shift-start` 恢复。
+单测覆盖：`now()` 字段、全 idle 跳天、working 等待、超时、暂停不推进、手动覆盖、重复触发幂等、事件顺序、重启持久化、探针抛错；集成测试覆盖真实 clock + roles 的跳天与 `shift-start` 恢复。`idle-automation` 覆盖四个场景（空闲→跳天总结、上班无任务→等待任务、新工作→自动恢复、创建→运行）与日终总结防重复；面板渲染测试覆盖 等待任务/已暂停/运行中/已停止 四态。
