@@ -1564,6 +1564,72 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Resolve the company-clock status the user must see at a glance.
+     *
+     * A paused clock must never look like a broken one: the automation pause
+     * renders as the explicit "waiting for tasks" state (the company is fine,
+     * it just has no work), a manual pause says so, and a running clock says
+     * "running".
+     *
+     * @param {object} value `companyClock.panel()` snapshot
+     * @returns {{ key: 'waiting' | 'paused' | 'stopped' | 'running', tone: string, label: string, hint: string }} status
+     */
+    function clockStatusOf(value) {
+      const lang = value && value.lang === 'en' ? 'en' : 'zh'
+      const waiting = value?.waitingForTasks === true
+        || (value?.paused === true && value?.pauseReason === 'waiting-for-tasks')
+      const running = value?.running === true
+      const paused = value?.paused === true
+      if (waiting) {
+        return {
+          key: 'waiting',
+          tone: 'warn',
+          label: lang === 'en' ? 'Waiting for tasks' : '等待任务',
+          hint: lang === 'en'
+            ? 'The day started with no upcoming task, so the company is paused until new work arrives.'
+            : '新的一天没有待办任务，公司暂停中；新任务或客户消息到达后自动恢复。',
+        }
+      }
+      if (paused) {
+        return {
+          key: 'paused',
+          tone: 'warn',
+          label: lang === 'en' ? 'Paused' : '已暂停',
+          hint: lang === 'en' ? 'The clock is frozen.' : '时钟已冻结。',
+        }
+      }
+      if (!running) {
+        return {
+          key: 'stopped',
+          tone: 'fail',
+          label: lang === 'en' ? 'Stopped' : '已停止',
+          hint: lang === 'en' ? 'The clock is not ticking.' : '时钟未在走时。',
+        }
+      }
+      return {
+        key: 'running',
+        tone: 'ok',
+        label: lang === 'en' ? 'Running' : '运行中',
+        hint: lang === 'en' ? 'The simulated clock advances with real time.' : '模拟时间按真实时间 1:1 前进。',
+      }
+    }
+
+    /**
+     * Clock status pill + one-line explanation (used by the clock card and the
+     * overview banner; exported for render tests).
+     *
+     * @param {{ value: object, lang: string }} props clock snapshot + language
+     * @returns {object} element
+     */
+    function ClockStatus(props) {
+      const value = props.value || {}
+      const status = clockStatusOf({ ...value, lang: props.lang })
+      return h('div', { className: 'asp-inline', 'data-clock-status': status.key },
+        h(Pill, { tone: status.tone }, status.label),
+        h('span', { className: 'asp-hint' }, status.hint))
+    }
+
+    /**
      * Render one service's page-specific card.
      *
      * @param {{ row: object, t: object, lang: string, snapshot: object, call: Function, onAction: Function }} props card props
@@ -1585,6 +1651,7 @@ window.__ModuleLoader__.load({
       switch (row.entryId) {
         case 'agent-software-clock':
           return h(Card, { title, subtitle: value.timezone || 'host', actions: h(ServiceStatus, { row, t }) },
+            h(ClockStatus, { value, lang }),
             h('div', { className: 'asp-grid' },
               h(Stat, { label: lang === 'en' ? 'Simulated time' : '模拟时间', value: value.now && (value.now.time || value.now.iso) }),
               h(Stat, { label: lang === 'en' ? 'Phase' : '班次', value: (value.now && value.now.phase) || '—' }),
@@ -2316,7 +2383,9 @@ window.__ModuleLoader__.load({
       const counts = (snapshot && snapshot.counts) || {}
       const company = companyOf(snapshot)
       const latest = counts.latestActivityAt ? stampText(counts.latestActivityAt) : '—'
+      const clockValue = (serviceRow(snapshot, 'companyClock') || {}).value || {}
       return h(PageFrame, { title: t.overview, t, onHide: () => props.onHide('overview') },
+        h(ClockStatus, { value: clockValue, lang }),
         h('div', { className: 'asp-grid' },
           statCard(t, t.employees, counts.employees == null ? '—' : counts.employees,
             `${t.online}: ${counts.onlineEmployees == null ? '—' : counts.onlineEmployees}`),
@@ -3081,10 +3150,11 @@ window.__ModuleLoader__.load({
 
     /** Pure helpers exposed to Node tests; the browser ignores unknown exports. */
     const __test = {
-      pages: { OverviewPage, CompanyTasksCard, TaskStatus, EmployeeRoster, RolesPage },
+      pages: { OverviewPage, CompanyTasksCard, TaskStatus, EmployeeRoster, RolesPage, ClockStatus },
       fieldsOf, fieldKind, resolveNode, rootNode, enumOptions, initialDraft, draftFor, fromDraft,
       opFor, buildOps, buildPatch, validateRegexLines, isRegexField, leafPaths, pathKey, samePath,
       labelFor, TEXT, companyOf, stampText, stateTone, stateText, modeText, computerStatusText, activityTypeText, activitySummary, phaseText,
+      clockStatusOf,
       rowsForPage,
     }
 
