@@ -446,3 +446,31 @@ test('naming: missing rename machinery is reported, never thrown', async () => {
   assert.equal(result.renames[0].status, 'no-sessionTitle-service')
   await ctx.fiber.dispose()
 })
+
+test('naming: name-at-touch pins a session the moment it is live here (new hires included)', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  // A brand-new hire's session becomes live in this process (it was hired
+  // here), carrying a wrong auto title and the frozen role: label.
+  fakes.state.roles.push({ id: 'qa_engineer', name: '测试', sessionId: 'sess-qa-new', retired: false })
+  const liveSession = {
+    id: 'sess-qa-new',
+    snapshotEvents: () => [
+      { type: 'session', seq: 1, time: T, data: { origin: 'subagent' } },
+      { type: 'subagent/descriptor', seq: 2, time: T, data: { label: 'role:qa_engineer' } },
+      { type: 'session/title', seq: 3, time: T, data: { title: '你是「测试」，岗位：质量工程师', source: { kind: 'fallback' } } },
+    ],
+  }
+  await service.pinIfEmployee('sess-qa-new', liveSession)
+  assert.ok(fakes.sessionTitle.renames.some(call => call.sessionId === 'sess-qa-new' && call.title === 'qa_engineer'))
+  // Already-correct and non-employee sessions are left alone.
+  const before = fakes.sessionTitle.renames.length
+  await service.pinIfEmployee('sess-ceo', { id: 'sess-ceo', snapshotEvents: () => fakes.eventsOf('sess-ceo') })
+  await service.pinIfEmployee('sess-misc', { id: 'sess-misc', snapshotEvents: () => [] })
+  assert.equal(fakes.sessionTitle.renames.length, before, 'correct and non-employee sessions must not be renamed')
+  await ctx.fiber.dispose()
+})

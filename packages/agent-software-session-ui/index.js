@@ -230,6 +230,31 @@ export class AgentSoftwareSessionUi extends Service {
   }
 
   /**
+   * Pin one session's title right now when it belongs to an employee and its
+   * title is wrong (the name-at-touch path; the session is live here).
+   *
+   * @param {string} sessionId session id
+   * @param {object} session live session object
+   * @returns {Promise<void>} resolves after the attempt
+   */
+  async pinIfEmployee(sessionId, session) {
+    try {
+      const { roles } = this.roles()
+      const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
+      const title = AgentSoftwareSessionUi.titleOf(events)
+      const mapping = resolveMapping({ sessionId, sessionTitle: title, events, roles })
+      if (mapping === null) return
+      if (typeof title === 'string' && title.trim().toLowerCase() === mapping.roleId.toLowerCase()) return
+      const titles = this.ctx.get('sessionTitle')
+      if (typeof titles?.rename !== 'function') return
+      titles.rename(session, mapping.roleId)
+      this.ctx.logger?.info?.(`agent-software-session-ui: pinned session ${sessionId} to employee name ${mapping.roleId}`)
+    } catch (error) {
+      this.ctx.logger?.warn?.(`agent-software-session-ui: name-at-touch ${sessionId} failed: ${String(error?.message ?? error)}`)
+    }
+  }
+
+  /**
    * Rename one session to its employee name, tolerating every load state.
    *
    * Order (the first that works wins):
@@ -445,5 +470,23 @@ export function apply(ctx, config) {
       handle.unref?.()
       ctx.effect(() => () => clearInterval(handle), 'agent-software-session-ui: title sync backstop')
     }
+    // Name-at-touch: when a mapped employee session becomes live in THIS
+    // process (a hired role session in the hiring process, or a session the
+    // user opens), pin its title on the spot. This is the one rename path DSH
+    // permits for subagent-owned role sessions — the session object is live
+    // here — and it covers sessions created after install.
+    const checked = new WeakSet()
+    const off = ctx.on('session/event', (session, event) => {
+      try {
+        const sessionId = session?.id
+        if (typeof sessionId !== 'string' || checked.has(session)) return
+        if (event?.type !== 'user/message' && event?.type !== 'assistant/message' && event?.type !== 'session/title') return
+        checked.add(session)
+        void service.pinIfEmployee(sessionId, session)
+      } catch {
+        // Observation must never break the session.
+      }
+    })
+    if (typeof off === 'function') ctx.effect(() => off, 'agent-software-session-ui: name-at-touch')
   }
 }
