@@ -113,6 +113,9 @@ function services(overrides = {}) {
     roles: ROSTER.map(role => ({ ...role })),
     attached: new Set(['sess-ceo']), // agents live in this process
     failControllerOnce: false,
+    failResumeOnce: false,
+    controllerRefuses: false, // the real controller refuses origin=subagent
+    resumes: [],
   }
   /** Pin a title where its readers look (live map and/or the log file). */
   const applyTitle = (sessionId, title) => {
@@ -141,6 +144,7 @@ function services(overrides = {}) {
     calls: [],
     async rename(request) {
       this.calls.push({ ...request })
+      if (state.controllerRefuses) throw new Error('session/agent-busy')
       if (state.failControllerOnce) {
         state.failControllerOnce = false
         throw new Error('session/agent-busy')
@@ -174,7 +178,14 @@ function services(overrides = {}) {
     sessionController,
     agents: {
       get: id => (state.attached.has(id) ? { session: { id, snapshotEvents: () => eventsOf(id) } } : undefined),
-      resolveAgent: async id => ({ agent: { session: { id, snapshotEvents: () => eventsOf(id) } } }),
+      resume: async ({ resumeSessionId }) => {
+        state.resumes.push(resumeSessionId)
+        if (state.failResumeOnce) {
+          state.failResumeOnce = false
+          throw new Error('session/writer-held')
+        }
+        return { agent: { session: { id: resumeSessionId, snapshotEvents: () => eventsOf(resumeSessionId) } } }
+      },
     },
     sessions: {
       // `ctx.sessions` holds exactly the sessions live in this process.
@@ -405,8 +416,9 @@ test('naming: a live session is renamed directly; a cold one goes through sessio
 test('naming: a failed rename is reported and succeeds on the next pass', async () => {
   const ctx = new RealContext()
   const fakes = services()
-  fakes.state.attached = new Set() // everything cold → controller path
-  fakes.state.failControllerOnce = true
+  fakes.state.attached = new Set() // everything cold
+  fakes.state.controllerRefuses = true // reality: sessionController refuses origin=subagent
+  fakes.state.failResumeOnce = true // and the first resume attempt hits a write lease
   for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
   apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
   await settle()
@@ -472,5 +484,20 @@ test('naming: name-at-touch pins a session the moment it is live here (new hires
   await service.pinIfEmployee('sess-ceo', { id: 'sess-ceo', snapshotEvents: () => fakes.eventsOf('sess-ceo') })
   await service.pinIfEmployee('sess-misc', { id: 'sess-misc', snapshotEvents: () => [] })
   assert.equal(fakes.sessionTitle.renames.length, before, 'correct and non-employee sessions must not be renamed')
+  await ctx.fiber.dispose()
+})
+
+test('naming: cold subagent sessions are renamed via agents.resume when the controller refuses (reality path)', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  fakes.state.attached = new Set() // cold sessions, owned by nobody
+  fakes.state.controllerRefuses = true // the real sessionController refuses origin=subagent
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  // Both sessions were opened via agents.resume (the GUI's own open primitive)
+  // and their pinned titles landed.
+  assert.deepEqual(fakes.state.resumes.sort(), ['sess-ceo', 'sess-cfo'])
+  assert.deepEqual([...fakes.state.titles.values()].sort(), ['CEO', 'CFO'])
   await ctx.fiber.dispose()
 })

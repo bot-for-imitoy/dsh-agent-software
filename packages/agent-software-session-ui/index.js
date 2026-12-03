@@ -260,13 +260,16 @@ export class AgentSoftwareSessionUi extends Service {
    * Order (the first that works wins):
    *  1. the session is live in this process (including subagent-owned role
    *     sessions started here) → `sessionTitle.rename` pins it directly;
-   *  2. otherwise DSH's own rename operation, `sessionController.rename` —
-   *     the exact call the GUI's "rename session" action makes, which loads a
-   *     persisted session safely and pins a `user` title that the automatic
-   *     titler cannot overwrite;
-   *  3. `agents.resolveAgent` + `sessionTitle.rename` as a last resort.
+   *  2. DSH's own rename operation, `sessionController.rename` (the GUI's
+   *     rename path) — note it refuses sessions with `origin: subagent`
+   *     outright, so role sessions fall through to step 3;
+   *  3. `agents.resume({ resumeSessionId })` — the primitive the GUI itself
+   *     uses to open a persisted session — then pin the resumed session's
+   *     title. The resumed agent stays idle and resident, exactly like a
+   *     session the user opened in the GUI;
+   *  4. `agents.resolveAgent` as a last resort.
    *
-   * A session that cannot be reached yet (e.g. its log is locked by the
+   * A session that cannot be reached yet (e.g. its log is write-locked by the
    * process that is running it) reports `failed` and is retried by the next
    * sync pass — pins are durable `session/title` events once written.
    *
@@ -276,6 +279,7 @@ export class AgentSoftwareSessionUi extends Service {
    */
   async renameOne(sessionId, title) {
     const titles = this.ctx.get('sessionTitle')
+    const canRename = typeof titles?.rename === 'function'
     // 1) Live in this process: rename the session object directly. A live
     //    agent always owns a live session (including subagent-owned role
     //    sessions started here), which is exactly what `sessionTitle.rename`
@@ -283,7 +287,7 @@ export class AgentSoftwareSessionUi extends Service {
     try {
       const agents = this.ctx.get('agents')
       const live = agents?.get?.(sessionId)?.session ?? this.sessions()?.get?.(sessionId)
-      if (live !== undefined && live !== null && typeof titles?.rename === 'function') {
+      if (live !== undefined && live !== null && canRename) {
         titles.rename(live, title)
         return 'renamed'
       }
@@ -298,10 +302,23 @@ export class AgentSoftwareSessionUi extends Service {
         return 'renamed'
       }
     } catch (error) {
-      this.ctx.logger?.warn?.(`agent-software-session-ui: sessionController.rename ${sessionId} -> ${title} failed: ${String(error?.message ?? error)}`)
-      return 'failed'
+      this.ctx.logger?.debug?.(`agent-software-session-ui: sessionController.rename ${sessionId} refused (${String(error?.message ?? error)}); trying resume`)
     }
-    // 3) Last resort: resume the agent and pin through the title service.
+    // 3) Open the persisted session the way the GUI does, then pin its title.
+    try {
+      const agents = this.ctx.get('agents')
+      if (canRename && typeof agents?.resume === 'function') {
+        const handle = await agents.resume({ resumeSessionId: sessionId })
+        const session = handle?.agent?.session ?? handle?.session
+        if (session !== undefined && session !== null) {
+          titles.rename(session, title)
+          return 'renamed'
+        }
+      }
+    } catch (error) {
+      this.ctx.logger?.warn?.(`agent-software-session-ui: resume-rename ${sessionId} failed: ${String(error?.message ?? error)}`)
+    }
+    // 4) Last resort.
     try {
       const agents = this.ctx.get('agents')
       let session = agents?.get?.(sessionId)?.session
@@ -309,7 +326,7 @@ export class AgentSoftwareSessionUi extends Service {
         const found = await agents.resolveAgent(sessionId)
         session = found?.agent?.session
       }
-      if (typeof titles?.rename !== 'function') return 'no-sessionTitle-service'
+      if (!canRename) return 'no-sessionTitle-service'
       if (session === undefined) return 'not-live'
       titles.rename(session, title)
       return 'renamed'
