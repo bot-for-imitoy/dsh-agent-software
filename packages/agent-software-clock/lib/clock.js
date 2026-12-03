@@ -118,8 +118,15 @@ export function createClock(options) {
   if (restored !== undefined) {
     simMs = restored.simMs
     anchorDate = restored.anchorDate
+    if (restored.waiting === true) {
+      // The company went down waiting for tasks: it comes back waiting, not
+      // silently running empty. `start()` keeps this pause; work arrivals and
+      // the panel's resume button turn the clock again.
+      paused = true
+      pauseReason = 'waiting-for-tasks'
+    }
     try {
-      logger.info?.(`[agent-software-clock] 恢复虚拟时间 ${new Date(simMs).toISOString()}（第 ${dayIndexAt(simMs)} 天）`)
+      logger.info?.(`[agent-software-clock] 恢复虚拟时间 ${new Date(simMs).toISOString()}（第 ${dayIndexAt(simMs)} 天${restored.waiting === true ? '，等待任务' : ''}）`)
     } catch {}
   } else if (settings.initializeAtShiftStart) {
     simMs = dayShiftStart(now(), window)
@@ -192,7 +199,12 @@ export function createClock(options) {
     // a summary never has to print `?` again.
     const legacy = typeof state.phase !== 'string'
     if (legacy) logger.info?.(`[agent-software-clock] ${STATE_FILE} 没有 phase 字段：按当前时刻推导并回写（兼容旧文件）。`)
-    return { simMs: savedMs, anchorDate: savedAnchor, legacy }
+    // The "waiting for tasks" auto-pause survives restarts: an idle company
+    // must come back waiting (and clearly labelled), not silently run empty
+    // until the next day start. Manual pauses do not persist.
+    const savedPauseReason = typeof state.pauseReason === 'string' ? state.pauseReason : null
+    const waiting = state.paused === true && savedPauseReason === 'waiting-for-tasks'
+    return { simMs: savedMs, anchorDate: savedAnchor, legacy, waiting }
   }
 
   /**
@@ -215,6 +227,7 @@ export function createClock(options) {
         dayIndex: dayIndexAt(simMs),
         phase: phaseOf(simMs),
         paused: paused === true,
+        pauseReason,
         running: running === true,
         savedAt: new Date(real).toISOString(),
       })
@@ -912,10 +925,15 @@ export function createClock(options) {
     start() {
       if (running) return
       running = true
-      paused = false
-      pauseReason = null
+      // A restored "waiting for tasks" pause survives start(): the company
+      // comes back waiting (the panel says so); `notifyWorkArrived()` or the
+      // resume button turns the clock again.
+      if (pauseReason !== 'waiting-for-tasks') {
+        paused = false
+        pauseReason = null
+      }
       lastRealMs = now()
-      startInterval()
+      if (!paused) startInterval()
       // Starting changes `running`/`phase`, so the on-disk snapshot must follow
       // immediately: a summary read right after boot would otherwise show the
       // pre-start value (including the legacy-upgrade write).
@@ -1244,7 +1262,12 @@ export function createClock(options) {
      * @returns {void}
      */
     dispose() {
-      service.stop()
+      // Unlike `stop()`, unload keeps the pause state on disk: a company that
+      // was "waiting for tasks" must come back waiting, not running empty.
+      running = false
+      lastRealMs = undefined
+      cancelAutoAdvance()
+      stopInterval()
       persistState(true)
       timers.clear()
       handlers.clear()

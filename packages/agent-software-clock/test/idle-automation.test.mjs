@@ -279,3 +279,33 @@ test('the idle skip can be disabled without touching the day advance', () => {
   assert.equal(clock.now().date, '2026-01-05', 'autoSkipIdleDay: false keeps the day running')
   assert.equal(clock.panel().autoSkip.enabled, false)
 })
+
+test('scenario 2: the waiting-for-tasks pause survives a restart', () => {
+  const { clock, store, time, intervals } = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  clock.start()
+  clock.advanceToNextDay()
+  assert.equal(clock.now().waitingForTasks, true)
+  clock.dispose() // plugin unload / DSH shutdown
+
+  // A restarted company must come back *waiting* (clearly labelled), not
+  // silently running empty until the next day start.
+  const reborn = createClock({
+    settings: { ...SETTINGS },
+    store,
+    now: time.now,
+    setIntervalFn: intervals.setIntervalFn,
+    clearIntervalFn: intervals.clearIntervalFn,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  reborn.setOccupancyProbe(() => ({ busy: false, working: [], resting: [], total: 1 }))
+  reborn.setTaskQueueProbe(() => ({ pending: 0, total: 0 }))
+  reborn.start()
+  assert.equal(reborn.now().paused, true, 'the wait survives the restart')
+  assert.equal(reborn.now().waitingForTasks, true)
+  assert.equal(reborn.now().pauseReason, 'waiting-for-tasks')
+
+  // New work still auto-resumes after the restart.
+  const arrival = reborn.notifyWorkArrived({ source: 'task' })
+  assert.equal(arrival.resumed, true)
+  assert.equal(reborn.now().paused, false)
+})
