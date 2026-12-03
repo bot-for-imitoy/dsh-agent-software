@@ -1,0 +1,51 @@
+{
+  "name": "agent-software-session-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Employee activity page inside the DSH session interface: a conversation-view tab that renders one virtual-company employee's conversations (dialogue), thinking, and tool calls as filterable, labeled message bubbles, plus the employee\u2194DSH-session name mapping.",
+  "license": "MIT",
+  "author": "bot-for-imitoy",
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "agent-software",
+    "session-ui"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  }
+}

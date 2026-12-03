@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Employee activity in the session UI",
+    "description": "Adds an employee activity tab to the DSH session interface. Inside an employee session (named after the employee, e.g. CEO or business_analyst) it shows everything that employee did — conversations (dialogue), thinking, and tool calls — as colored message bubbles with an icon and a text label per type, show/hide toggles per category, and paged loading of long streams. Events are read from records that already exist (the DSH session log and the virtual-company store: tasks.json, inbox.jsonl, memory.jsonl, client channels); nothing new is written. It also pins employee session names to the employee name.",
+    "detail": "docs/DETAIL.md"
+  }
+}

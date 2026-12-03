@@ -1,0 +1,15 @@
+# Bundle patch for agent-software-session-ui.
+#
+# One Host plugin row. Its `config` matches lib/config.js (Config schema):
+#   pageSize     — events fetched per page by the activity tab (10–200).
+#   titleSync    — allow the plugin to pin employee session titles to the
+#                  employee name (role id) via the sessionTitle service.
+#   maxBodyChars — per-bubble body truncation; the full length is still shown
+#                  as a character count so nothing is silently lost.
+- insert:
+    - id: agent-software-session-ui
+      name: 'agent-software-session-ui'
+      config:
+        pageSize: 50
+        titleSync: true
+        maxBodyChars: 2000
