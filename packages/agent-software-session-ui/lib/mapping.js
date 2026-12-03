@@ -56,11 +56,30 @@ export function roleLabelOf(events) {
 
 /**
  * @typedef {object} RoleRef
- * @property {string} id role id (the employee name, e.g. `CEO`)
+ * @property {string} id role id (instance-level key, e.g. `business-analyst`)
  * @property {string} [name] display name (persona name, e.g. `Lin Zong`)
+ * @property {string} [templateId] canonical employee name (e.g. `business_analyst`)
  * @property {string|null} [sessionId] recorded session id from `state.json`
  * @property {boolean} [retired] whether the employee has left the company
  */
+
+/**
+ * The employee name a session title must carry.
+ *
+ * Role ids are instance-level and may be hyphenated (`business-analyst`), but
+ * the employee name — the value the session title must equal — is the
+ * canonical one the role template records (`templateId`, e.g.
+ * `business_analyst`). Falls back to the role id when the role carries no
+ * template id.
+ *
+ * @param {RoleRef} role role ref
+ * @returns {string} employee name (the pinned title)
+ */
+export function employeeNameOf(role) {
+  const template = role?.templateId
+  if (typeof template === 'string' && template.trim() !== '') return template.trim()
+  return typeof role?.id === 'string' ? role.id : ''
+}
 
 /**
  * Map one session to its employee.
@@ -70,14 +89,14 @@ export function roleLabelOf(events) {
  * @param {string|null} [input.sessionTitle] current session title (folded)
  * @param {readonly any[]} [input.events] session log events (for the subagent label)
  * @param {readonly RoleRef[]} input.roles known roles
- * @returns {{ roleId: string, name: string, mappedBy: string } | null} mapping or null when the session is not an employee session
+ * @returns {{ roleId: string, name: string, employee: string, mappedBy: string } | null} mapping or null when the session is not an employee session
  */
 export function resolveMapping({ sessionId, sessionTitle = null, events = [], roles }) {
   if (typeof sessionId !== 'string' || sessionId === '') return null
   for (const role of roles ?? []) {
     if (role === null || typeof role !== 'object') continue
     if (typeof role.sessionId === 'string' && role.sessionId === sessionId) {
-      return { roleId: role.id, name: role.name ?? role.id, mappedBy: 'recorded-session-id' }
+      return { roleId: role.id, name: role.name ?? role.id, employee: employeeNameOf(role), mappedBy: 'recorded-session-id' }
     }
   }
   const labeled = roleLabelOf(events)
@@ -85,7 +104,7 @@ export function resolveMapping({ sessionId, sessionTitle = null, events = [], ro
     for (const role of roles ?? []) {
       if (role === null || typeof role !== 'object') continue
       if (role.id.toLowerCase() === labeled.toLowerCase()) {
-        return { roleId: role.id, name: role.name ?? role.id, mappedBy: 'subagent-label' }
+        return { roleId: role.id, name: role.name ?? role.id, employee: employeeNameOf(role), mappedBy: 'subagent-label' }
       }
     }
   }
@@ -93,10 +112,10 @@ export function resolveMapping({ sessionId, sessionTitle = null, events = [], ro
   if (title === '') return null
   for (const role of roles ?? []) {
     if (role === null || typeof role !== 'object') continue
-    const candidates = [role.id, role.name]
+    const candidates = [role.id, role.name, employeeNameOf(role)]
     for (const candidate of candidates) {
       if (typeof candidate === 'string' && candidate !== '' && candidate.toLowerCase() === title) {
-        return { roleId: role.id, name: role.name ?? role.id, mappedBy: 'session-name' }
+        return { roleId: role.id, name: role.name ?? role.id, employee: employeeNameOf(role), mappedBy: 'session-name' }
       }
     }
   }
@@ -105,11 +124,13 @@ export function resolveMapping({ sessionId, sessionTitle = null, events = [], ro
 
 /**
  * Compute the rename plan that pins every employee session title to the
- * employee name (role id).
+ * employee name (canonical: the role's `templateId`, e.g. `business_analyst`
+ * even when the instance's role id is `business-analyst`).
  *
  * A role without a recorded session contributes nothing (nothing to rename);
- * a title that already equals the role id contributes nothing (idempotent).
- * Retired employees are included: their session keeps its employee name.
+ * a title that already equals the employee name contributes nothing
+ * (idempotent). Retired employees are included: their session keeps its
+ * employee name.
  *
  * @param {object} input plan input
  * @param {readonly RoleRef[]} input.roles known roles
@@ -121,10 +142,12 @@ export function titleSyncPlan({ roles, currentTitleOf }) {
   for (const role of roles ?? []) {
     if (role === null || typeof role !== 'object') continue
     if (typeof role.sessionId !== 'string' || role.sessionId === '') continue
+    const to = employeeNameOf(role)
+    if (to === '') continue
     const from = currentTitleOf(role.sessionId)
     const fromText = typeof from === 'string' ? from.trim() : ''
-    if (fromText.toLowerCase() === role.id.toLowerCase()) continue
-    plan.push({ sessionId: role.sessionId, roleId: role.id, from: from === undefined ? null : from, to: role.id })
+    if (fromText.toLowerCase() === to.toLowerCase()) continue
+    plan.push({ sessionId: role.sessionId, roleId: role.id, from: from === undefined ? null : from, to })
   }
   return plan
 }
@@ -147,6 +170,7 @@ export function normalizeRoles(roles) {
     out.push({
       id,
       name: typeof role.name === 'string' ? role.name : id,
+      templateId: typeof role.templateId === 'string' && role.templateId !== '' ? role.templateId : undefined,
       sessionId: typeof role.sessionId === 'string' && role.sessionId !== '' ? role.sessionId : null,
       retired: role.retired === true,
     })

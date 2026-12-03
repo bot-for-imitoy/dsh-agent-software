@@ -112,6 +112,7 @@ export class AgentSoftwareSessionUi extends Service {
         roles.push({
           id: name.name,
           name: typeof profile?.name === 'string' ? profile.name : name.name,
+          templateId: typeof profile?.templateId === 'string' && profile.templateId !== '' ? profile.templateId : undefined,
           sessionId: typeof state?.sessionId === 'string' ? state.sessionId : null,
           retired: state?.retired === true,
         })
@@ -253,11 +254,12 @@ export class AgentSoftwareSessionUi extends Service {
       const title = AgentSoftwareSessionUi.titleOf(events)
       const mapping = resolveMapping({ sessionId, sessionTitle: title, events, roles })
       if (mapping === null) return false
-      if (typeof title === 'string' && title.trim().toLowerCase() === mapping.roleId.toLowerCase()) return true
+      const employee = mapping.employee !== '' ? mapping.employee : mapping.roleId
+      if (typeof title === 'string' && title.trim().toLowerCase() === employee.toLowerCase()) return true
       const titles = this.ctx.get('sessionTitle')
       if (typeof titles?.rename !== 'function') return false
-      titles.rename(session, mapping.roleId)
-      this.ctx.logger?.info?.(`agent-software-session-ui: pinned session ${sessionId} to employee name ${mapping.roleId}`)
+      titles.rename(session, employee)
+      this.ctx.logger?.info?.(`agent-software-session-ui: pinned session ${sessionId} to employee name ${employee}`)
       return true
     } catch (error) {
       this.ctx.logger?.warn?.(`agent-software-session-ui: name-at-touch ${sessionId} failed: ${String(error?.message ?? error)}`)

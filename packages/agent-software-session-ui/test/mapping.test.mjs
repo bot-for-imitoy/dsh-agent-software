@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan } from '../lib/mapping.js'
+import { employeeNameOf, normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan } from '../lib/mapping.js'
 
 const ROLES = [
   { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo' },
@@ -13,12 +13,12 @@ const ROLES = [
 
 test('resolveMapping prefers the recorded session id', () => {
   const mapping = resolveMapping({ sessionId: 'sess-cfo', sessionTitle: '完全无关的标题', roles: ROLES })
-  assert.deepEqual(mapping, { roleId: 'CFO', name: 'Qian Cai', mappedBy: 'recorded-session-id' })
+  assert.deepEqual(mapping, { roleId: 'CFO', name: 'Qian Cai', employee: 'CFO', mappedBy: 'recorded-session-id' })
 })
 
 test('resolveMapping falls back to the session name (role id)', () => {
   const mapping = resolveMapping({ sessionId: 'sess-x', sessionTitle: 'CEO', roles: ROLES })
-  assert.deepEqual(mapping, { roleId: 'CEO', name: 'Lin Zong', mappedBy: 'session-name' })
+  assert.deepEqual(mapping, { roleId: 'CEO', name: 'Lin Zong', employee: 'CEO', mappedBy: 'session-name' })
 })
 
 test('resolveMapping matches the role display name too, case-insensitively', () => {
@@ -59,8 +59,8 @@ test('normalizeRoles keeps ids and sessions, drops id-less rows', () => {
     null,
   ])
   assert.deepEqual(normalized, [
-    { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo', retired: true },
-    { id: 'HR', name: 'HR', sessionId: 'sess-hr', retired: false },
+    { id: 'CEO', name: 'Lin Zong', templateId: undefined, sessionId: 'sess-ceo', retired: true },
+    { id: 'HR', name: 'HR', templateId: undefined, sessionId: 'sess-hr', retired: false },
   ])
 })
 
@@ -84,7 +84,7 @@ test('resolveMapping matches by subagent label when the title is wrong', () => {
     events,
     roles: ROLES,
   })
-  assert.deepEqual(mapping, { roleId: 'CEO', name: 'Lin Zong', mappedBy: 'subagent-label' })
+  assert.deepEqual(mapping, { roleId: 'CEO', name: 'Lin Zong', employee: 'CEO', mappedBy: 'subagent-label' })
 })
 
 test('resolveMapping prefers the recorded id over the subagent label', () => {
@@ -112,4 +112,33 @@ test('titleSyncPlan re-pins a title that drifted after pinning', () => {
   ])
   const plan = titleSyncPlan({ roles: ROLES, currentTitleOf: id => titles.get(id) ?? null })
   assert.deepEqual(plan.map(item => item.to), ['CEO'])
+})
+
+test('employeeNameOf: the canonical employee name is the template id, not the instance role id', () => {
+  assert.equal(employeeNameOf({ id: 'business-analyst', templateId: 'business_analyst' }), 'business_analyst')
+  assert.equal(employeeNameOf({ id: 'CEO', templateId: 'CEO' }), 'CEO')
+  assert.equal(employeeNameOf({ id: 'solo' }), 'solo')
+})
+
+test('titleSyncPlan targets the employee name even when the role id is hyphenated', () => {
+  const roles = [
+    { id: 'business-analyst', name: '产品经理', templateId: 'business_analyst', sessionId: 'sess-ba' },
+    { id: 'qa-engineer', name: '测试', templateId: 'qa_engineer', sessionId: 'sess-qa' },
+    { id: 'CEO', name: 'Lin Zong', templateId: 'CEO', sessionId: 'sess-ceo' },
+  ]
+  const titles = new Map([
+    ['sess-ba', 'business-analyst'], // pinned to the instance role id — still wrong
+    ['sess-qa', 'qa_engineer'],      // already the employee name — settled
+    ['sess-ceo', 'CEO'],             // already the employee name — settled
+  ])
+  const plan = titleSyncPlan({ roles, currentTitleOf: id => titles.get(id) ?? null })
+  assert.deepEqual(plan, [{ sessionId: 'sess-ba', roleId: 'business-analyst', from: 'business-analyst', to: 'business_analyst' }])
+})
+
+test('resolveMapping matches the employee name of a hyphenated role id', () => {
+  const roles = [{ id: 'business-analyst', name: '产品经理', templateId: 'business_analyst', sessionId: null }]
+  const mapping = resolveMapping({ sessionId: 'sess-x', sessionTitle: 'business_analyst', roles })
+  assert.equal(mapping.roleId, 'business-analyst')
+  assert.equal(mapping.employee, 'business_analyst')
+  assert.equal(mapping.mappedBy, 'session-name')
 })
