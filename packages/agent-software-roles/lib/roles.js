@@ -661,7 +661,8 @@ export function createRolesService(options) {
     }
     const { title, body } = normalizeMessage(message)
     // New work is here: a `waiting-for-tasks` auto-pause must not sleep through
-    // it (customer replies arrive through the same wake path).
+    // it. `wake()` is the single task-arrival announcer (`assign()` wakes too),
+    // and customer replies arrive through the same path or `reply()` below.
     notifyWorkArrived(options.kind === 'reply' ? 'client' : 'task')
 
     const restriction = refreshRestriction(role)
@@ -1384,9 +1385,6 @@ export function createRolesService(options) {
     const next = Array.isArray(tasks) ? tasks : []
     next.push(record)
     store.writeJson(pathsOf(roleId).tasks, next)
-    // The task itself is the arrival: resume a `waiting-for-tasks` company even
-    // if the wake below fails (the queue is no longer empty).
-    notifyWorkArrived('task')
     try {
       await wake(roleId, { title, body: withCompletionHint(body === '' ? title : body, record.id) })
     } catch (error) {

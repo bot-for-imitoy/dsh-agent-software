@@ -350,7 +350,11 @@ test('roles installs an occupancy probe and notifies the clock after the day-end
   try {
     h.registerTool('talk')
     const role = await h.service.hire('architect', { name: 'Ada' })
-    assert.equal(h.clock.probes.length, 1, 'roles must register exactly one occupancy probe')
+    // Two one-way probes: occupancy ("is anybody busy?") and the task queue
+    // ("any upcoming work?") that drives the idle skip / waiting-for-tasks
+    // automation.
+    assert.equal(h.clock.probes.length, 2, 'roles must register exactly one occupancy and one task-queue probe')
+    assert.deepEqual(h.clock.taskQueue(), { pending: 0, total: 0, open: [] })
 
     let occupancy = h.clock.occupancy()
     assert.equal(occupancy.busy, false)

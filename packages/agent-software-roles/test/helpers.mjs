@@ -100,11 +100,14 @@ export function fakeClock() {
   const handlers = new Map()
   const probes = []
   const wrapNotifications = []
+  const workArrivals = []
   let occupancyProbe
+  let taskQueueProbe
   return {
     handlers,
     probes,
     wrapNotifications,
+    workArrivals,
     now: () => ({
       date: TODAY,
       time: '09:00',
@@ -145,6 +148,18 @@ export function fakeClock() {
       }
     },
     occupancy: () => occupancyProbe?.(),
+    setTaskQueueProbe(probe) {
+      taskQueueProbe = probe
+      probes.push(probe)
+      return () => {
+        if (taskQueueProbe === probe) taskQueueProbe = undefined
+      }
+    },
+    taskQueue: () => taskQueueProbe?.(),
+    notifyWorkArrived(payload) {
+      workArrivals.push(payload)
+      return { resumed: true, paused: false }
+    },
     notifyShiftEndProcessed(payload) {
       wrapNotifications.push(payload)
     },
