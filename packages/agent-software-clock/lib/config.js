@@ -41,6 +41,10 @@ export const Config = z.object({
     .description('首次启动（没有 clock.json）时把虚拟时间设为当天 startHour（默认 08:00），而不是宿主当前时刻；已有 clock.json 时始终恢复持久化时刻。'),
   autoAdvanceDay: z.boolean().default(true)
     .description('下班后等所有未退休角色都离开 working/resting 时，自动把虚拟时间推进到下一天 startHour（不是时间加速）。'),
+  autoSkipIdleDay: z.boolean().default(true)
+    .description('全员空闲且任务队列为空时，自动生成当日日终总结并跳过当天剩余时间，直接进入下一天（无宽限期：队列检查通过立即跳）。'),
+  autoPauseWithoutWork: z.boolean().default(true)
+    .description('每天上班（shift-start）时任务队列没有待办任务，就自动暂停公司（时钟停止，面板显示“等待任务”）；新任务或客户消息到达时自动恢复。'),
   idlePollMs: z.number().default(5_000)
     .description(`自动跳天等待期间检查角色状态的间隔（毫秒，${IDLE_POLL_MIN_MS}–${IDLE_POLL_MAX_MS}）。`),
   maxWaitMs: z.number().default(1_800_000)
@@ -64,7 +68,8 @@ function setting(value) {
  * @param {Record<string, unknown>} config raw plugin configuration
  * @returns {{
  *   tickMs: number, startHour: number, endHour: number, timezone: string, autoStart: boolean,
- *   initializeAtShiftStart: boolean, autoAdvanceDay: boolean, idlePollMs: number, maxWaitMs: number,
+ *   initializeAtShiftStart: boolean, autoAdvanceDay: boolean, autoSkipIdleDay: boolean,
+ *   autoPauseWithoutWork: boolean, idlePollMs: number, maxWaitMs: number,
  * }} normalized settings
  * @throws {AgentSoftwareError} `E_CONFIG` for every invalid value
  */
@@ -103,6 +108,8 @@ export function readConfig(config = {}) {
   const autoStart = setting(config.autoStart) !== false
   const initializeAtShiftStart = setting(config.initializeAtShiftStart) !== false
   const autoAdvanceDay = setting(config.autoAdvanceDay) !== false
+  const autoSkipIdleDay = setting(config.autoSkipIdleDay) !== false
+  const autoPauseWithoutWork = setting(config.autoPauseWithoutWork) !== false
 
   const idlePollMs = Number(setting(config.idlePollMs) ?? 5_000)
   if (!Number.isInteger(idlePollMs) || idlePollMs < IDLE_POLL_MIN_MS || idlePollMs > IDLE_POLL_MAX_MS) {
@@ -121,6 +128,16 @@ export function readConfig(config = {}) {
   }
 
   return {
-    tickMs, startHour, endHour, timezone, autoStart, initializeAtShiftStart, autoAdvanceDay, idlePollMs, maxWaitMs,
+    tickMs,
+    startHour,
+    endHour,
+    timezone,
+    autoStart,
+    initializeAtShiftStart,
+    autoAdvanceDay,
+    autoSkipIdleDay,
+    autoPauseWithoutWork,
+    idlePollMs,
+    maxWaitMs,
   }
 }

@@ -33,6 +33,14 @@
       "label": "自动跳到下一天",
       "description": "下班后等所有未退休角色都离开 working/resting 时，自动把虚拟时间推进到下一天上班时刻。"
     },
+    "autoSkipIdleDay": {
+      "label": "空闲自动跳过当天",
+      "description": "全员空闲且任务队列为空时，自动生成当日日终总结并跳过当天剩余时间，直接进入下一天；无宽限期，队列检查通过立即跳。"
+    },
+    "autoPauseWithoutWork": {
+      "label": "无任务自动等待",
+      "description": "每天上班时任务队列没有待办任务，就自动暂停公司（时钟停止，面板显示“等待任务”）；新任务或客户消息到达时自动恢复。"
+    },
     "idlePollMs": {
       "label": "空闲轮询间隔",
       "description": "自动跳天等待期间检查角色状态的间隔（毫秒）。"

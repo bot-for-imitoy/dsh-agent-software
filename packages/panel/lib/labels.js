@@ -93,6 +93,18 @@ export const LABELS = {
         "zhDescription": "下班后等所有未退休角色都离开 working/resting 时，自动把虚拟时间推进到下一天上班时刻。",
         "enDescription": "After the shift ends, wait until every non-retired role leaves working/resting and then move the virtual clock to the next day’s shift start."
       },
+      "autoSkipIdleDay": {
+        "zh": "空闲自动跳过当天",
+        "en": "Skip idle days",
+        "zhDescription": "全员空闲且任务队列为空时，自动生成当日日终总结并跳过当天剩余时间，直接进入下一天；无宽限期，队列检查通过立即跳。",
+        "enDescription": "When every role is idle and the task queue is empty, generate the day’s daily summary and skip the rest of the day, moving straight to the next one. No grace period: the queue is checked first and the skip fires immediately when it is truly empty."
+      },
+      "autoPauseWithoutWork": {
+        "zh": "无任务自动等待",
+        "en": "Wait for tasks",
+        "zhDescription": "每天上班时任务队列没有待办任务，就自动暂停公司（时钟停止，面板显示“等待任务”）；新任务或客户消息到达时自动恢复。",
+        "enDescription": "At the start of a day with no upcoming task in the queue, auto-pause the company (clock stopped, panel shows “waiting for tasks”); a new task or customer message auto-resumes it."
+      },
       "idlePollMs": {
         "zh": "空闲轮询间隔",
         "en": "Idle poll interval",

@@ -53,6 +53,8 @@ export function createClock(options) {
   const settings = {
     initializeAtShiftStart: true,
     autoAdvanceDay: true,
+    autoSkipIdleDay: true,
+    autoPauseWithoutWork: true,
     idlePollMs: 5_000,
     maxWaitMs: 1_800_000,
     ...options.settings,
@@ -67,6 +69,8 @@ export function createClock(options) {
 
   let running = false
   let paused = false
+  /** Why the clock is paused: `null`, `'manual'`, or `'waiting-for-tasks'`. */
+  let pauseReason = null
   /** @type {number} */
   let simMs
   /** @type {string} */
@@ -98,6 +102,14 @@ export function createClock(options) {
   let occupancyProbe
   /** @type {object | null} */
   let lastProbe = null
+  /** Task-queue probe ("any upcoming work?") installed by the roles plugin. */
+  /** @type {null | ((() => unknown) | undefined)} */
+  let taskQueueProbe
+  /** @type {object | null} */
+  let lastQueue = null
+  /** Last idle-skip performed by the automation, for the panel. */
+  /** @type {object | null} */
+  let idleSkipLast = null
 
   // Restore the virtual instant (and the day anchor) before anything reads it.
   // A first run opens at today's shift start (default 08:00) unless the profile
@@ -350,6 +362,65 @@ export function createClock(options) {
     return lastProbe
   }
 
+  // --- task queue probe ----------------------------------------------------
+
+  /**
+   * Register the callback the clock asks "is the task queue empty?".
+   *
+   * Same one-way discipline as the occupancy probe: the roles plugin installs
+   * it when binding, and the clock never looks up `agentSoftwareRoles`. The
+   * probe returns a number (`pending`), a boolean ("has work"), or
+   * `{ pending: number, total?: number }`. Automation that must not skip real
+   * work (the idle day skip) treats an absent or throwing probe as "unknown",
+   * never as "empty".
+   *
+   * @param {(() => unknown) | undefined} probe task queue probe
+   * @returns {() => void} restore the previous probe
+   */
+  function setTaskQueueProbe(probe) {
+    if (probe !== undefined && probe !== null && typeof probe !== 'function') {
+      throw new AgentSoftwareError('E_CLOCK', 'setTaskQueueProbe 需要函数（或 undefined 以清除）。')
+    }
+    const previous = taskQueueProbe
+    taskQueueProbe = probe ?? undefined
+    return () => {
+      if (taskQueueProbe === (probe ?? undefined)) taskQueueProbe = previous
+    }
+  }
+
+  /**
+   * Ask the probe how much work is queued. An absent or throwing probe reports
+   * `known: false`, which disables the "queue is truly empty" automations
+   * instead of guessing.
+   *
+   * @returns {{ pending: number | null, known: boolean, total: number | null, source: string, at: string, error?: string }} queue probe result
+   */
+  function readTaskQueue() {
+    const at = new Date(now()).toISOString()
+    if (typeof taskQueueProbe !== 'function') {
+      lastQueue = { pending: null, known: false, total: null, source: 'none', at }
+      return lastQueue
+    }
+    try {
+      const value = taskQueueProbe()
+      let pending = null
+      if (typeof value === 'number' && Number.isFinite(value)) pending = Math.max(0, Math.trunc(value))
+      else if (typeof value === 'boolean') pending = value ? 1 : 0
+      else if (Number.isInteger(value?.pending)) pending = Math.max(0, value.pending)
+      lastQueue = {
+        pending,
+        known: Number.isInteger(pending),
+        total: Number.isInteger(value?.total) ? value.total : null,
+        source: 'probe',
+        at,
+      }
+    } catch (error) {
+      lastQueue = { pending: null, known: false, total: null, source: 'error', error: messageOf(error), at }
+      logger.warn?.(`[agent-software-clock] 任务队列探针抛错，按“未知”处理（不跳天、不自动暂停）：${messageOf(error)}`, error)
+    }
+    return lastQueue
+  }
+
   // --- automatic day advance ----------------------------------------------
 
   /**
@@ -496,10 +567,13 @@ export function createClock(options) {
    * emitted, so it produces `day-advance → day-change → hour → shift-start`.
    *
    * @param {{ reason: string, timedOut?: boolean, waitedMs?: number, targetMs?: number,
-   *   fromDate?: string, fromDayIndex?: number }} input jump input
+   *   fromDate?: string, fromDayIndex?: number, skipShiftEnd?: boolean }} input jump input.
+   *   `skipShiftEnd` is for callers that already emitted `shift-end` themselves
+   *   (the idle skip generates the day's summary first), so the boundary is not
+   *   announced twice.
    * @returns {object} advance summary
    */
-  function jumpToNextDay({ reason, timedOut = false, waitedMs = 0, targetMs, fromDate, fromDayIndex }) {
+  function jumpToNextDay({ reason, timedOut = false, waitedMs = 0, targetMs, fromDate, fromDayIndex, skipShiftEnd = false }) {
     const beforeMs = simMs
     const currentDate = dateKey(beforeMs, settings.timezone)
     const beforeTime = timeKey(beforeMs, settings.timezone)
@@ -520,9 +594,9 @@ export function createClock(options) {
     const targetParts = zonedParts(landingMs, settings.timezone)
     const advanceFromDate = typeof fromDate === 'string' && fromDate !== '' ? fromDate : currentDate
 
-    if (beforeInShift) {
+    if (beforeInShift && skipShiftEnd !== true) {
       const endAt = nextShiftEnd(beforeMs, window)
-      emit('shift-end', { from: beforeTime, to: timeKey(endAt, settings.timezone), reason, manual: reason !== 'auto' })
+      emit('shift-end', { from: beforeTime, to: timeKey(endAt, settings.timezone), reason, manual: reason === 'manual' })
     }
 
     simMs = landingMs
@@ -544,6 +618,9 @@ export function createClock(options) {
     }
     emit('shift-start', { from: beforeTime, to: targetTime })
     fireDueTimers()
+    // A day just started: with no upcoming task the company auto-pauses in the
+    // explicit "waiting for tasks" state instead of running empty.
+    checkDayStartAutoPause()
     autoAdvance.last = { ...summary }
     persistState(true)
     return summary
@@ -588,6 +665,145 @@ export function createClock(options) {
     }
   }
 
+  // --- idle-skip / waiting-for-tasks automation -----------------------------
+
+  /**
+   * Freeze the company in the explicit "waiting for tasks" state.
+   *
+   * The panel reads `pauseReason` and shows a clear status instead of a dead
+   * clock that merely looks broken: the day started, the task queue has no
+   * upcoming work, and the company waits until something arrives.
+   *
+   * @returns {void}
+   */
+  function pauseForTasks() {
+    paused = true
+    pauseReason = 'waiting-for-tasks'
+    cancelAutoAdvance()
+    stopInterval()
+    lastRealMs = undefined
+    persistState(true)
+    logger.info?.('[agent-software-clock] 新的一天开始且任务队列没有待办任务：公司自动暂停，进入“等待任务”；新任务或客户消息到达后自动恢复。')
+  }
+
+  /**
+   * Day-start automation: with no upcoming task in the queue, auto-pause.
+   *
+   * Called at every `shift-start` (the start of a day). A company *creation*
+   * does not pass through here — the clock starts inside the first shift and
+   * emits no `shift-start` — and the roles plugin additionally seeds the CEO's
+   * customer-communication task at creation, so the queue is not empty and the
+   * company starts running.
+   *
+   * @returns {void}
+   */
+  function checkDayStartAutoPause() {
+    if (!settings.autoPauseWithoutWork) return
+    if (!running || paused) return
+    const queue = readTaskQueue()
+    if (!queue.known || queue.pending > 0) return
+    pauseForTasks()
+  }
+
+  /**
+   * Idle-skip automation: everybody idle + task queue empty → generate the
+   * day's summary and skip the rest of the day.
+   *
+   * There is deliberately **no grace period** (approved design decision): the
+   * task queue is checked first, and the skip fires on this very tick only
+   * when it is truly empty. An empty role pool is not "all idle" (nobody could
+   * pick up work), and without a task-queue probe emptiness cannot be proven,
+   * so neither case skips.
+   *
+   * @returns {void}
+   */
+  function checkIdleSkip() {
+    if (!settings.autoSkipIdleDay) return
+    if (!running || paused || autoAdvance.advancing || autoAdvance.wait !== null) return
+    if (!isInShift(simMs, window)) return
+    const date = dateKey(simMs, settings.timezone)
+    // One automatic skip per date (same idempotency as the automatic advance).
+    if (autoAdvance.completedDates.has(date)) return
+    const occupancy = readOccupancy()
+    if (occupancy.busy) return
+    if (occupancy.total === 0) return
+    const queue = readTaskQueue()
+    if (!queue.known || queue.pending > 0) return
+    performIdleSkip({ occupancy, queue })
+  }
+
+  /**
+   * Run the idle skip: summary first, then the calendar jump.
+   *
+   * The day's summary is generated **before** skipping: `shift-end` is the
+   * roles plugin's day-wrap trigger and is emitted while the simulated clock is
+   * still on the skipped date. The skip itself crosses the same boundary, so
+   * `jumpToNextDay` is told to skip its own `shift-end` — and roles' per-date
+   * wrap guard means even a second `shift-end` for the date cannot produce a
+   * second summary.
+   *
+   * @param {{ occupancy: object, queue: object }} input probe readings that triggered the skip
+   * @returns {boolean} whether the skip ran
+   */
+  function performIdleSkip({ occupancy, queue }) {
+    if (autoAdvance.advancing) return false
+    const beforeMs = simMs
+    const date = dateKey(beforeMs, settings.timezone)
+    autoAdvance.advancing = true
+    try {
+      emit('shift-end', {
+        from: timeKey(beforeMs, settings.timezone),
+        to: timeKey(nextShiftEnd(beforeMs, window), settings.timezone),
+        reason: 'idle-skip',
+        manual: false,
+      })
+      const summary = jumpToNextDay({
+        reason: 'idle-skip',
+        timedOut: false,
+        waitedMs: 0,
+        skipShiftEnd: true,
+      })
+      autoAdvance.completedDates.add(date)
+      idleSkipLast = {
+        ...summary,
+        occupancy: { busy: occupancy.busy, working: occupancy.working, resting: occupancy.resting, total: occupancy.total },
+        queue: { pending: queue.pending, total: queue.total },
+      }
+      logger.info?.(
+        `[agent-software-clock] 全员空闲且任务队列为空（pending=0）：已生成 ${date} 日终总结，跳过当天剩余时间 → ${summary.to}（第 ${summary.dayIndex} 天）。`,
+      )
+      return true
+    } catch (error) {
+      logger.error?.(`[agent-software-clock] 空闲跳天失败：${messageOf(error)}`, error)
+      return false
+    } finally {
+      autoAdvance.advancing = false
+    }
+  }
+
+  /**
+   * New work arrived (a task was assigned or a customer message came in).
+   *
+   * Auto-resumes only the automation pause (`waiting-for-tasks`); a manual
+   * pause stays paused until a human resumes it.
+   *
+   * @param {{ source?: string }} [payload] arrival metadata
+   * @returns {{ resumed: boolean, paused: boolean }} outcome
+   */
+  function notifyWorkArrived(payload = {}) {
+    const source = String(payload?.source ?? 'task')
+    if (!running || !paused || pauseReason !== 'waiting-for-tasks') {
+      return { resumed: false, paused }
+    }
+    paused = false
+    pauseReason = null
+    lastRealMs = now()
+    startInterval()
+    persistState(true)
+    logger.info?.(`[agent-software-clock] 新工作到达（${source}）：自动恢复公司时钟。`)
+    return { resumed: true, paused: false }
+  }
+
   // --- movement / internals ------------------------------------------------
 
   /**
@@ -612,6 +828,7 @@ export function createClock(options) {
     const afterDate = dateKey(simMs, settings.timezone)
     const afterInShift = isInShift(simMs, window)
     let boundary = false
+    let crossedShiftStart = false
 
     if (moveOptions.emitEvents !== false) {
       if (afterDate !== beforeDate) {
@@ -628,9 +845,13 @@ export function createClock(options) {
         emit(event, { from: timeKey(beforeMs, settings.timezone), to: timeKey(simMs, settings.timezone) })
         boundary = true
         if (event === 'shift-end') armAutoAdvance()
+        else crossedShiftStart = true
       }
     }
     fireDueTimers()
+    // A day just started (natural 08:00 crossing or a manual jump into the
+    // shift): with no upcoming task, auto-pause in "waiting for tasks".
+    if (crossedShiftStart) checkDayStartAutoPause()
     persistState(boundary)
   }
 
@@ -675,6 +896,8 @@ export function createClock(options) {
         dayIndex: dayIndexAt(simMs),
         phase: phaseOf(simMs),
         paused: paused === true,
+        pauseReason,
+        waitingForTasks: paused === true && pauseReason === 'waiting-for-tasks',
         running: running === true,
         nextShiftStart: new Date(nextShiftStart(simMs, window)).toISOString(),
         nextShiftEnd: new Date(nextShiftEnd(simMs, window)).toISOString(),
@@ -690,6 +913,7 @@ export function createClock(options) {
       if (running) return
       running = true
       paused = false
+      pauseReason = null
       lastRealMs = now()
       startInterval()
       // Starting changes `running`/`phase`, so the on-disk snapshot must follow
@@ -703,11 +927,17 @@ export function createClock(options) {
      * becomes `paused` while paused. Pausing also cancels a pending automatic
      * day advance (a paused company must not move its calendar).
      *
+     * The optional `reason` is surfaced on `now().pauseReason` / `panel()` so
+     * the panel can say *why* the company is paused; `'waiting-for-tasks'` is
+     * the automation pause that `notifyWorkArrived()` auto-resumes.
+     *
+     * @param {'manual' | 'waiting-for-tasks' | string} [reason] why the clock is paused
      * @returns {void}
      */
-    pause() {
+    pause(reason = 'manual') {
       if (!running || paused) return
       paused = true
+      pauseReason = reason === 'waiting-for-tasks' ? 'waiting-for-tasks' : 'manual'
       cancelAutoAdvance()
       stopInterval()
       lastRealMs = undefined
@@ -727,6 +957,7 @@ export function createClock(options) {
       }
       if (!paused) return
       paused = false
+      pauseReason = null
       lastRealMs = now()
       startInterval()
       persistState(true)
@@ -740,6 +971,7 @@ export function createClock(options) {
     stop() {
       running = false
       paused = false
+      pauseReason = null
       lastRealMs = undefined
       cancelAutoAdvance()
       stopInterval()
@@ -817,6 +1049,26 @@ export function createClock(options) {
      * @returns {() => void} disposer
      */
     setOccupancyProbe,
+
+    /**
+     * Register the task-queue probe used by the idle skip and the day-start
+     * auto-pause ("any upcoming work?"). An absent probe disables both
+     * automations: emptiness must be proven, never guessed.
+     *
+     * @param {(() => unknown) | undefined} probe probe
+     * @returns {() => void} disposer
+     */
+    setTaskQueueProbe,
+
+    /**
+     * Tell the clock new work arrived (a task was assigned or a customer
+     * message came in). Auto-resumes the `waiting-for-tasks` pause; a manual
+     * pause is left alone.
+     *
+     * @param {{ source?: string }} [payload] arrival metadata
+     * @returns {{ resumed: boolean, paused: boolean }} outcome
+     */
+    notifyWorkArrived,
 
     /**
      * Notify the clock that roles finished their `shift-end` wrap.
@@ -919,6 +1171,9 @@ export function createClock(options) {
      * The check runs *before* moving time: a `shift-end` emitted during this
      * tick therefore starts its wait immediately but advances on a later tick,
      * which gives roles a chance to settle and keeps the event order readable.
+     * After time moves, the idle-skip automation runs: when every role is idle
+     * and the task queue is truly empty the rest of the day is skipped (day
+     * summary first) — with no grace period.
      *
      * @returns {void}
      */
@@ -928,7 +1183,11 @@ export function createClock(options) {
       const delta = lastRealMs === undefined ? 0 : real - lastRealMs
       lastRealMs = real
       checkAutoAdvance()
+      // The day-advance automation may have landed on a fresh day start and
+      // paused the company ("waiting for tasks"); a paused clock must not move.
+      if (!running || paused) return
       if (delta > 0) moveTo(simMs + delta)
+      checkIdleSkip()
     },
 
     /**
@@ -946,6 +1205,8 @@ export function createClock(options) {
         dayIndex: snapshot.dayIndex,
         running,
         paused,
+        pauseReason,
+        waitingForTasks: paused === true && pauseReason === 'waiting-for-tasks',
         tickMs: settings.tickMs,
         startHour: settings.startHour,
         endHour: settings.endHour,
@@ -965,6 +1226,14 @@ export function createClock(options) {
           last: autoAdvance.last,
         },
         nextAdvance: computeNextAdvance(),
+        taskQueue: lastQueue === null ? null : { ...lastQueue },
+        autoSkip: {
+          enabled: settings.autoSkipIdleDay,
+          last: idleSkipLast,
+        },
+        autoPause: {
+          enabled: settings.autoPauseWithoutWork,
+        },
       }
     },
 
@@ -980,6 +1249,7 @@ export function createClock(options) {
       timers.clear()
       handlers.clear()
       occupancyProbe = undefined
+      taskQueueProbe = undefined
     },
   }
 

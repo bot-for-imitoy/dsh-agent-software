@@ -41,6 +41,8 @@ test('invalid clock configuration throws E_CONFIG', () => {
     autoStart: false,
     initializeAtShiftStart: true,
     autoAdvanceDay: true,
+    autoSkipIdleDay: true,
+    autoPauseWithoutWork: true,
     idlePollMs: 5_000,
     maxWaitMs: 1_800_000,
   })

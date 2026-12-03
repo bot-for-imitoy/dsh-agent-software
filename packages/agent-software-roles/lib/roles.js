@@ -276,6 +276,49 @@ export function createRolesService(options) {
   }
 
   /**
+   * The company's task queue: every open task on every non-retired role.
+   *
+   * This is the "any upcoming work?" answer the clock's automations ask before
+   * acting (skip the empty rest of the day / pause waiting for tasks). Open
+   * means `in_progress`/`queued` — exactly what the board counts as open — and
+   * the scan reads the boards fresh on every call, never a cache: work that was
+   * assigned a moment ago is visible immediately.
+   *
+   * @returns {{ pending: number, total: number, open: object[] }} queue view
+   */
+  function taskQueue() {
+    let pending = 0
+    let total = 0
+    const open = []
+    for (const role of list()) {
+      if (role.retired) continue
+      for (const task of readTasks(role.id)) {
+        if (task === null || typeof task !== 'object') continue
+        total += 1
+        if (!isOpenStatus(task.status)) continue
+        pending += 1
+        open.push({ id: String(task.id ?? ''), roleId: role.id, title: String(task.title ?? '') })
+      }
+    }
+    return { pending, total, open }
+  }
+
+  /**
+   * Tell the clock new work arrived, so a `waiting-for-tasks` auto-pause
+   * resumes. Never resumes a manual pause (the clock decides that).
+   *
+   * @param {string} source what arrived (`task` / `client` / `wake`)
+   * @returns {void}
+   */
+  function notifyWorkArrived(source) {
+    try {
+      ctx.get('companyClock')?.notifyWorkArrived?.({ source })
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 通知时钟“新工作到达”失败：${messageOf(error)}`, error)
+    }
+  }
+
+  /**
    * Rebuild the session→role map from disk (survives restarts).
    *
    * @returns {void}
@@ -617,6 +660,9 @@ export function createRolesService(options) {
       throw new AgentSoftwareError('E_NO_SESSION', `角色 ${roleId} 没有常驻子代理会话，无法唤醒。`)
     }
     const { title, body } = normalizeMessage(message)
+    // New work is here: a `waiting-for-tasks` auto-pause must not sleep through
+    // it (customer replies arrive through the same wake path).
+    notifyWorkArrived(options.kind === 'reply' ? 'client' : 'task')
 
     const restriction = refreshRestriction(role)
     const resolution = resolveRoleTools(ctx, role)
@@ -1117,6 +1163,42 @@ export function createRolesService(options) {
   }
 
   /**
+   * Assign the CEO the customer-communication task on company creation.
+   *
+   * Upstream opens the company with "Day 1: the CEO talks to the client": the
+   * kickoff work exists before anybody acts, so the clock's day-start check
+   * finds an upcoming task and the company starts running instead of
+   * auto-pausing "waiting for tasks". Idempotent: a CEO board that already
+   * holds an open customer-communication task is left alone.
+   *
+   * @returns {object | null} the task record, or null when there is no CEO
+   */
+  function seedCustomerCommunicationTask() {
+    const ceo = get('CEO') ?? list().find(role => role.templateId === 'CEO' && role.retired !== true)
+    if (ceo === undefined || ceo.retired === true) return null
+    const tasks = readTasks(ceo.id)
+    const existing = tasks.find(task => task?.kind === 'customer-communication' && isOpenStatus(task?.status))
+    if (existing !== undefined) return existing
+    const nowIso = new Date().toISOString()
+    const current = stamp()
+    const record = createTaskRecord({
+      id: taskId(),
+      roleId: ceo.id,
+      title: language === 'en' ? 'Customer communication' : '客户沟通',
+      body: language === 'en'
+        ? 'Company kickoff: talk to the customer, collect and confirm what to build today (talk_to_client / reply to client messages), then close this task with complete_task.'
+        : '公司开局任务：与客户沟通，收集并确认今天的项目需求（talk_to_client / 回复客户消息）。完成后调用 complete_task 收口。',
+      nowIso,
+      clockIso: `${current.date}T${current.time}:00`,
+    })
+    record.kind = 'customer-communication'
+    record.episode = episodeOf().id
+    store.writeJson(pathsOf(ceo.id).tasks, [...tasks, record])
+    logger.info?.(`[agent-software-roles] 公司创建：CEO 承接客户沟通任务（${record.id}），公司开始运行，不自动暂停。`)
+    return record
+  }
+
+  /**
    * Register the four upstream default roles (CEO/COO/HR/CFO) without sessions.
    *
    * Equivalent of upstream `AgentSystem.addDefaultRoles()`: on a fresh company
@@ -1170,7 +1252,17 @@ export function createRolesService(options) {
       })
       created.push(roleId)
     }
-    if (created.length > 0) logger.info?.(`[agent-software-roles] 已登记默认角色（无会话）：${created.join(', ')}`)
+    if (created.length > 0) {
+      logger.info?.(`[agent-software-roles] 已登记默认角色（无会话）：${created.join(', ')}`)
+      // Company creation: the CEO takes the customer-communication kickoff
+      // task, so the task queue is not empty and the company starts running
+      // (the day-start "waiting for tasks" auto-pause must not fire here).
+      try {
+        seedCustomerCommunicationTask()
+      } catch (error) {
+        logger.warn?.(`[agent-software-roles] 客户沟通开局任务写入失败（不影响创建）：${messageOf(error)}`, error)
+      }
+    }
     return { created, skipped }
   }
 
@@ -1231,6 +1323,9 @@ export function createRolesService(options) {
     if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能回复。`)
     const body = String(text ?? '').trim()
     if (body === '') throw new AgentSoftwareError('E_REPLY', 'reply_to_role 需要非空正文。')
+    // A customer message arrived: wake a `waiting-for-tasks` company even when
+    // this reply only lands in the inbox (no wake requested).
+    notifyWorkArrived('client')
     const current = stamp()
     const title = '来自 客户的回复'
     // Close the loop on the *client* side too: when this answers one of the
@@ -1289,6 +1384,9 @@ export function createRolesService(options) {
     const next = Array.isArray(tasks) ? tasks : []
     next.push(record)
     store.writeJson(pathsOf(roleId).tasks, next)
+    // The task itself is the arrival: resume a `waiting-for-tasks` company even
+    // if the wake below fails (the queue is no longer empty).
+    notifyWorkArrived('task')
     try {
       await wake(roleId, { title, body: withCompletionHint(body === '' ? title : body, record.id) })
     } catch (error) {
@@ -1395,14 +1493,34 @@ export function createRolesService(options) {
   /**
    * Compress one day into a role's `profile.context` and journal.
    *
+   * **One summary per role per date.** The idle skip generates the day's
+   * summary *before* skipping the rest of the day, and the skip itself (plus
+   * any manual `advanceToNextDay`) crosses the same `shift-end` boundary — so
+   * the same date can reach this function twice. The per-date guard keeps the
+   * journal and the context compression to exactly one generation.
+   *
    * @param {string} roleId role id
    * @param {{ date?: string, offline?: boolean }} [wrapOptions] date and whether to go offline
-   * @returns {object} wrap summary
+   * @returns {object} wrap summary (`alreadyWrapped: true` on a guarded repeat)
    */
   function dailyWrap(roleId, wrapOptions = {}) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     const date = wrapOptions.date ?? stamp().date
+    const state = readState(roleId)
+    const summaries = state.dailySummaries !== null && typeof state.dailySummaries === 'object' && !Array.isArray(state.dailySummaries)
+      ? { ...state.dailySummaries }
+      : {}
+    const existing = summaries[date]
+    if (existing !== null && typeof existing === 'object') {
+      return {
+        roleId,
+        date,
+        messages: Number.isInteger(existing.messages) ? existing.messages : 0,
+        wakes: Number.isInteger(existing.wakes) ? existing.wakes : 0,
+        alreadyWrapped: true,
+      }
+    }
     // Historical `talk` produced a second copy per message; count messages, not lines.
     const inboxRaw = store.readJsonl(pathsOf(roleId).inbox, { limit: 500 })
     const inbox = dedupeInbox(inboxRaw).kept
@@ -1434,11 +1552,18 @@ export function createRolesService(options) {
       tags: ['daily', 'auto'],
     })
 
+    // Record the generation so a second shift-end for the same date cannot
+    // produce a second summary. The map is trimmed to the last 30 dates.
+    summaries[date] = { at: new Date().toISOString(), messages: inbox.length, wakes: wakes.length }
+    const trimmed = {}
+    for (const key of Object.keys(summaries).sort().slice(-30)) trimmed[key] = summaries[key]
+    patchState(roleId, { dailySummaries: trimmed })
+
     if (wrapOptions.offline !== false && (role.state === 'idle' || role.state === 'working')) {
       patchState(roleId, { state: 'offline', currentTask: null })
       emit('role:slept', { role: get(roleId), reason: 'shift-end', date })
     }
-    return { roleId, date, messages: inbox.length, wakes: wakes.length, context }
+    return { roleId, date, messages: inbox.length, wakes: wakes.length, context, alreadyWrapped: false }
   }
 
   /**
@@ -1541,6 +1666,14 @@ export function createRolesService(options) {
       })(),
       dayCycle: {
         ...occupancy(),
+        queue: (() => {
+          try {
+            const queue = taskQueue()
+            return { pending: queue.pending, total: queue.total }
+          } catch {
+            return null
+          }
+        })(),
         autoAdvance: (() => {
           try {
             return ctx.get('companyClock')?.panel?.()?.autoAdvance ?? null
@@ -1612,15 +1745,17 @@ export function createRolesService(options) {
         logger.warn?.(`[agent-software-roles] 超时任务扫描失败：${messageOf(error)}`, error)
       }
     })
-    // The clock never depends on this service: roles installs a one-way probe
-    // so the clock can ask "is anybody still working/resting?" without looking
-    // up `agentSoftwareRoles`.
+    // The clock never depends on this service: roles installs one-way probes
+    // so the clock can ask "is anybody still working/resting?" and "is the task
+    // queue empty?" without looking up `agentSoftwareRoles`.
     const offProbe = clock.setOccupancyProbe?.(() => occupancy())
+    const offQueueProbe = clock.setTaskQueueProbe?.(() => taskQueue())
     return () => {
       offEndShift?.()
       offStartShift?.()
       offHour?.()
       offProbe?.()
+      offQueueProbe?.()
     }
   }
   const existingClock = ctx.get('companyClock')
@@ -1646,6 +1781,8 @@ export function createRolesService(options) {
     staffingFallback: settings.staffingFallback ?? [...DEFAULT_STAFFING_FALLBACK],
     registerDefaultRoles,
     attachDefaultSessions,
+    seedCustomerCommunicationTask,
+    taskQueue,
     startEpisode,
     episode: episodeView,
     completeTask,

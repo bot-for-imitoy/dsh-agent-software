@@ -33,6 +33,14 @@
       "label": "Advance to the next day",
       "description": "After the shift ends, wait until every non-retired role leaves working/resting and then move the virtual clock to the next day’s shift start."
     },
+    "autoSkipIdleDay": {
+      "label": "Skip idle days",
+      "description": "When every role is idle and the task queue is empty, generate the day’s daily summary and skip the rest of the day, moving straight to the next one. No grace period: the queue is checked first and the skip fires immediately when it is truly empty."
+    },
+    "autoPauseWithoutWork": {
+      "label": "Wait for tasks",
+      "description": "At the start of a day with no upcoming task in the queue, auto-pause the company (clock stopped, panel shows “waiting for tasks”); a new task or customer message auto-resumes it."
+    },
     "idlePollMs": {
       "label": "Idle poll interval",
       "description": "How often to check role states while waiting for everybody to become idle, in milliseconds."

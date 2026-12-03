@@ -413,6 +413,16 @@ test('the clock auto-advances to the next day after every role is idle', async t
   assert.equal(clock.now().date, '2026-01-06')
   assert.equal(clock.now().time, '08:00')
   assert.equal(clock.now().dayIndex, beforeDay + 1, 'the virtual day index must advance by one')
+  // A day that starts with an empty task queue auto-pauses in the explicit
+  // "waiting for tasks" state instead of running empty (the approved plan).
+  assert.equal(clock.now().paused, true, 'empty queue at day start must auto-pause the company')
+  assert.equal(clock.now().waitingForTasks, true)
+  assert.equal(clock.panel().waitingForTasks, true)
+  assert.equal(clock.now().pauseReason, 'waiting-for-tasks')
+  // A new task / customer message auto-resumes the company.
+  const arrival = clock.notifyWorkArrived({ source: 'task' })
+  assert.equal(arrival.resumed, true, 'new work must auto-resume the waiting company')
+  assert.equal(clock.now().paused, false)
   assert.equal(clock.now().phase, 'working')
   assert.equal(roles.get('ada').state, 'idle', 'shift-start must put the offline role back on duty')
 
