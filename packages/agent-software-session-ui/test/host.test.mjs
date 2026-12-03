@@ -1,9 +1,17 @@
 /**
  * host.test.mjs — Host wiring: Config normalization, source-mode markers,
- * and the three Remote methods against fake family services.
+ * Remote methods, and the employee-naming behavior (title pinning).
+ *
+ * The fakes model production faithfully: sessions live in `ctx.sessions` only
+ * while their agent is live here, cold sessions are read from the session log
+ * files under a throwaway `DSH_HOME`, and a rename writes the pinned title the
+ * way DSH does (visible in the log afterwards).
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { loadShipped } from '../lib/shipped.js'
 import { AgentSoftwareSessionUi, apply, name } from '../index.js'
 import { readConfig, DEFAULTS } from '../lib/config.js'
@@ -14,13 +22,133 @@ const RealContext = cordis.Context
 
 const T = Date.parse('2026-12-02T09:27:46.158Z')
 
+/** The auto-titler's wrong titles — what the boss saw before the fix. */
+const AUTO_TITLES = {
+  'sess-ceo': '你是「Lin Zong」，岗位：首席',
+  'sess-cfo': '你是「Qian Cai」，岗位：首席',
+}
+
+/** Role id per fake session (feeds the `subagent/descriptor` label). */
+const ROLE_OF = { 'sess-ceo': 'CEO', 'sess-cfo': 'CFO' }
+
+/** The employee roster as agentSoftwareRoles.list() returns it. */
+const ROSTER = [
+  { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo', retired: false },
+  { id: 'CFO', name: 'Qian Cai', sessionId: 'sess-cfo', retired: false },
+]
+
+/** Throwaway DSH home holding cold session logs. */
+const HOME = mkdtempSync(path.join(os.tmpdir(), 'assui-host-'))
+process.env.DSH_HOME = HOME
+
+/**
+ * Write one cold session's log file (identity = what the log reader caches on).
+ *
+ * @param {string} sessionId session id
+ * @param {string} roleId employee id
+ * @param {string|null} title current folded title
+ * @returns {void}
+ */
+function writeLog(sessionId, roleId, title) {
+  const dir = path.join(HOME, 'sessions', '--w--', sessionId)
+  mkdirSync(dir, { recursive: true })
+  const lines = [
+    { type: 'session', version: 4, id: sessionId, createdAt: T, origin: 'subagent' },
+    { type: 'subagent/descriptor', seq: 1, time: T, data: { version: 3, mode: 'continuable', label: `role:${roleId}` } },
+  ]
+  if (title !== null && title !== undefined) {
+    lines.push({ type: 'session/title', seq: 2, time: T + 100, data: { title, source: { kind: 'fallback' } } })
+  }
+  writeFileSync(path.join(dir, 'session.v4.jsonl'), `${lines.map(line => JSON.stringify(line)).join('\n')}\n`)
+}
+
+for (const [sessionId, roleId] of Object.entries(ROLE_OF)) writeLog(sessionId, roleId, AUTO_TITLES[sessionId])
+
+/**
+ * Reset the fake home to the pre-fix state (wrong auto titles everywhere).
+ * Every test builds fresh fakes, so every test starts from the same logs.
+ *
+ * @returns {void}
+ */
+function resetHome() {
+  rmSync(path.join(HOME, 'sessions'), { recursive: true, force: true })
+  for (const [sessionId, roleId] of Object.entries(ROLE_OF)) writeLog(sessionId, roleId, AUTO_TITLES[sessionId])
+}
+test.after(() => { rmSync(HOME, { recursive: true, force: true }) })
+
+/** A tiny session log body for the live `sess-ceo` (without a title event). */
+const LOG_EVENTS = [
+  { type: 'session', seq: 1, time: T, data: { origin: 'subagent' } },
+  { type: 'subagent/descriptor', seq: 2, time: T, data: { version: 3, mode: 'continuable', label: 'role:CEO' } },
+  {
+    type: 'user/message', seq: 3, time: T + 1000,
+    data: { content: [{ type: 'text', text: '【CFO·预算基线报批】盘点结论：公司当前无任何预算台账，请核定季度总预算。' }] },
+  },
+  {
+    type: 'assistant/message', seq: 4, time: T + 2000,
+    data: { message: { content: [
+      { type: 'reasoning', text: '先看收件箱。' },
+      { type: 'tool-call', id: 'c1', name: 'get_time', arguments: '{}' },
+      { type: 'tool-call', id: 'c2', name: 'complete_task', arguments: '{"taskId":"task-1","result":"交付完成"}' },
+    ] } },
+  },
+  { type: 'tool/result', seq: 5, time: T + 2100, data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: '10:27' }], isError: false } } },
+  { type: 'tool/result', seq: 6, time: T + 2200, data: { message: { toolCallId: 'c2', content: [{ type: 'text', text: '✓' }], isError: false } } },
+]
+
 /**
  * Build the fake services the plugin probes.
  *
+ * `state.titles` is the source of truth for live titles; cold sessions keep
+ * theirs in the log files above. `applyTitle` performs a rename the way DSH
+ * does: it pins the title where the reader will see it.
+ *
  * @param {object} [overrides] service overrides
- * @returns {object} service map
+ * @returns {object} service map with a `state` handle for tests
  */
 function services(overrides = {}) {
+  resetHome()
+  const state = {
+    titles: new Map(Object.entries(AUTO_TITLES)),
+    roles: ROSTER.map(role => ({ ...role })),
+    attached: new Set(['sess-ceo']), // agents live in this process
+    failControllerOnce: false,
+  }
+  /** Pin a title where its readers look (live map and/or the log file). */
+  const applyTitle = (sessionId, title) => {
+    state.titles.set(sessionId, title)
+    const role = state.roles.find(item => item.sessionId === sessionId)
+    if (role !== undefined) writeLog(sessionId, role.id, title)
+    else if (ROLE_OF[sessionId] !== undefined) writeLog(sessionId, ROLE_OF[sessionId], title)
+  }
+  /** Events of one session, with the CURRENT folded title appended. */
+  const eventsOf = id => {
+    const base = id === 'sess-ceo'
+      ? LOG_EVENTS
+      : [{ type: 'session', seq: 1, time: T, data: { origin: 'subagent' } }]
+    const title = state.titles.get(id)
+    return [...base, ...(title === undefined ? [] : [{ type: 'session/title', seq: 99, time: T + 9000, data: { title, source: { kind: 'fallback' } } }])]
+  }
+  const sessionTitle = {
+    renames: [],
+    rename(session, title) {
+      this.renames.push({ sessionId: session.id, title })
+      applyTitle(session.id, title)
+      return { title, eventSeq: 1 }
+    },
+  }
+  const sessionController = {
+    calls: [],
+    async rename(request) {
+      this.calls.push({ ...request })
+      if (state.failControllerOnce) {
+        state.failControllerOnce = false
+        throw new Error('session/agent-busy')
+      }
+      applyTitle(request.sessionId, request.title)
+      return { title: request.title, seq: 1 }
+    },
+  }
   const store = {
     readJsonl(rel) {
       if (rel === 'roles/CEO/inbox.jsonl') {
@@ -39,51 +167,34 @@ function services(overrides = {}) {
     },
     path(rel) { return `/fake-store/${rel}` },
   }
-  return {
-    agentSoftwareRoles: {
-      list: () => [
-        { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo', retired: false },
-        { id: 'CFO', name: 'Qian Cai', sessionId: 'sess-cfo', retired: false },
-      ],
-    },
+  const fakes = {
+    agentSoftwareRoles: { list: () => state.roles.map(role => ({ ...role })) },
     agentSoftwareStore: store,
-    sessionTitle: {
-      renames: [],
-      rename(session, title) {
-        this.renames.push({ sessionId: session.id, title })
-        return { title, eventSeq: 1 }
-      },
-    },
+    sessionTitle,
+    sessionController,
     agents: {
-      get: id => (id === 'sess-ceo' ? { session: { id, snapshotEvents: () => LOG_EVENTS } } : undefined),
-      resolveAgent: async id => ({ agent: { session: { id, snapshotEvents: () => [] } } }),
+      get: id => (state.attached.has(id) ? { session: { id, snapshotEvents: () => eventsOf(id) } } : undefined),
+      resolveAgent: async id => ({ agent: { session: { id, snapshotEvents: () => eventsOf(id) } } }),
     },
     sessions: {
-      get: id => (id === 'sess-ceo' ? { snapshotEvents: () => LOG_EVENTS } : undefined),
+      // `ctx.sessions` holds exactly the sessions live in this process.
+      get: id => (state.attached.has(id) ? { id, snapshotEvents: () => eventsOf(id) } : undefined),
     },
     ...overrides,
   }
+  fakes.state = state
+  fakes.applyTitle = applyTitle
+  return fakes
 }
 
-/** A tiny live session log for `sess-ceo`. */
-const LOG_EVENTS = [
-  { type: 'session', seq: 1, time: T },
-  { type: 'session/title', seq: 2, time: T, data: { title: '你是「Lin Zong」，岗位：首席', source: { kind: 'fallback' } } },
-  {
-    type: 'user/message', seq: 3, time: T + 1000,
-    data: { content: [{ type: 'text', text: '【CFO·预算基线报批】盘点结论：公司当前无任何预算台账，请核定季度总预算。' }] },
-  },
-  {
-    type: 'assistant/message', seq: 4, time: T + 2000,
-    data: { message: { content: [
-      { type: 'reasoning', text: '先看收件箱。' },
-      { type: 'tool-call', id: 'c1', name: 'get_time', arguments: '{}' },
-      { type: 'tool-call', id: 'c2', name: 'complete_task', arguments: '{"taskId":"task-1","result":"交付完成"}' },
-    ] } },
-  },
-  { type: 'tool/result', seq: 5, time: T + 2100, data: { message: { toolCallId: 'c1', content: [{ type: 'text', text: '10:27' }], isError: false } } },
-  { type: 'tool/result', seq: 6, time: T + 2200, data: { message: { toolCallId: 'c2', content: [{ type: 'text', text: '✓' }], isError: false } } },
-]
+/**
+ * Let fire-and-forget work (the eager sync pass at apply()) settle.
+ *
+ * @returns {Promise<void>} resolves after a few microtask/macrotask turns
+ */
+async function settle() {
+  await new Promise(resolve => setTimeout(resolve, 30))
+}
 
 test('readConfig normalizes out-of-range values to defaults', () => {
   assert.deepEqual(readConfig({}), DEFAULTS)
@@ -92,6 +203,9 @@ test('readConfig normalizes out-of-range values to defaults', () => {
   assert.equal(readConfig({ maxBodyChars: 'x' }).maxBodyChars, DEFAULTS.maxBodyChars)
   assert.equal(readConfig({ titleSync: false }).titleSync, false)
   assert.equal(readConfig({ titleSync: undefined }).titleSync, true)
+  assert.equal(readConfig({ titleSyncIntervalMs: 0 }).titleSyncIntervalMs, 0)
+  assert.equal(readConfig({ titleSyncIntervalMs: 30_000 }).titleSyncIntervalMs, 30_000)
+  assert.equal(readConfig({ titleSyncIntervalMs: 5 }).titleSyncIntervalMs, DEFAULTS.titleSyncIntervalMs)
   // Reactive holders (`value.get()`) are unwrapped.
   assert.equal(readConfig({ pageSize: { get: () => 25 } }).pageSize, 25)
 })
@@ -118,9 +232,10 @@ test('marker descriptor exports exactly the documented methods with plain parame
 
 test('apply provides the service and its typert binding', async () => {
   const ctx = new RealContext()
-  for (const [key, value] of Object.entries(services())) ctx.provide(key, value)
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
   assert.equal(name, 'agent-software-session-ui')
-  apply(ctx, { pageSize: 50, titleSync: true, maxBodyChars: 2000 })
+  apply(ctx, { pageSize: 50, titleSync: true, maxBodyChars: 2000, titleSyncIntervalMs: 0 })
   const service = ctx.get(SERVICE_KEY)
   assert.ok(service instanceof AgentSoftwareSessionUi)
   assert.equal(service.typertRemote.namespace, 'agentSoftwareSessionUi')
@@ -130,8 +245,9 @@ test('apply provides the service and its typert binding', async () => {
 
 test('mapping.resolve maps an employee session and rejects bad args', async () => {
   const ctx = new RealContext()
-  for (const [key, value] of Object.entries(services())) ctx.provide(key, value)
-  apply(ctx, {})
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: false })
   const service = ctx.get(SERVICE_KEY)
   const mapped = await service['mapping.resolve']('sess-cfo')
   assert.equal(mapped.ok, true)
@@ -145,10 +261,26 @@ test('mapping.resolve maps an employee session and rejects bad args', async () =
   await ctx.fiber.dispose()
 })
 
+test('mapping.resolve maps by the frozen subagent label even with a wrong title', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  // A session whose state.json link is gone but whose log still says role:CEO.
+  fakes.state.roles = [{ id: 'CEO', name: 'Lin Zong', sessionId: null, retired: false }]
+  writeLog('sess-orphan', 'CEO', '你是「Lin Zong」，岗位：首席')
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: false })
+  const service = ctx.get(SERVICE_KEY)
+  const mapped = await service['mapping.resolve']('sess-orphan')
+  assert.equal(mapped.mapping.roleId, 'CEO')
+  assert.equal(mapped.mapping.mappedBy, 'subagent-label')
+  await ctx.fiber.dispose()
+})
+
 test('activity.page merges both sources with dedup and pages', async () => {
   const ctx = new RealContext()
-  for (const [key, value] of Object.entries(services())) ctx.provide(key, value)
-  apply(ctx, {})
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: false })
   const service = ctx.get(SERVICE_KEY)
   const page = await service['activity.page']('sess-ceo', { limit: 50 })
   assert.equal(page.ok, true)
@@ -191,8 +323,9 @@ test('activity.page reports a non-employee session without touching the store', 
       path: rel => `/fake/${rel}`,
     },
   }
-  for (const [key, value] of Object.entries(services(overrides))) ctx.provide(key, value)
-  apply(ctx, {})
+  const fakes = services(overrides)
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: false })
   const service = ctx.get(SERVICE_KEY)
   const page = await service['activity.page']('sess-misc', {})
   assert.equal(page.ok, true)
@@ -202,37 +335,111 @@ test('activity.page reports a non-employee session without touching the store', 
   await ctx.fiber.dispose()
 })
 
-test('mapping.syncTitles pins employee session names and honors titleSync', async () => {
+test('naming: apply pins employee session names eagerly, without any tab open', async () => {
   const ctx = new RealContext()
   const fakes = services()
   for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
-  apply(ctx, { titleSync: true })
-  const service = ctx.get(SERVICE_KEY)
-  const result = await service['mapping.syncTitles']()
-  assert.equal(result.ok, true)
-  assert.equal(result.enabled, true)
-  const renamed = result.renames.filter(item => item.status === 'renamed')
-  assert.deepEqual(renamed.map(item => item.roleId).sort(), ['CEO', 'CFO'])
-  assert.deepEqual(fakes.sessionTitle.renames.map(item => item.title).sort(), ['CEO', 'CFO'])
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  // No Remote call happened — the activation pass alone renamed both, one per
+  // rename path (live session → sessionTitle; cold session → sessionController).
+  assert.deepEqual([...fakes.state.titles.values()].sort(), ['CEO', 'CFO'])
+  const renamed = [
+    ...fakes.sessionTitle.renames.map(item => `${item.sessionId}:${item.title}`),
+    ...fakes.sessionController.calls.map(item => `${item.sessionId}:${item.title}`),
+  ]
+  assert.deepEqual(renamed.sort(), ['sess-ceo:CEO', 'sess-cfo:CFO'])
   await ctx.fiber.dispose()
-
-  const off = new RealContext()
-  const offFakes = services()
-  for (const [key, value] of Object.entries(offFakes)) ctx.provide(key, value)
-  apply(off, { titleSync: false })
-  const offService = off.get(SERVICE_KEY)
-  const offResult = await offService['mapping.syncTitles']()
-  assert.equal(offResult.enabled, false)
-  assert.deepEqual(offFakes.sessionTitle.renames, [])
-  await off.fiber.dispose()
 })
 
-test('mapping.syncTitles reports a missing sessionTitle service instead of throwing', async () => {
+test('naming: a second pass pins nothing; drift re-pins (self-healing)', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  const second = await service['mapping.syncTitles']()
+  assert.deepEqual(second.renames, [], 'already-pinned sessions must not be renamed again')
+  // The automatic titler overwrites CEO's title again…
+  fakes.applyTitle('sess-ceo', '你是「Lin Zong」，岗位：首席')
+  const third = await service['mapping.syncTitles']()
+  assert.deepEqual(third.renames.map(item => item.roleId), ['CEO'])
+  assert.equal(fakes.state.titles.get('sess-ceo'), 'CEO', 'drifted title must be re-pinned')
+  await ctx.fiber.dispose()
+})
+
+test('naming: sessions created after install (new hires) get pinned on the next pass', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  // A new hire mid-trial: a new role with a brand-new, wrongly-titled session.
+  fakes.state.roles.push({ id: 'qa_engineer', name: '测试', sessionId: 'sess-qa-new', retired: false })
+  writeLog('sess-qa-new', 'qa_engineer', '你是「测试」，岗位：质量工程师')
+  fakes.state.titles.set('sess-qa-new', '你是「测试」，岗位：质量工程师')
+  const service = ctx.get(SERVICE_KEY)
+  const pass = await service['mapping.syncTitles']()
+  assert.deepEqual(pass.renames.map(item => item.roleId), ['qa_engineer'])
+  assert.equal(fakes.state.titles.get('sess-qa-new'), 'qa_engineer')
+  await ctx.fiber.dispose()
+})
+
+test('naming: a live session is renamed directly; a cold one goes through sessionController.rename', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  fakes.state.attached = new Set(['sess-cfo']) // only CFO's session is live here
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  // CEO (cold): the GUI rename operation loaded it.
+  assert.ok(fakes.sessionController.calls.some(call => call.sessionId === 'sess-ceo' && call.title === 'CEO'))
+  // CFO (live here): renamed directly, not through the controller.
+  assert.ok(fakes.sessionTitle.renames.some(call => call.sessionId === 'sess-cfo' && call.title === 'CFO'))
+  assert.ok(!fakes.sessionController.calls.some(call => call.sessionId === 'sess-cfo'))
+  assert.deepEqual([...fakes.state.titles.values()].sort(), ['CEO', 'CFO'])
+  await ctx.fiber.dispose()
+})
+
+test('naming: a failed rename is reported and succeeds on the next pass', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  fakes.state.attached = new Set() // everything cold → controller path
+  fakes.state.failControllerOnce = true
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  const retry = await service['mapping.syncTitles']()
+  assert.ok(retry.renames.every(item => item.status === 'renamed'), JSON.stringify(retry.renames))
+  assert.deepEqual([...fakes.state.titles.values()].sort(), ['CEO', 'CFO'])
+  await ctx.fiber.dispose()
+})
+
+test('naming: titleSync=false disables every rename path', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: false })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  const result = await service['mapping.syncTitles']()
+  assert.equal(result.enabled, false)
+  assert.deepEqual(fakes.sessionTitle.renames, [])
+  assert.deepEqual(fakes.sessionController.calls, [])
+  assert.deepEqual([...fakes.state.titles.values()].sort(), [AUTO_TITLES['sess-cfo'], AUTO_TITLES['sess-ceo']].sort())
+  await ctx.fiber.dispose()
+})
+
+test('naming: missing rename machinery is reported, never thrown', async () => {
   const ctx = new RealContext()
   const fakes = services({ sessionTitle: undefined })
   delete fakes.sessionTitle
+  delete fakes.sessionController
   for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
-  apply(ctx, { titleSync: true })
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
   const service = ctx.get(SERVICE_KEY)
   const result = await service['mapping.syncTitles']()
   assert.equal(result.ok, true)

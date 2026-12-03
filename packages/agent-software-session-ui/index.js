@@ -184,18 +184,18 @@ export class AgentSoftwareSessionUi extends Service {
       return { ok: false, error: { code: 'E_BAD_ARGS', message: 'mapping.resolve needs a sessionId string' } }
     }
     const { roles, source } = this.roles()
-    const title = AgentSoftwareSessionUi.titleOf(this.sessionEvents(sessionId).events)
-    const mapping = resolveMapping({ sessionId, sessionTitle: title, roles })
+    const read = this.sessionEvents(sessionId)
+    const title = AgentSoftwareSessionUi.titleOf(read.events)
+    const mapping = resolveMapping({ sessionId, sessionTitle: title, events: read.events, roles })
     return { ok: true, sessionId, title, rolesSource: source, mapping }
   }
 
   /**
    * Pin every employee session title to the employee name (role id).
    *
-   * Uses DSH's `sessionTitle.rename`, whose `user`-source title pins the name
-   * against the automatic titler. Sessions are resolved through `agents` the
-   * same way DSH's own rename action does; a session that cannot be resolved
-   * is reported, never thrown.
+   * Safe to call repeatedly (eager pass at activation, the periodic backstop,
+   * and the activity tab): a session already named after its employee drops
+   * out of the plan, so the call is a no-op when everything is pinned.
    *
    * @returns {Promise<object>} `{ ok, enabled, renames }`
    */
@@ -209,37 +209,85 @@ export class AgentSoftwareSessionUi extends Service {
     if (!settings.titleSync) {
       return { ok: true, enabled: false, renames: plan.map(item => ({ ...item, status: 'disabled' })) }
     }
-    const titles = this.ctx.get('sessionTitle')
-    const agents = this.ctx.get('agents')
-    if (titles === undefined || typeof titles.rename !== 'function') {
-      return { ok: true, enabled: true, renames: plan.map(item => ({ ...item, status: 'no-sessionTitle-service' })) }
-    }
     const renames = []
     for (const item of plan) {
-      renames.push({ ...item, status: await this.renameOne(titles, agents, item.sessionId, item.to) })
+      renames.push({ ...item, status: await this.renameOne(item.sessionId, item.to) })
     }
     return { ok: true, enabled: true, renames }
   }
 
   /**
-   * Rename one session, tolerating unloadable sessions.
+   * Fire-and-forget title sync (eager pass / periodic backstop).
    *
-   * @param {object} titles `sessionTitle` service
-   * @param {object|undefined} agents `agents` service
+   * @returns {Promise<void>} resolves after the pass
+   */
+  async runTitleSync() {
+    try {
+      await this['mapping.syncTitles']()
+    } catch (error) {
+      this.ctx.logger?.warn?.(`agent-software-session-ui: title sync failed: ${String(error?.message ?? error)}`)
+    }
+  }
+
+  /**
+   * Rename one session to its employee name, tolerating every load state.
+   *
+   * Order (the first that works wins):
+   *  1. the session is live in this process (including subagent-owned role
+   *     sessions started here) → `sessionTitle.rename` pins it directly;
+   *  2. otherwise DSH's own rename operation, `sessionController.rename` —
+   *     the exact call the GUI's "rename session" action makes, which loads a
+   *     persisted session safely and pins a `user` title that the automatic
+   *     titler cannot overwrite;
+   *  3. `agents.resolveAgent` + `sessionTitle.rename` as a last resort.
+   *
+   * A session that cannot be reached yet (e.g. its log is locked by the
+   * process that is running it) reports `failed` and is retried by the next
+   * sync pass — pins are durable `session/title` events once written.
+   *
    * @param {string} sessionId session id
-   * @param {string} title new pinned title
+   * @param {string} title new pinned title (the employee name)
    * @returns {Promise<string>} status word
    */
-  async renameOne(titles, agents, sessionId, title) {
+  async renameOne(sessionId, title) {
+    const titles = this.ctx.get('sessionTitle')
+    // 1) Live in this process: rename the session object directly. A live
+    //    agent always owns a live session (including subagent-owned role
+    //    sessions started here), which is exactly what `sessionTitle.rename`
+    //    requires.
     try {
+      const agents = this.ctx.get('agents')
+      const live = agents?.get?.(sessionId)?.session ?? this.sessions()?.get?.(sessionId)
+      if (live !== undefined && live !== null && typeof titles?.rename === 'function') {
+        titles.rename(live, title)
+        return 'renamed'
+      }
+    } catch (error) {
+      this.ctx.logger?.debug?.(`agent-software-session-ui: direct rename ${sessionId}: ${String(error?.message ?? error)}`)
+    }
+    // 2) DSH's own rename operation (GUI rename action path).
+    try {
+      const controller = this.ctx.get('sessionController')
+      if (controller !== undefined && typeof controller.rename === 'function') {
+        await controller.rename({ sessionId, title })
+        return 'renamed'
+      }
+    } catch (error) {
+      this.ctx.logger?.warn?.(`agent-software-session-ui: sessionController.rename ${sessionId} -> ${title} failed: ${String(error?.message ?? error)}`)
+      return 'failed'
+    }
+    // 3) Last resort: resume the agent and pin through the title service.
+    try {
+      const agents = this.ctx.get('agents')
       let session = agents?.get?.(sessionId)?.session
       if (session === undefined && typeof agents?.resolveAgent === 'function') {
         const found = await agents.resolveAgent(sessionId)
         session = found?.agent?.session
       }
+      if (typeof titles?.rename !== 'function') return 'no-sessionTitle-service'
       if (session === undefined) return 'not-live'
-      const accepted = titles.rename(session, title)
-      return accepted !== undefined && typeof accepted.title === 'string' ? 'renamed' : 'renamed?'
+      titles.rename(session, title)
+      return 'renamed'
     } catch (error) {
       this.ctx.logger?.warn?.(`agent-software-session-ui: rename ${sessionId} failed: ${String(error?.message ?? error)}`)
       return 'failed'
@@ -265,7 +313,7 @@ export class AgentSoftwareSessionUi extends Service {
     const { roles, source: rolesSource } = this.roles()
     const sessionRead = this.sessionEvents(sessionId)
     const title = AgentSoftwareSessionUi.titleOf(sessionRead.events)
-    const mapping = resolveMapping({ sessionId, sessionTitle: title, roles })
+    const mapping = resolveMapping({ sessionId, sessionTitle: title, events: sessionRead.events, roles })
     const errors = []
     if (sessionRead.error !== null) errors.push({ source: 'session-log', message: sessionRead.error })
     if (mapping === null) {
@@ -376,11 +424,26 @@ export function apply(ctx, config) {
   if (ctx.get(SERVICE_KEY) !== undefined) {
     throw new Error('agentSoftwareSessionUi 已被另一个插件注册；请只启用一个 agent-software-session-ui。')
   }
-  new AgentSoftwareSessionUi(ctx, { getConfig: () => config ?? {} })
+  const service = new AgentSoftwareSessionUi(ctx, { getConfig: () => config ?? {} })
+  let settings
   try {
-    const settings = readConfig(config ?? {})
+    settings = readConfig(config ?? {})
     ctx.logger?.info?.(
       `[agent-software-session-ui] ready; namespace=agentSoftwareSessionUi, pageSize=${settings.pageSize}, titleSync=${settings.titleSync}`,
     )
-  } catch {}
+  } catch {
+    settings = readConfig({})
+  }
+  // Employee session names must hold WITHOUT anyone opening the activity tab:
+  // run one sync pass at activation and keep a slow backstop pass going, so
+  // sessions created later (new hires mid-trial) and titles that drift get
+  // pinned to the employee name too. Both are best-effort and idempotent.
+  if (settings.titleSync) {
+    void service.runTitleSync()
+    if (Number.isInteger(settings.titleSyncIntervalMs) && settings.titleSyncIntervalMs > 0) {
+      const handle = setInterval(() => { void service.runTitleSync() }, settings.titleSyncIntervalMs)
+      handle.unref?.()
+      ctx.effect(() => () => clearInterval(handle), 'agent-software-session-ui: title sync backstop')
+    }
+  }
 }

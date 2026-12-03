@@ -8,15 +8,20 @@
  *
  *  1. `recorded-session-id` — a role whose `state.json` records this exact
  *     `sessionId` (written by agent-software-roles at hire). Authoritative.
- *  2. `session-name` — the session title equals a role id or a role display
+ *  2. `subagent-label` — the session log's `subagent/descriptor` event carries
+ *     `label: "role:<id>"` (frozen at hire by agent-software-roles). Also
+ *     authoritative, and it survives a wrong or regenerated title.
+ *  3. `session-name` — the session title equals a role id or a role display
  *     name (exact, case-insensitive). This is the fallback for sessions whose
  *     recorded id drifted, and it honors hand-renamed sessions.
  *
- * `titleSyncPlan` computes the renames that make rule 2 true: for every role
+ * `titleSyncPlan` computes the renames that make rule 3 true: for every role
  * with a known session, pin the session title to the role id whenever the
- * current title differs. The Host applies the plan through the `sessionTitle`
- * service (a pinned `user` title stops the automatic titler from overwriting
- * it), gated by the `titleSync` config.
+ * current title differs. The Host applies the plan through DSH's
+ * `sessionController.rename` (the same operation the GUI's rename action
+ * uses, which loads persisted sessions safely) or `sessionTitle.rename` for
+ * sessions live in the process, gated by the `titleSync` config and re-run
+ * periodically so titles created or drifted *after* install still converge.
  *
  * Everything here is pure: the Host injects the role list and the current
  * titles, tests inject fixtures.
@@ -25,7 +30,29 @@
  */
 
 /** How a session was matched to an employee. */
-export const MAPPING_KINDS = Object.freeze(['recorded-session-id', 'session-name'])
+export const MAPPING_KINDS = Object.freeze(['recorded-session-id', 'subagent-label', 'session-name'])
+
+/**
+ * Extract the employee id from a session log's `subagent/descriptor` label.
+ *
+ * Role sessions are created with `label: "role:<roleId>"`; the descriptor is
+ * frozen in the log at hire, so it still identifies the employee after the
+ * automatic titler has renamed the session.
+ *
+ * @param {readonly any[]} events session log events
+ * @returns {string|null} role id or null
+ */
+export function roleLabelOf(events) {
+  for (let index = (events?.length ?? 0) - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event?.type !== 'subagent/descriptor') continue
+    const label = event?.data?.label
+    if (typeof label !== 'string') continue
+    const match = /^role:(.+)$/.exec(label.trim())
+    if (match !== null && match[1] !== '') return match[1]
+  }
+  return null
+}
 
 /**
  * @typedef {object} RoleRef
@@ -41,15 +68,25 @@ export const MAPPING_KINDS = Object.freeze(['recorded-session-id', 'session-name
  * @param {object} input mapping input
  * @param {string} input.sessionId current session id
  * @param {string|null} [input.sessionTitle] current session title (folded)
+ * @param {readonly any[]} [input.events] session log events (for the subagent label)
  * @param {readonly RoleRef[]} input.roles known roles
  * @returns {{ roleId: string, name: string, mappedBy: string } | null} mapping or null when the session is not an employee session
  */
-export function resolveMapping({ sessionId, sessionTitle = null, roles }) {
+export function resolveMapping({ sessionId, sessionTitle = null, events = [], roles }) {
   if (typeof sessionId !== 'string' || sessionId === '') return null
   for (const role of roles ?? []) {
     if (role === null || typeof role !== 'object') continue
     if (typeof role.sessionId === 'string' && role.sessionId === sessionId) {
       return { roleId: role.id, name: role.name ?? role.id, mappedBy: 'recorded-session-id' }
+    }
+  }
+  const labeled = roleLabelOf(events)
+  if (labeled !== null) {
+    for (const role of roles ?? []) {
+      if (role === null || typeof role !== 'object') continue
+      if (role.id.toLowerCase() === labeled.toLowerCase()) {
+        return { roleId: role.id, name: role.name ?? role.id, mappedBy: 'subagent-label' }
+      }
     }
   }
   const title = typeof sessionTitle === 'string' ? sessionTitle.trim().toLowerCase() : ''

@@ -71,6 +71,7 @@ window.__ModuleLoader__.load({
         kindClient: '客户通道',
         mappedBy: '映射依据',
         mappedByRecorded: '角色登记的会话 id',
+        mappedByLabel: '子代理标记 role:<员工>',
         mappedBySessionName: '会话名',
         employee: '员工',
         sessionTitle: '会话标题',
@@ -133,6 +134,7 @@ window.__ModuleLoader__.load({
         kindClient: 'Client channel',
         mappedBy: 'Mapped by',
         mappedByRecorded: 'recorded session id',
+        mappedByLabel: 'subagent label role:<employee>',
         mappedBySessionName: 'session name',
         employee: 'Employee',
         sessionTitle: 'Session title',
@@ -596,7 +598,11 @@ window.__ModuleLoader__.load({
           h('h2', { className: 'assu-title' }, t.title),
           mapping ? h('span', { className: 'assu-chip' }, `${t.employee}: ${mapping.name}（${mapping.roleId}）`) : null,
           data && data.title ? h('span', { className: 'assu-chip' }, `${t.sessionTitle}: ${data.title}`) : null,
-          mapping ? h('span', { className: 'assu-chip' }, `${t.mappedBy}: ${mapping.mappedBy === 'session-name' ? t.mappedBySessionName : t.mappedByRecorded}`) : null,
+          mapping ? h('span', { className: 'assu-chip' }, `${t.mappedBy}: ${({
+            'recorded-session-id': t.mappedByRecorded,
+            'subagent-label': t.mappedByLabel,
+            'session-name': t.mappedBySessionName,
+          })[mapping.mappedBy] || mapping.mappedBy}`) : null,
           h('button', {
             type: 'button',
             className: 'assu-btn assu-btn-primary',

@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeRoles, resolveMapping, titleSyncPlan } from '../lib/mapping.js'
+import { normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan } from '../lib/mapping.js'
 
 const ROLES = [
   { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo' },
@@ -62,4 +62,54 @@ test('normalizeRoles keeps ids and sessions, drops id-less rows', () => {
     { id: 'CEO', name: 'Lin Zong', sessionId: 'sess-ceo', retired: true },
     { id: 'HR', name: 'HR', sessionId: 'sess-hr', retired: false },
   ])
+})
+
+test('roleLabelOf reads the frozen subagent descriptor label', () => {
+  const events = [
+    { type: 'session', seq: 1 },
+    { type: 'subagent/descriptor', seq: 2, data: { version: 3, mode: 'continuable', label: 'role:qa_engineer' } },
+  ]
+  assert.equal(roleLabelOf(events), 'qa_engineer')
+  assert.equal(roleLabelOf([{ type: 'session', seq: 1 }]), null)
+  assert.equal(roleLabelOf([{ type: 'subagent/descriptor', data: { label: 'role:' } }]), null)
+  assert.equal(roleLabelOf([]), null)
+  assert.equal(roleLabelOf(undefined), null)
+})
+
+test('resolveMapping matches by subagent label when the title is wrong', () => {
+  const events = [{ type: 'subagent/descriptor', seq: 2, data: { label: 'role:CEO' } }]
+  const mapping = resolveMapping({
+    sessionId: 'sess-x',
+    sessionTitle: '你是「Lin Zong」，岗位：首席', // the auto-titler's wrong title
+    events,
+    roles: ROLES,
+  })
+  assert.deepEqual(mapping, { roleId: 'CEO', name: 'Lin Zong', mappedBy: 'subagent-label' })
+})
+
+test('resolveMapping prefers the recorded id over the subagent label', () => {
+  const events = [{ type: 'subagent/descriptor', seq: 2, data: { label: 'role:CFO' } }]
+  const mapping = resolveMapping({ sessionId: 'sess-ceo', sessionTitle: null, events, roles: ROLES })
+  assert.equal(mapping.mappedBy, 'recorded-session-id')
+  assert.equal(mapping.roleId, 'CEO')
+})
+
+test('titleSyncPlan covers sessions created after install (new hires)', () => {
+  const roles = [...ROLES, { id: 'frontend_dev_1', name: '前端开发', sessionId: 'sess-dev-new' }]
+  const titles = new Map([
+    ['sess-ceo', 'CEO'], // already pinned
+    ['sess-cfo', '你是「Qian Cai」，岗位：首席'], // still wrong
+    ['sess-dev-new', '你是「前端开发」，岗位：前端'], // brand-new hire, wrongly titled
+  ])
+  const plan = titleSyncPlan({ roles, currentTitleOf: id => titles.get(id) ?? null })
+  assert.deepEqual(plan.map(item => item.roleId).sort(), ['CFO', 'frontend_dev_1'])
+})
+
+test('titleSyncPlan re-pins a title that drifted after pinning', () => {
+  const titles = new Map([
+    ['sess-ceo', '你是「Lin Zong」，岗位：首席'], // drifted back to the auto title
+    ['sess-cfo', 'CFO'], // still pinned
+  ])
+  const plan = titleSyncPlan({ roles: ROLES, currentTitleOf: id => titles.get(id) ?? null })
+  assert.deepEqual(plan.map(item => item.to), ['CEO'])
 })
