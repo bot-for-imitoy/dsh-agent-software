@@ -62,7 +62,11 @@ export class AgentSoftwareSessionUi extends Service {
     super(ctx, SERVICE_KEY)
     this.typertRemote = bindTypertRemote(this, SERVICE_KEY, { namespace: 'agentSoftwareSessionUi' })
     this.getConfig = options.getConfig
-    this.logReader = createLogReader()
+    this.logReader = options.logReader ?? createLogReader()
+    /** TTL of `rolesCached()` in milliseconds (0 disables caching; tests use that). */
+    this.rolesCacheMs = 2000
+    /** @type {{ at: number, value: object } | undefined} */
+    this._rolesCache = undefined
   }
 
   /**
@@ -231,27 +235,49 @@ export class AgentSoftwareSessionUi extends Service {
 
   /**
    * Pin one session's title right now when it belongs to an employee and its
-   * title is wrong (the name-at-touch path; the session is live here).
+   * title is wrong (the eager name-at-touch path; the session is live here).
+   *
+   * Returns `true` only when the session is settled: its title is pinned or
+   * already correct. A session whose mapping has not resolved yet (a brand-new
+   * role session before `state.json`/descriptor land) returns `false` and is
+   * retried on its next event — naming is eager, not UI-touch-lazy.
    *
    * @param {string} sessionId session id
    * @param {object} session live session object
-   * @returns {Promise<void>} resolves after the attempt
+   * @returns {Promise<boolean>} whether the session is settled
    */
   async pinIfEmployee(sessionId, session) {
     try {
-      const { roles } = this.roles()
+      const { roles } = this.rolesCached()
       const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
       const title = AgentSoftwareSessionUi.titleOf(events)
       const mapping = resolveMapping({ sessionId, sessionTitle: title, events, roles })
-      if (mapping === null) return
-      if (typeof title === 'string' && title.trim().toLowerCase() === mapping.roleId.toLowerCase()) return
+      if (mapping === null) return false
+      if (typeof title === 'string' && title.trim().toLowerCase() === mapping.roleId.toLowerCase()) return true
       const titles = this.ctx.get('sessionTitle')
-      if (typeof titles?.rename !== 'function') return
+      if (typeof titles?.rename !== 'function') return false
       titles.rename(session, mapping.roleId)
       this.ctx.logger?.info?.(`agent-software-session-ui: pinned session ${sessionId} to employee name ${mapping.roleId}`)
+      return true
     } catch (error) {
       this.ctx.logger?.warn?.(`agent-software-session-ui: name-at-touch ${sessionId} failed: ${String(error?.message ?? error)}`)
+      return false
     }
+  }
+
+  /**
+   * The role list with a tiny TTL cache, so eager per-event mapping checks
+   * stay cheap on busy sessions (two-second staleness is irrelevant for
+   * naming).
+   *
+   * @returns {{ roles: object[], source: string }} normalized roles and their source
+   */
+  rolesCached() {
+    const now = Date.now()
+    if (this._rolesCache !== undefined && now - this._rolesCache.at < this.rolesCacheMs) return this._rolesCache.value
+    const value = this.roles()
+    this._rolesCache = { at: now, value }
+    return value
   }
 
   /**
@@ -487,19 +513,24 @@ export function apply(ctx, config) {
       handle.unref?.()
       ctx.effect(() => () => clearInterval(handle), 'agent-software-session-ui: title sync backstop')
     }
-    // Name-at-touch: when a mapped employee session becomes live in THIS
-    // process (a hired role session in the hiring process, or a session the
-    // user opens), pin its title on the spot. This is the one rename path DSH
-    // permits for subagent-owned role sessions — the session object is live
-    // here — and it covers sessions created after install.
-    const checked = new WeakSet()
+    // Eager name-at-touch: pin the title the MOMENT the employee↔session
+    // mapping resolves — the `subagent/descriptor` event freezes `role:<id>`
+    // in the log at hire, `state.json` records the session id right after —
+    // with zero UI interaction. A session whose mapping has not resolved yet
+    // is retried on its next event (never marked settled on failure), so the
+    // pin lands as soon as the mapping exists. This is the one rename path
+    // DSH permits for subagent-owned role sessions (the session is live here).
+    const settled = new WeakSet()
+    const TRIGGERS = new Set(['session', 'subagent/descriptor', 'session/title', 'user/message', 'assistant/message'])
     const off = ctx.on('session/event', (session, event) => {
       try {
+        if (settled.has(session)) return
+        if (!TRIGGERS.has(event?.type)) return
         const sessionId = session?.id
-        if (typeof sessionId !== 'string' || checked.has(session)) return
-        if (event?.type !== 'user/message' && event?.type !== 'assistant/message' && event?.type !== 'session/title') return
-        checked.add(session)
-        void service.pinIfEmployee(sessionId, session)
+        if (typeof sessionId !== 'string' || sessionId === '') return
+        void service.pinIfEmployee(sessionId, session).then(ok => {
+          if (ok === true) settled.add(session)
+        }, () => {})
       } catch {
         // Observation must never break the session.
       }

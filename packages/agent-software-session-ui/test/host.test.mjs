@@ -501,3 +501,58 @@ test('naming: cold subagent sessions are renamed via agents.resume when the cont
   assert.deepEqual([...fakes.state.titles.values()].sort(), ['CEO', 'CFO'])
   await ctx.fiber.dispose()
 })
+
+test('naming: eager — the moment the mapping resolves the title pins, with zero UI touches', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  service.rolesCacheMs = 0
+  // A brand-new hire: the session appears in THIS process with its frozen
+  // role: label — no tab opened, no Remote call made.
+  fakes.state.roles.push({ id: 'qa_engineer', name: '测试', sessionId: 'sess-qa-new', retired: false })
+  fakes.state.titles.set('sess-qa-new', '你是「测试」，岗位：质量工程师')
+  const liveSession = {
+    id: 'sess-qa-new',
+    snapshotEvents: () => [
+      { type: 'session', seq: 1, time: T, data: { origin: 'subagent' } },
+      { type: 'subagent/descriptor', seq: 2, time: T, data: { label: 'role:qa_engineer' } },
+      { type: 'session/title', seq: 3, time: T, data: { title: '你是「测试」，岗位：质量工程师', source: { kind: 'fallback' } } },
+    ],
+  }
+  ctx.emit('session/event', liveSession, { type: 'subagent/descriptor', seq: 2, data: { label: 'role:qa_engineer' } })
+  await settle()
+  assert.ok(
+    fakes.sessionTitle.renames.some(call => call.sessionId === 'sess-qa-new' && call.title === 'qa_engineer'),
+    'mapping resolution must pin the title eagerly, without any UI interaction',
+  )
+  await ctx.fiber.dispose()
+})
+
+test('naming: eager retry — an unmapped session is never settled and pins when the mapping lands', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  service.rolesCacheMs = 0
+  // The role exists but its state.json session id is not written yet.
+  fakes.state.roles.push({ id: 'qa_engineer', name: '测试', sessionId: null, retired: false })
+  const events = [{ type: 'session', seq: 1, time: T, data: { origin: 'subagent' } }]
+  const liveSession = { id: 'sess-mystery', snapshotEvents: () => [...events] }
+  ctx.emit('session/event', liveSession, { type: 'user/message', seq: 2, time: T, data: {} })
+  await settle()
+  assert.ok(!fakes.sessionTitle.renames.some(call => call.sessionId === 'sess-mystery'), 'unmapped sessions must not be renamed')
+  // The mapping resolves a moment later (the role: descriptor lands)…
+  events.push({ type: 'subagent/descriptor', seq: 3, time: T + 500, data: { label: 'role:qa_engineer' } })
+  ctx.emit('session/event', liveSession, { type: 'subagent/descriptor', seq: 3, data: { label: 'role:qa_engineer' } })
+  await settle()
+  assert.ok(
+    fakes.sessionTitle.renames.some(call => call.sessionId === 'sess-mystery' && call.title === 'qa_engineer'),
+    'the first event after mapping resolution must pin the title (retry, not settle-on-failure)',
+  )
+  await ctx.fiber.dispose()
+})
