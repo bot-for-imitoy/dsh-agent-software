@@ -1615,18 +1615,91 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Localized label for a coarse clock state key.
+     *
+     * @param {string} key state key
+     * @param {string} lang language
+     * @returns {string} label
+     */
+    function clockStateLabel(key, lang) {
+      const table = {
+        running: lang === 'en' ? 'Running' : '运行中',
+        'waiting-for-tasks': lang === 'en' ? 'Waiting for tasks' : '等待任务',
+        paused: lang === 'en' ? 'Paused' : '已暂停',
+        stopped: lang === 'en' ? 'Stopped' : '已停止',
+      }
+      return table[key] || String(key || '—')
+    }
+
+    /**
+     * Localized reason for one clock state transition.
+     *
+     * @param {{ reason?: string }} transition transition record
+     * @param {string} lang language
+     * @returns {string} reason text
+     */
+    function clockTransitionReason(transition, lang) {
+      const table = {
+        'day-start-empty-queue': lang === 'en' ? 'the day started with no upcoming task' : '上班时任务队列没有待办任务',
+        'work-arrival': lang === 'en' ? 'new work arrived' : '新任务/客户消息到达',
+        'manual-pause': lang === 'en' ? 'paused manually' : '手动点击暂停',
+        'manual-resume': lang === 'en' ? 'resumed manually' : '手动点击继续',
+        started: lang === 'en' ? 'clock started' : '时钟启动',
+        stopped: lang === 'en' ? 'clock stopped' : '时钟停止',
+      }
+      return table[transition?.reason] || String(transition?.reason || '—')
+    }
+
+    /**
+     * One transition line: `12-03 08:00 运行中 → 等待任务（上班时任务队列没有
+     * 待办任务）`. The round-1 rerun needed this: resume with an empty queue goes
+     * back to waiting within seconds (by design), and without the visible reason
+     * it read as a bug.
+     *
+     * @param {object} transition transition record
+     * @param {string} lang language
+     * @returns {string} line
+     */
+    function clockTransitionText(transition, lang) {
+      const stamp = String(transition?.atVirtual || '').slice(0, 16).replace('T', ' ')
+      return `${stamp} ${clockStateLabel(transition?.from, lang)} → ${clockStateLabel(transition?.to, lang)}`
+        + `（${clockTransitionReason(transition, lang)}）`
+    }
+
+    /**
      * Clock status pill + one-line explanation (used by the clock card and the
      * overview banner; exported for render tests).
+     *
+     * The three states (运行中 / 已暂停 / 等待任务) stay as they are; on top of
+     * them the block narrates two automation facts the boss asked for:
+     * a "正在快进（无任务）" chip while the idle-skip run is skipping empty days,
+     * and the recent state transitions with their reasons.
      *
      * @param {{ value: object, lang: string }} props clock snapshot + language
      * @returns {object} element
      */
     function ClockStatus(props) {
       const value = props.value || {}
-      const status = clockStatusOf({ ...value, lang: props.lang })
-      return h('div', { className: 'asp-inline', 'data-clock-status': status.key },
-        h(Pill, { tone: status.tone }, status.label),
-        h('span', { className: 'asp-hint' }, status.hint))
+      const lang = props.lang === 'en' ? 'en' : 'zh'
+      const status = clockStatusOf({ ...value, lang })
+      const streak = Number.isInteger(value.autoSkip?.streak) && value.autoSkip.streak > 0 ? value.autoSkip.streak : 0
+      const transitions = [value.autoPause?.previousTransition, value.autoPause?.lastTransition]
+        .filter(entry => entry !== null && typeof entry === 'object')
+      return h('div', { 'data-clock-status': status.key },
+        h('div', { className: 'asp-inline' },
+          h(Pill, { tone: status.tone }, status.label),
+          streak > 0 ? h('span', { 'data-clock-fastforward': '1' },
+            h(Pill, { tone: 'warn' }, lang === 'en' ? 'Fast-forwarding (no tasks)' : '正在快进（无任务）')) : null,
+          h('span', { className: 'asp-hint' }, status.hint)),
+        streak > 0 ? h('div', { className: 'asp-hint', 'data-clock-fastforward-note': '1' },
+          lang === 'en'
+            ? `Skipped ${streak} idle day(s) in a row (each with its daily summary generated first); new task or customer message stops the run.`
+            : `已连续跳过 ${streak} 个空闲日（每天先生成当日日终总结再进入下一天）；新任务或客户消息到达即停止快进。`) : null,
+        transitions.map((entry, index) => h('div', {
+          key: index,
+          className: 'asp-hint',
+          'data-clock-transition': String(entry.reason || ''),
+        }, `${lang === 'en' ? 'State change' : '状态变化'}：${clockTransitionText(entry, lang)}`)))
     }
 
     /**

@@ -110,6 +110,15 @@ export function createClock(options) {
   /** Last idle-skip performed by the automation, for the panel. */
   /** @type {object | null} */
   let idleSkipLast = null
+  /** Consecutive empty days skipped by the automation (a "fast-forward run"). */
+  let idleSkipStreak = 0
+  /** @type {string | null} */
+  let idleSkipStreakFrom = null
+  /** Last/previous clock state change, so the panel can explain what happened. */
+  /** @type {object | null} */
+  let lastTransition = null
+  /** @type {object | null} */
+  let previousTransition = null
 
   // Restore the virtual instant (and the day anchor) before anything reads it.
   // A first run opens at today's shift start (default 08:00) unless the profile
@@ -125,6 +134,10 @@ export function createClock(options) {
       paused = true
       pauseReason = 'waiting-for-tasks'
     }
+    idleSkipStreak = restored.idleSkip?.streak ?? 0
+    idleSkipStreakFrom = restored.idleSkip?.streakFrom ?? null
+    lastTransition = restored.lastTransition ?? null
+    previousTransition = restored.previousTransition ?? null
     try {
       logger.info?.(`[agent-software-clock] 恢复虚拟时间 ${new Date(simMs).toISOString()}（第 ${dayIndexAt(simMs)} 天${restored.waiting === true ? '，等待任务' : ''}）`)
     } catch {}
@@ -204,7 +217,21 @@ export function createClock(options) {
     // until the next day start. Manual pauses do not persist.
     const savedPauseReason = typeof state.pauseReason === 'string' ? state.pauseReason : null
     const waiting = state.paused === true && savedPauseReason === 'waiting-for-tasks'
-    return { simMs: savedMs, anchorDate: savedAnchor, legacy, waiting }
+    // The fast-forward streak and the last transitions survive too, so the
+    // panel can still explain the state after a restart.
+    const savedIdleSkip = state.idleSkip !== null && typeof state.idleSkip === 'object' ? state.idleSkip : {}
+    return {
+      simMs: savedMs,
+      anchorDate: savedAnchor,
+      legacy,
+      waiting,
+      idleSkip: {
+        streak: Number.isInteger(savedIdleSkip.streak) && savedIdleSkip.streak > 0 ? savedIdleSkip.streak : 0,
+        streakFrom: typeof savedIdleSkip.streakFrom === 'string' ? savedIdleSkip.streakFrom : null,
+      },
+      lastTransition: state.lastTransition !== null && typeof state.lastTransition === 'object' ? state.lastTransition : null,
+      previousTransition: state.previousTransition !== null && typeof state.previousTransition === 'object' ? state.previousTransition : null,
+    }
   }
 
   /**
@@ -229,6 +256,9 @@ export function createClock(options) {
         paused: paused === true,
         pauseReason,
         running: running === true,
+        idleSkip: { streak: idleSkipStreak, streakFrom: idleSkipStreakFrom },
+        lastTransition,
+        previousTransition,
         savedAt: new Date(real).toISOString(),
       })
       lastPersistRealMs = real
@@ -634,6 +664,9 @@ export function createClock(options) {
     // A day just started: with no upcoming task the company auto-pauses in the
     // explicit "waiting for tasks" state instead of running empty.
     checkDayStartAutoPause()
+    // A real day rollover (worked day / manual / timeout) ends the
+    // fast-forward run; only the idle skip keeps it counting.
+    if (reason !== 'idle-skip') clearIdleSkipStreak()
     autoAdvance.last = { ...summary }
     persistState(true)
     return summary
@@ -681,6 +714,57 @@ export function createClock(options) {
   // --- idle-skip / waiting-for-tasks automation -----------------------------
 
   /**
+   * Coarse clock state for transition records and the panel.
+   *
+   * @returns {'running' | 'waiting-for-tasks' | 'paused' | 'stopped'} state key
+   */
+  function stateKey() {
+    if (paused) return pauseReason === 'waiting-for-tasks' ? 'waiting-for-tasks' : 'paused'
+    return running ? 'running' : 'stopped'
+  }
+
+  /**
+   * Record one clock state change for the panel ("what happened, and why").
+   *
+   * The round-1 rerun made this necessary: resume with an empty queue goes
+   * back to `waiting-for-tasks` within seconds (correct by design), but with no
+   * visible reason it read as a bug. The last two transitions carry their
+   * reason so the panel can narrate the sequence.
+   *
+   * @param {string} from state before the change
+   * @param {string} reason machine-readable reason
+   * @param {object} [extra] extra fields (e.g. `{ source }`)
+   * @returns {void}
+   */
+  function recordTransition(from, reason, extra = {}) {
+    const to = stateKey()
+    if (from === to) return
+    previousTransition = lastTransition
+    lastTransition = {
+      at: new Date(now()).toISOString(),
+      atVirtual: `${dateKey(simMs, settings.timezone)}T${timeKey(simMs, settings.timezone)}:00`,
+      from,
+      to,
+      reason,
+      ...extra,
+    }
+    persistState(true)
+  }
+
+  /**
+   * Forget the fast-forward streak: real work arrived or is queued, so the
+   * company is no longer running through empty days.
+   *
+   * @returns {void}
+   */
+  function clearIdleSkipStreak() {
+    if (idleSkipStreak === 0 && idleSkipStreakFrom === null) return
+    idleSkipStreak = 0
+    idleSkipStreakFrom = null
+    persistState(true)
+  }
+
+  /**
    * Freeze the company in the explicit "waiting for tasks" state.
    *
    * The panel reads `pauseReason` and shows a clear status instead of a dead
@@ -690,11 +774,13 @@ export function createClock(options) {
    * @returns {void}
    */
   function pauseForTasks() {
+    const from = stateKey()
     paused = true
     pauseReason = 'waiting-for-tasks'
     cancelAutoAdvance()
     stopInterval()
     lastRealMs = undefined
+    recordTransition(from, 'day-start-empty-queue')
     persistState(true)
     logger.info?.('[agent-software-clock] 新的一天开始且任务队列没有待办任务：公司自动暂停，进入“等待任务”；新任务或客户消息到达后自动恢复。')
   }
@@ -738,10 +824,19 @@ export function createClock(options) {
     // One automatic skip per date (same idempotency as the automatic advance).
     if (autoAdvance.completedDates.has(date)) return
     const occupancy = readOccupancy()
-    if (occupancy.busy) return
+    if (occupancy.busy) {
+      // Somebody is working: this is a real workday, not a fast-forward run.
+      clearIdleSkipStreak()
+      return
+    }
     if (occupancy.total === 0) return
     const queue = readTaskQueue()
-    if (!queue.known || queue.pending > 0) return
+    if (!queue.known) return
+    if (queue.pending > 0) {
+      // Real work is queued: the fast-forward run is over.
+      clearIdleSkipStreak()
+      return
+    }
     performIdleSkip({ occupancy, queue })
   }
 
@@ -782,6 +877,10 @@ export function createClock(options) {
         occupancy: { busy: occupancy.busy, working: occupancy.working, resting: occupancy.resting, total: occupancy.total },
         queue: { pending: queue.pending, total: queue.total },
       }
+      // Fast-forward run bookkeeping: the panel must be able to say "正在快进
+      // （无任务）" instead of letting dates fly by like a runaway clock.
+      idleSkipStreak += 1
+      if (idleSkipStreakFrom === null) idleSkipStreakFrom = date
       logger.info?.(
         `[agent-software-clock] 全员空闲且任务队列为空（pending=0）：已生成 ${date} 日终总结，跳过当天剩余时间 → ${summary.to}（第 ${summary.dayIndex} 天）。`,
       )
@@ -808,10 +907,12 @@ export function createClock(options) {
     if (!running || !paused || pauseReason !== 'waiting-for-tasks') {
       return { resumed: false, paused }
     }
+    const from = stateKey()
     paused = false
     pauseReason = null
     lastRealMs = now()
     startInterval()
+    recordTransition(from, 'work-arrival', { source })
     persistState(true)
     logger.info?.(`[agent-software-clock] 新工作到达（${source}）：自动恢复公司时钟。`)
     return { resumed: true, paused: false }
@@ -924,6 +1025,7 @@ export function createClock(options) {
      */
     start() {
       if (running) return
+      const from = stateKey()
       running = true
       // A restored "waiting for tasks" pause survives start(): the company
       // comes back waiting (the panel says so); `notifyWorkArrived()` or the
@@ -934,6 +1036,7 @@ export function createClock(options) {
       }
       lastRealMs = now()
       if (!paused) startInterval()
+      recordTransition(from, 'started')
       // Starting changes `running`/`phase`, so the on-disk snapshot must follow
       // immediately: a summary read right after boot would otherwise show the
       // pre-start value (including the legacy-upgrade write).
@@ -954,11 +1057,13 @@ export function createClock(options) {
      */
     pause(reason = 'manual') {
       if (!running || paused) return
+      const from = stateKey()
       paused = true
       pauseReason = reason === 'waiting-for-tasks' ? 'waiting-for-tasks' : 'manual'
       cancelAutoAdvance()
       stopInterval()
       lastRealMs = undefined
+      recordTransition(from, pauseReason === 'waiting-for-tasks' ? 'day-start-empty-queue' : 'manual-pause')
       persistState(true)
     },
 
@@ -974,10 +1079,12 @@ export function createClock(options) {
         return
       }
       if (!paused) return
+      const from = stateKey()
       paused = false
       pauseReason = null
       lastRealMs = now()
       startInterval()
+      recordTransition(from, 'manual-resume')
       persistState(true)
     },
 
@@ -987,12 +1094,14 @@ export function createClock(options) {
      * @returns {void}
      */
     stop() {
+      const from = stateKey()
       running = false
       paused = false
       pauseReason = null
       lastRealMs = undefined
       cancelAutoAdvance()
       stopInterval()
+      recordTransition(from, 'stopped')
       persistState(true)
     },
 
@@ -1247,10 +1356,14 @@ export function createClock(options) {
         taskQueue: lastQueue === null ? null : { ...lastQueue },
         autoSkip: {
           enabled: settings.autoSkipIdleDay,
+          streak: idleSkipStreak,
+          streakFrom: idleSkipStreakFrom,
           last: idleSkipLast,
         },
         autoPause: {
           enabled: settings.autoPauseWithoutWork,
+          lastTransition,
+          previousTransition,
         },
       }
     },

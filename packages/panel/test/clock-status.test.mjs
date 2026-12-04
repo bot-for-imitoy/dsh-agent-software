@@ -179,3 +179,70 @@ test('the overview page surfaces the company state, so a paused company is never
   const text = out.text.join(' ')
   assert.match(text, /等待任务/, 'the overview must show the waiting state at a glance')
 })
+
+test('fix 3: the panel explains a fast-forward run with 正在快进（无任务）', () => {
+  const value = clockValue({
+    paused: true,
+    pauseReason: 'waiting-for-tasks',
+    waitingForTasks: true,
+    now: { phase: 'off' },
+    autoSkip: { streak: 3, streakFrom: '2026-12-04' },
+    autoPause: { enabled: true },
+  })
+  const zh = render({ type: ClockStatus, props: { value, lang: 'zh' }, children: [] })
+  const zhText = zh.text.join(' ')
+  assert.match(zhText, /正在快进（无任务）/, 'the fast-forward indicator must be on screen')
+  assert.match(zhText, /已连续跳过 3 个空闲日/, 'the skipped-day count must be on screen')
+  assert.match(zhText, /先生成当日日终总结/, 'the summary-first behaviour must be explained')
+  // The three-state rendering stays intact next to the new indicator.
+  assert.match(zhText, /等待任务/)
+  assert.equal(zh.tags.find(tag => tag.attrs?.['data-clock-status']).attrs['data-clock-status'], 'waiting')
+  assert.ok(zh.tags.some(tag => tag.attrs?.['data-clock-fastforward'] === '1'), 'the chip must be machine-findable')
+
+  const en = render({ type: ClockStatus, props: { value, lang: 'en' }, children: [] })
+  const enText = en.text.join(' ')
+  assert.match(enText, /Fast-forwarding \(no tasks\)/)
+  assert.match(enText, /Skipped 3 idle day/)
+})
+
+test('fix 3: no fast-forward chip outside a run', () => {
+  const out = render({ type: ClockStatus, props: { value: clockValue(), lang: 'zh' }, children: [] })
+  assert.doesNotMatch(out.text.join(' '), /正在快进/)
+  assert.equal(out.tags.some(tag => tag.attrs?.['data-clock-fastforward'] === '1'), false)
+})
+
+test('fix 4: the panel narrates resume-then-waiting with visible reasons', () => {
+  const value = clockValue({
+    paused: true,
+    pauseReason: 'waiting-for-tasks',
+    waitingForTasks: true,
+    now: { phase: 'off' },
+    autoSkip: { streak: 1, streakFrom: '2026-12-04' },
+    autoPause: {
+      enabled: true,
+      previousTransition: {
+        atVirtual: '2026-12-05T08:00:00',
+        from: 'waiting-for-tasks',
+        to: 'running',
+        reason: 'work-arrival',
+        source: 'client',
+      },
+      lastTransition: {
+        atVirtual: '2026-12-06T08:00:00',
+        from: 'running',
+        to: 'waiting-for-tasks',
+        reason: 'day-start-empty-queue',
+      },
+    },
+  })
+  const out = render({ type: ClockStatus, props: { value, lang: 'zh' }, children: [] })
+  const text = out.text.join(' ')
+  // The whole story reads as designed behaviour, not as a bug.
+  assert.match(text, /2026-12-05 08:00 等待任务 → 运行中（新任务\/客户消息到达）/)
+  assert.match(text, /2026-12-06 08:00 运行中 → 等待任务（上班时任务队列没有待办任务）/)
+  const markers = out.tags.filter(tag => tag.attrs?.['data-clock-transition'])
+  assert.deepEqual(markers.map(tag => tag.attrs['data-clock-transition']), ['work-arrival', 'day-start-empty-queue'])
+
+  const en = render({ type: ClockStatus, props: { value, lang: 'en' }, children: [] })
+  assert.match(en.text.join(' '), /Waiting for tasks → Running（new work arrived）/)
+})

@@ -309,3 +309,100 @@ test('scenario 2: the waiting-for-tasks pause survives a restart', () => {
   assert.equal(arrival.resumed, true)
   assert.equal(reborn.now().paused, false)
 })
+
+test('fix 3: the fast-forward streak counts skipped empty days (正在快进（无任务）)', () => {
+  const { clock } = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  clock.start()
+
+  // First empty day: skip → the company waits at the next day start.
+  clock.tick()
+  assert.equal(clock.now().date, '2026-01-06')
+  assert.equal(clock.panel().autoSkip.streak, 1)
+  assert.equal(clock.panel().autoSkip.streakFrom, '2026-01-05')
+
+  // Wake-ups without real work (the r1 run resumed like this between hops)
+  // keep the run going: the next empty day is skipped too and the streak grows.
+  clock.notifyWorkArrived({ source: 'task' })
+  clock.tick()
+  assert.equal(clock.now().date, '2026-01-07')
+  assert.equal(clock.panel().autoSkip.streak, 2, 'the run keeps counting while the days stay empty')
+  assert.equal(clock.panel().autoSkip.streakFrom, '2026-01-05')
+})
+
+test('fix 3: real work or a worked day ends the fast-forward run', () => {
+  // (a) queued work ends it on the next check (work arrives → resume → tick)
+  const { clock, probes } = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  clock.start()
+  clock.tick()
+  assert.equal(clock.panel().autoSkip.streak, 1)
+  probes.pending = 1
+  clock.notifyWorkArrived({ source: 'task' })
+  clock.tick()
+  assert.equal(clock.panel().autoSkip.streak, 0, 'queued work ends the run')
+  assert.equal(clock.panel().autoSkip.streakFrom, null)
+
+  // (b) a busy role ends it too
+  const second = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  second.clock.start()
+  second.clock.tick()
+  assert.equal(second.clock.panel().autoSkip.streak, 1)
+  second.probes.busy = true
+  second.probes.working = ['ada']
+  second.clock.notifyWorkArrived({ source: 'task' })
+  second.clock.tick()
+  assert.equal(second.clock.panel().autoSkip.streak, 0, 'a working role ends the run')
+
+  // (c) a real (non-idle-skip) day rollover ends it
+  const third = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  third.clock.start()
+  third.clock.tick()
+  assert.equal(third.clock.panel().autoSkip.streak, 1)
+  third.clock.advanceToNextDay() // manual advance is not the automation fast-forward
+  assert.equal(third.clock.panel().autoSkip.streak, 0)
+})
+
+test('fix 4: state transitions carry their reason (resume-then-waiting explained)', () => {
+  const { clock } = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  clock.start()
+  clock.advanceToNextDay() // day start, empty queue → waiting
+  let panel = clock.panel()
+  assert.equal(panel.autoPause.lastTransition.reason, 'day-start-empty-queue')
+  assert.equal(panel.autoPause.lastTransition.from, 'running')
+  assert.equal(panel.autoPause.lastTransition.to, 'waiting-for-tasks')
+  assert.equal(panel.autoPause.lastTransition.atVirtual, '2026-01-06T08:00:00')
+
+  // The human resumes with an empty queue — within a tick the automation waits
+  // again. The two transitions must tell that story, so it never reads as a bug.
+  clock.notifyWorkArrived({ source: 'client' })
+  clock.tick()
+  panel = clock.panel()
+  assert.equal(panel.autoPause.previousTransition.reason, 'work-arrival', 'the resume is recorded')
+  assert.equal(panel.autoPause.previousTransition.from, 'waiting-for-tasks')
+  assert.equal(panel.autoPause.previousTransition.to, 'running')
+  assert.equal(panel.autoPause.previousTransition.source, 'client')
+  assert.equal(panel.autoPause.lastTransition.reason, 'day-start-empty-queue', 'the re-wait is recorded')
+  assert.equal(panel.autoPause.lastTransition.from, 'running')
+})
+
+test('fix 4: transitions survive a restart alongside the waiting state', () => {
+  const first = fixture(Date.UTC(2026, 0, 5, 9, 0))
+  first.clock.start()
+  first.clock.advanceToNextDay()
+  assert.equal(first.clock.now().waitingForTasks, true)
+  first.clock.dispose()
+
+  const reborn = createClock({
+    settings: { ...SETTINGS },
+    store: first.store,
+    now: first.time.now,
+    setIntervalFn: first.intervals.setIntervalFn,
+    clearIntervalFn: first.intervals.clearIntervalFn,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  reborn.setOccupancyProbe(() => ({ busy: false, working: [], resting: [], total: 1 }))
+  reborn.setTaskQueueProbe(() => ({ pending: 0, total: 0 }))
+  const panel = reborn.panel()
+  assert.equal(panel.waitingForTasks, true)
+  assert.equal(panel.autoPause.lastTransition.reason, 'day-start-empty-queue')
+  assert.equal(panel.autoPause.lastTransition.atVirtual, '2026-01-06T08:00:00')
+})
