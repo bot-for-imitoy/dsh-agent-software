@@ -19,7 +19,7 @@ import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
 import { buildRolePrompt, buildWakePrompt } from './prompt.js'
 import { createDelivery } from './delivery.js'
 import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
-import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
+import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findDuplicateOpenTask, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
 import { dedupeInbox } from './inbox.js'
 import {
@@ -95,9 +95,16 @@ export function createRolesService(options) {
   }
 
   /**
-   * Current simulated stamp, falling back to wall-clock time.
+   * Current simulated stamp. Fallback chain: the live clock service, then the
+   * persisted `clock.json` virtual instant, then wall-clock time.
    *
-   * @returns {{ date: string, time: string, at: string }} stamp
+   * The middle step matters at company creation: the clock plugin may not be
+   * registered yet when the roles plugin seeds the opening records (plugin
+   * load order), and wall-clock time in a `*Virtual` field is a lie the board
+   * then shows forever (round-1 rerun: the CEO opening task stamped 19:15
+   * instead of virtual 08:00). `source` records which rung answered.
+   *
+   * @returns {{ date: string, time: string, at: string, source: 'clock' | 'clock.json' | 'wall' }} stamp
    */
   function stamp() {
     let live
@@ -106,28 +113,63 @@ export function createRolesService(options) {
     } catch {
       live = undefined
     }
+    if (typeof live?.date === 'string' && typeof live?.time === 'string' && live.time !== '') {
+      return { date: live.date, time: live.time, at: new Date().toISOString(), source: 'clock' }
+    }
+    try {
+      const doc = store.readJson('clock.json', null)
+      if (typeof doc?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(doc.date)
+        && typeof doc?.time === 'string' && /^\d{2}:\d{2}/.test(doc.time)) {
+        return { date: doc.date, time: doc.time.slice(0, 5), at: new Date().toISOString(), source: 'clock.json' }
+      }
+    } catch {}
     return {
-      date: typeof live?.date === 'string' ? live.date : localDate(),
-      time: typeof live?.time === 'string' ? live.time : new Date().toTimeString().slice(0, 5),
+      date: localDate(),
+      time: new Date().toTimeString().slice(0, 5),
       at: new Date().toISOString(),
+      source: 'wall',
     }
   }
 
   /**
-   * Clock snapshot for the hire prompt.
+   * Clock snapshot for the hire prompt (and episode creation). Falls back to
+   * the persisted `clock.json` the same way `stamp()` does, so a record never
+   * carries wall-clock time in a virtual field just because the clock plugin
+   * activates a moment later than this one.
    *
    * @returns {object | null} snapshot
    */
   function clockSnapshot() {
-    const clock = ctx.get('companyClock')
-    if (clock === undefined || typeof clock.now !== 'function') return null
-    const now = clock.now()
-    const panel = typeof clock.panel === 'function' ? clock.panel() : undefined
+    let clock
+    try {
+      clock = ctx.get('companyClock')
+    } catch {
+      clock = undefined
+    }
+    if (clock !== undefined && typeof clock.now === 'function') {
+      const now = clock.now()
+      const panel = typeof clock.panel === 'function' ? clock.panel() : undefined
+      return {
+        ...now,
+        startHour: panel?.startHour ?? 8,
+        endHour: panel?.endHour ?? 18,
+        timezone: panel?.timezone ?? '',
+      }
+    }
+    const current = stamp()
+    if (current.source === 'wall') return null
+    let dayIndex = null
+    try {
+      const doc = store.readJson('clock.json', null)
+      dayIndex = Number.isInteger(doc?.dayIndex) ? doc.dayIndex : null
+    } catch {}
     return {
-      ...now,
-      startHour: panel?.startHour ?? 8,
-      endHour: panel?.endHour ?? 18,
-      timezone: panel?.timezone ?? '',
+      date: current.date,
+      time: current.time,
+      dayIndex,
+      startHour: 8,
+      endHour: 18,
+      timezone: '',
     }
   }
 
@@ -1172,6 +1214,12 @@ export function createRolesService(options) {
    * auto-pausing "waiting for tasks". Idempotent: a CEO board that already
    * holds an open customer-communication task is left alone.
    *
+   * The record is stamped with **virtual** time. When the clock plugin is not
+   * registered yet at this instant (plugin load order), the virtual fields stay
+   * `null` and `restampOpeningRecords()` fills them the moment the clock binds
+   * — wall-clock time must never leak into a `*Virtual` field (round-1 rerun:
+   * the opening task read `startedVirtual = 19:15` instead of virtual 08:00).
+   *
    * @returns {object | null} the task record, or null when there is no CEO
    */
   function seedCustomerCommunicationTask() {
@@ -1182,6 +1230,7 @@ export function createRolesService(options) {
     if (existing !== undefined) return existing
     const nowIso = new Date().toISOString()
     const current = stamp()
+    const virtual = current.source === 'wall' ? null : `${current.date}T${current.time}:00`
     const record = createTaskRecord({
       id: taskId(),
       roleId: ceo.id,
@@ -1190,13 +1239,54 @@ export function createRolesService(options) {
         ? 'Company kickoff: talk to the customer, collect and confirm what to build today (talk_to_client / reply to client messages), then close this task with complete_task.'
         : '公司开局任务：与客户沟通，收集并确认今天的项目需求（talk_to_client / 回复客户消息）。完成后调用 complete_task 收口。',
       nowIso,
-      clockIso: `${current.date}T${current.time}:00`,
+      clockIso: virtual,
     })
     record.kind = 'customer-communication'
     record.episode = episodeOf().id
+    if (virtual === null) record.pendingVirtualStamp = true
     store.writeJson(pathsOf(ceo.id).tasks, [...tasks, record])
-    logger.info?.(`[agent-software-roles] 公司创建：CEO 承接客户沟通任务（${record.id}），公司开始运行，不自动暂停。`)
+    logger.info?.(`[agent-software-roles] 公司创建：CEO 承接客户沟通任务（${record.id}${virtual === null ? '，虚拟时间戳待时钟绑定后补写' : ''}），公司开始运行，不自动暂停。`)
     return record
+  }
+
+  /**
+   * Fill virtual timestamps that could not be stamped at creation.
+   *
+   * Runs when the clock binds (which may be after this plugin activated): the
+   * opening task and the episode record get the real virtual instant, so the
+   * board shows 08:00 instead of a wall-clock reading.
+   *
+   * @returns {number} how many records were repaired
+   */
+  function restampOpeningRecords() {
+    const current = stamp()
+    if (current.source === 'wall') return 0
+    const virtual = `${current.date}T${current.time}:00`
+    let repaired = 0
+    const ceo = get('CEO') ?? list().find(role => role.templateId === 'CEO' && role.retired !== true)
+    if (ceo !== undefined && ceo.retired !== true) {
+      const tasks = readTasks(ceo.id)
+      let changed = false
+      for (const task of tasks) {
+        if (task?.pendingVirtualStamp !== true) continue
+        task.atVirtual = virtual
+        task.startedVirtual = virtual
+        delete task.pendingVirtualStamp
+        task.updatedAt = new Date().toISOString()
+        changed = true
+        repaired += 1
+      }
+      if (changed) store.writeJson(pathsOf(ceo.id).tasks, tasks)
+    }
+    try {
+      const episode = readEpisode(store)
+      if (episode !== null && episode.startedVirtual === null) {
+        store.writeJson('episode.json', { ...episode, startedVirtual: virtual })
+        repaired += 1
+      }
+    } catch {}
+    if (repaired > 0) logger.info?.(`[agent-software-roles] 时钟已绑定：补写 ${repaired} 条开局记录的虚拟时间戳（${virtual}）`)
+    return repaired
   }
 
   /**
@@ -1360,9 +1450,17 @@ export function createRolesService(options) {
   /**
    * Register a task and wake the role.
    *
+   * **Idempotent dispatch.** The same task is never assigned twice to the same
+   * role (round-1 regression: the CEO and the COO both dispatched the same
+   * deliverable to the same developer two minutes apart and the board showed
+   * "two identical tasks"). While the role holds an open task that is the same
+   * task — same normalized title, or the same named deliverable path — a
+   * repeat `assign()` returns that record with `duplicateSuppressed: true`
+   * instead of creating a second one, and does not wake the role again.
+   *
    * @param {string} roleId role id
    * @param {{ title: string, body?: string }} task task fields
-   * @returns {Promise<object>} the task
+   * @returns {Promise<object>} the task (`duplicateSuppressed`/`duplicateOf` on a repeat)
    */
   async function assign(roleId, task = {}) {
     const role = get(roleId)
@@ -1370,6 +1468,13 @@ export function createRolesService(options) {
     const title = String(task.title ?? '').trim()
     if (title === '') throw new AgentSoftwareError('E_TASK', 'assign() 需要非空的 title。')
     const body = String(task.body ?? '').trim()
+    const existing = store.readJson(pathsOf(roleId).tasks, [])
+    const tasks = Array.isArray(existing) ? existing : []
+    const duplicate = findDuplicateOpenTask(tasks, title)
+    if (duplicate !== undefined) {
+      logger.info?.(`[agent-software-roles] 重复派单已抑制：${roleId} 已有进行中任务 ${duplicate.id}（${duplicate.title}）`)
+      return { ...duplicate, duplicateSuppressed: true, duplicateOf: duplicate.id }
+    }
     const nowIso = new Date().toISOString()
     const current = stamp()
     const record = createTaskRecord({
@@ -1381,9 +1486,7 @@ export function createRolesService(options) {
       clockIso: `${current.date}T${current.time}:00`,
     })
     record.episode = episodeOf().id
-    const tasks = store.readJson(pathsOf(roleId).tasks, [])
-    const next = Array.isArray(tasks) ? tasks : []
-    next.push(record)
+    const next = [...tasks, record]
     store.writeJson(pathsOf(roleId).tasks, next)
     try {
       await wake(roleId, { title, body: withCompletionHint(body === '' ? title : body, record.id) })
@@ -1720,6 +1823,13 @@ export function createRolesService(options) {
 
   // Bind the clock, now or when it appears.
   const bindClock = clock => {
+    // The clock may bind after this plugin activated (plugin load order):
+    // opening records created without virtual time get their real stamps now.
+    try {
+      restampOpeningRecords()
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 开局记录虚拟时间补写失败：${messageOf(error)}`, error)
+    }
     const offEndShift = clock.on('shift-end', payload => {
       // The day-end wrap is synchronous (local files), but `handleShiftEnd` is
       // async by contract. Notify the clock only after it has finished, so the

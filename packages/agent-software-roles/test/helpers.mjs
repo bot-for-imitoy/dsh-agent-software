@@ -53,11 +53,13 @@ export function fakeContext(options = {}) {
   const logs = []
   const effects = []
   const listeners = new Map()
-  return {
+  const pendingInjections = []
+  const ctx = {
     provided,
     logs,
     effects,
     listeners,
+    pendingInjections,
     logger: {
       info: message => logs.push({ level: 'info', message }),
       warn: (message, error) => logs.push({ level: 'warn', message, error }),
@@ -69,6 +71,13 @@ export function fakeContext(options = {}) {
     provide(name, value) {
       if (provided.has(name)) throw new Error(`service "${name}" has been registered at <test>`)
       provided.set(name, value)
+      // Cordis semantics: an injection whose deps just became available fires.
+      for (const entry of [...pendingInjections]) {
+        if (entry.deps.every(dep => provided.get(dep) !== undefined)) {
+          pendingInjections.splice(pendingInjections.indexOf(entry), 1)
+          entry.fire()
+        }
+      }
       return () => provided.delete(name)
     },
     on(event, listener) {
@@ -85,10 +94,17 @@ export function fakeContext(options = {}) {
       return () => dispose?.()
     },
     inject(deps, callback) {
-      if (deps.every(name => provided.get(name) !== undefined)) callback({ ...this, get: this.get })
+      const fire = () => {
+        const injected = { ...ctx, get: ctx.get }
+        for (const dep of deps) injected[dep] = provided.get(dep)
+        callback(injected)
+      }
+      if (deps.every(name => provided.get(name) !== undefined)) fire()
+      else pendingInjections.push({ deps: [...deps], fire })
       return () => {}
     },
   }
+  return ctx
 }
 
 /**

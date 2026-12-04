@@ -174,6 +174,66 @@ export function sweepTaskList(tasks, { nowIso, clockIso = null, staleAfterHours 
 }
 
 /**
+ * Normalize a task title for duplicate comparison: trim, collapse whitespace,
+ * case-fold. "Same task" starts with "same words".
+ *
+ * @param {unknown} title task title
+ * @returns {string} normalized title
+ */
+export function normalizeTaskTitle(title) {
+  return String(title ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/**
+ * Deliverable paths named in a task title.
+ *
+ * The round-1 duplicate pair proved title equality is not enough: the CEO and
+ * the COO dispatched the same deliverable with different words ("实现
+ * client/snake/index.html（单文件贪吃蛇），跑 verify-snake.mjs 自测直到 PASS"
+ * vs "实现 client/snake/index.html 单文件贪吃蛇，自测 verify-snake.mjs 全
+ * PASS"). Both titles name the same files, and for one role one open task per
+ * named deliverable is the sane board.
+ *
+ * @param {unknown} title task title
+ * @returns {Set<string>} lower-cased path-like tokens
+ */
+export function titleDeliverables(title) {
+  const found = new Set()
+  for (const match of String(title ?? '').matchAll(/[A-Za-z0-9_][A-Za-z0-9_\-./]*\.[A-Za-z0-9]{2,8}/g)) {
+    const token = match[0].toLowerCase().replace(/^[./]+/, '').replace(/[./]+$/, '')
+    if (token !== '') found.add(token)
+  }
+  return found
+}
+
+/**
+ * Find the open task that makes assigning `title` to this role a duplicate.
+ *
+ * A duplicate is an **open** (`in_progress`/`queued`) task on the same board
+ * that is the same task by either identity rule: same normalized title, or the
+ * same named deliverable path. Completed/stale/failed tasks never block a
+ * legitimate repeat assignment.
+ *
+ * @param {object[]} tasks the role's task list
+ * @param {string} title the incoming title
+ * @returns {object | undefined} the open task to fold into, if any
+ */
+export function findDuplicateOpenTask(tasks, title) {
+  const wanted = normalizeTaskTitle(title)
+  const deliverables = titleDeliverables(title)
+  if (!Array.isArray(tasks)) return undefined
+  for (const task of tasks) {
+    if (task === null || typeof task !== 'object' || !isOpenStatus(task.status)) continue
+    if (wanted !== '' && normalizeTaskTitle(task.title) === wanted) return task
+    if (deliverables.size === 0) continue
+    for (const path of titleDeliverables(task.title)) {
+      if (deliverables.has(path)) return task
+    }
+  }
+  return undefined
+}
+
+/**
  * Summarize any task list into counts plus display rows.
  *
  * `stale` is counted separately from `done` on purpose: a stale task is **not**

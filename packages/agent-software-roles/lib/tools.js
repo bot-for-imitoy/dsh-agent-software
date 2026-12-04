@@ -256,6 +256,22 @@ export async function assignTask(args = {}, exec, env) {
   }
 
   const role = typeof env.service.get === 'function' ? env.service.get(target.roleId) : undefined
+  if (task.duplicateSuppressed === true) {
+    // Idempotent dispatch: the same task was already assigned to this role and
+    // is still open. Never a second record, never a second wake — tell the
+    // caller which task to talk about instead.
+    return {
+      ok: true,
+      duplicate: true,
+      roleId: target.roleId,
+      name: role?.name ?? target.roleId,
+      state: role?.state ?? null,
+      assignedBy: callerRole ?? 'human',
+      task: { id: task.id, title: task.title, status: task.status, createdAt: task.createdAt },
+      message: `相同任务已在进行中（${task.id}：${task.title}），未重复派单、未再次唤醒。`
+        + `如需改口，请先 complete_task(taskId="${task.id}") 收口旧任务再派。`,
+    }
+  }
   return {
     ok: true,
     roleId: target.roleId,
