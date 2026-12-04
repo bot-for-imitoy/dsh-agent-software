@@ -291,17 +291,46 @@ R1 按 §4 顺序落地；每步跑定向测试，最后全量。R1 完成后交
 - 列表：`tools-talk` 的 `findRole/list_roles/talk_group` 只寻址 admitted；`talk` 增同组限制（管理组豁免，跨组 `E_CROSS_GROUP`）；`tools-email` 收件人只取 admitted，`allowExternal` 默认 false；`tools-pc` 对 out 角色返回 `E_NOT_ADMITTED`。
 - 面板：员工页按组分区（Leadership 优先）+ 进组/未进组/禁用徽标；在线统计只算 admitted；`company.employees` 带 membership/disabled。
 - 审计：`membership/log.jsonl` append-only（bootstrap/admit/remove/disable）。
-- 测试：**1059 / 1059 通过**（新增 `membership.test.mjs` 5 项，更新 defaults/idle/talk/integration 预期）。
+- 测试：**1066 / 1066 通过**（新增 `membership.test.mjs` 5 项，更新 defaults/idle/talk/integration 预期）。
 
-**R1 未做完（明确留给 R2）**
-- out 角色的硬清理：dispose 会话/stop 电脑（R1 只标记/过滤/置 offline）。
-- `enableRecruitment=false` 的工具层强制：`hire_role` / `request_recruitment` / `approve_recruitment` / `reject_recruitment` 目前仍可调用；R2 统一返回 `E_HIRING_DISABLED`。
-- HR `admit_employee/remove_employee/list_all_employees` 工具、管理组“看全部”工具。
-- 面板“显示未进组/禁用”筛选开关（当前全量展示 + 徽标）。
-- `computerManager` 层的 admission 门禁（当前仅 `tools-pc` 拦截）。
+**R2（已落地）**
+- `roles.admit/remove/deactivate`：out 清理会话/激活/电脑 stop，数据保留；可再 admit（复用 profile）。
+- HR 工具：`admit_employee` / `remove_employee` / `list_all_employees`（`packages/agent-software-tools-hr/lib/admission.js`）。
+- 招聘关闭：`hire_role` / `request_recruitment` / `approve_recruitment` / `reject_recruitment` 在 `enableRecruitment=false` 时返回 `E_HIRING_DISABLED`；内部 `hire()` 仅供 seed/admit。
+- 电脑门禁：`computerManager.provision/exec` 查 `roles.isAdmitted`；`tools-pc` 同样。
+- 面板：员工页“只看已进组/显示全部”开关。
+
+**R3（已落地）**
+- 单一客户窗口：`panel/lib/customer.js` + `panel/client.js CustomerWindow`；只列员工→人类请求与人类回复；无目标选择器/客户邮件模式/全局锁/system session。
+- Host Remote：`client.threads` / `client.thread` / `client.reply`；回复经 `roles.reply(...,{repliedTo})` 写回执并唤醒角色。
+- 移除人类会话投递：`tools-client.deliverToSession` 默认 false；不再把客户消息 followup 进 DSH 顶层会话。
+
+**R4（已落地）**
+- `roles.updateProfile` 白名单（name/title/group/prompt/skills/model/defaultTools）+ revision + `roles/<id>/profile-audit.jsonl`。
+- 面板 devMode 角色编辑：Name/Title/Group/Prompt/Admission；Host `roles.update` / `roles.membership`。
+- admission 通过 `roles.remove`/`setMembership`，停/启运行时。
 
 **验证**
 ```sh
-node --test packages/*/test/*.test.mjs test/integration/*.test.mjs   # 1059 pass
+node --test packages/*/test/*.test.mjs test/integration/*.test.mjs   # 1066 pass
 node --test packages/agent-software-roles/test/membership.test.mjs  # 5 pass
 ```
+
+---
+
+## 8. R5 迁移 / 隔离回归 / 交付
+
+**已完成**
+- 全量测试 **1066 / 1066**（`node --test packages/*/test/*.test.mjs test/integration/*.test.mjs`）。
+- 隔离实例：`DSH_HOME=/tmp/dsh-r5` + 独立 dataDir，安装 22 个包，`dsh web --port 3999` 启动成功（带 token 访问 303）。
+- 隔离实例 bootstrap 结果：`roles/` 下 CEO/COO/HR/CTO/business_analyst 五个目录；`membership/log.jsonl` 5 条 `bootstrap`；**CFO 未实例化**；五个角色 `offline`、无会话（未调用 `seed_default_roles`）。
+- 交付 diff：`docs/DIFF-ORIGIN-vs-DSH.md`（refactor3 为参照，逐行证据）。
+
+**STOP 项（需老板/lead 决策，不自行 improvise）**
+- 隔离实例暴露一个 v1 决策冲突：**没有 human main session、没有 system session、招聘关闭**，但新装公司的初始 5 个 admitted 角色需要 `parent` 才能建常驻会话（`roles.hire()` 的 `E_NO_PARENT`）。当前只能由人类会话调用 `seed_default_roles`，这与“移除人类主会话”冲突。
+- 现有生产 3912 因已有会话不受影响；**新装/迁移后首次启动**会出现“5 admitted 但 offline 无会话”。
+- 可选方向（未实施）：A 保留一个的最小 admin 会话仅用于 seed（不参与客户对话）；B 找 DSH 的 root/bootstrap API 免 parent；C 预创建会话（需要 parent，仍回到 A/B）。**没有 system session**；不擅自加隐藏会话。
+
+**未做**
+- 真实 3912 迁移（按要求不触碰）；仅隔离实例 + 单测。
+- 客户窗口真机截图/浏览器交互验证（面板单测覆盖 adapter/页面注册）。
