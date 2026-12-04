@@ -27,7 +27,7 @@ import { readdirSync } from 'node:fs'
 import { loadShipped } from './lib/shipped.js'
 import { Config, readConfig } from './lib/config.js'
 import { SERVICE_KEY, markRemoteMethods } from './lib/remote.js'
-import { normalizeRoles, resolveMapping, roleLabelOf, titleSyncPlan, broadTitleSyncPlan } from './lib/mapping.js'
+import { normalizeRoles, resolveMapping, roleLabelOf, employeeNameOf, titleSyncPlan, broadTitleSyncPlan } from './lib/mapping.js'
 import {
   countsOf, mergeEntries, pageEvents, sessionEventsToEntries, storeRecordsToEntries,
 } from './lib/activity.js'
@@ -230,6 +230,31 @@ export class AgentSoftwareSessionUi extends Service {
   }
 
   /**
+   * The employee directory for the teachable empty state: one row per known
+   * role with its canonical employee name (the pinned session title), the
+   * persona display name, and the recorded session id. Lets the "not an
+   * employee session" page tell the user exactly which employee sessions to
+   * open instead of only saying "not mapped".
+   *
+   * @returns {{ roleId: string, employee: string, name: string, sessionId: string|null }[]} employee rows
+   */
+  employeeDirectory() {
+    const { roles } = this.roles()
+    const out = []
+    for (const role of roles ?? []) {
+      const employee = employeeNameOf(role)
+      if (employee === '') continue
+      out.push({
+        roleId: role.id,
+        employee,
+        name: role.name ?? role.id,
+        sessionId: typeof role.sessionId === 'string' && role.sessionId !== '' ? role.sessionId : null,
+      })
+    }
+    return out
+  }
+
+  /**
    * Employee role-session candidates for broad naming: every bare-`<uuid>`
    * session (the role-hire convention) with its folded title and `role:` label.
    * `session-<uuid>` task/test sessions are excluded so they keep their titles.
@@ -429,6 +454,7 @@ export class AgentSoftwareSessionUi extends Service {
         title,
         mapping: null,
         rolesSource,
+        employees: this.employeeDirectory(),
         counts: { dialogue: 0, thinking: 0, tool: 0, total: 0 },
         events: [],
         nextCursor: null,

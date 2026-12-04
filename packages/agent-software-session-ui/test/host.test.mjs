@@ -342,7 +342,43 @@ test('activity.page reports a non-employee session without touching the store', 
   assert.equal(page.ok, true)
   assert.equal(page.mapping, null)
   assert.deepEqual(page.events, [])
+  // The teachable empty state: even when unmapped, the page lists the employee
+  // sessions the user should open (canonical name + persona display name).
+  assert.ok(Array.isArray(page.employees), 'unmapped pages must teach with the employee list')
+  assert.deepEqual(page.employees.map(e => e.employee).sort(), ['CEO', 'CFO'])
+  assert.equal(page.employees.find(e => e.roleId === 'CEO').name, 'Lin Zong')
+  assert.equal(page.employees.find(e => e.roleId === 'CEO').sessionId, 'sess-ceo')
   assert.equal(storeReads, 0)
+  await ctx.fiber.dispose()
+})
+
+test('a session-* human-client task session keeps its title and the page teaches (by design)', async () => {
+  const ctx = new RealContext()
+  const fakes = services()
+  // The boss's case: the headless human-client verification session
+  // 「验证招聘申请批准降级链路」. Task/test sessions use the `session-*` id
+  // convention, carry no `role:` label, and keep their own task title — the
+  // employee naming must leave them untouched and the page must teach.
+  const taskId = 'session-cb60e415-5ff0-495b-9594-be463a7b5757'
+  const dir = path.join(HOME, 'sessions', '--w--', taskId)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, 'session.v4.jsonl'), `${[
+    { type: 'session', version: 4, id: taskId, createdAt: T, origin: 'client' },
+    { type: 'session/title', seq: 2, time: T + 100, data: { title: '验证招聘申请批准降级链路', source: { kind: 'fallback' } } },
+  ].map(line => JSON.stringify(line)).join('\n')}\n`)
+  fakes.state.titles.set(taskId, '验证招聘申请批准降级链路')
+  for (const [key, value] of Object.entries(fakes)) ctx.provide(key, value)
+  apply(ctx, { titleSync: true, titleSyncIntervalMs: 0 })
+  await settle()
+  const service = ctx.get(SERVICE_KEY)
+  const pass = await service['mapping.syncTitles']()
+  assert.ok(!pass.renames.some(item => item.sessionId === taskId), 'task sessions must keep their own title')
+  assert.equal(fakes.state.titles.get(taskId), '验证招聘申请批准降级链路')
+  // Unmapped, with the teachable employee directory — never a bare "no mapping".
+  const page = await service['activity.page'](taskId, {})
+  assert.equal(page.ok, true)
+  assert.equal(page.mapping, null)
+  assert.deepEqual(page.employees.map(e => e.employee).sort(), ['CEO', 'CFO'])
   await ctx.fiber.dispose()
 })
 

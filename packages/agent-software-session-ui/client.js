@@ -48,8 +48,9 @@ window.__ModuleLoader__.load({
         loading: '加载中…',
         loadError: '加载失败',
         remoteUnavailable: 'Host 服务不可用：agent-software-session-ui 的 Host 半可能未加载。',
-        notEmployee: '此会话没有映射到任何员工。',
-        notEmployeeHint: '员工动态页只在员工（角色）会话里显示。员工会话以员工名命名（例如 CEO、CFO、business_analyst）。',
+        notEmployee: '此会话不是员工（角色）会话，因此没有员工动态。',
+        notEmployeeHint: '员工动态只在员工会话里显示；员工会话以员工名命名。这是人类客户/协调/任务会话——请在左侧会话列表打开以下任一员工会话查看动态：',
+        notEmployeeListTitle: '员工会话（在左侧会话列表中打开）',
         empty: '还没有事件记录。',
         emptyHint: '该员工还没有对话、思考或工具调用记录。',
         allHidden: '当前过滤条件隐藏了全部事件。',
@@ -111,8 +112,9 @@ window.__ModuleLoader__.load({
         loading: 'Loading…',
         loadError: 'Failed to load',
         remoteUnavailable: 'Host service unavailable: the agent-software-session-ui Host half may not be loaded.',
-        notEmployee: 'This session does not map to an employee.',
-        notEmployeeHint: 'The employee activity page shows only in employee (role) sessions. Employee sessions are named after the employee (e.g. CEO, CFO, business_analyst).',
+        notEmployee: 'This session is not an employee (role) session, so it has no employee activity.',
+        notEmployeeHint: 'Employee activity shows only in employee sessions, which are named after the employee. This is a human-client / coordinator / task session — open one of these employee sessions in the sidebar to see activity:',
+        notEmployeeListTitle: 'Employee sessions (open one from the sidebar)',
         empty: 'No events recorded yet.',
         emptyHint: 'This employee has no conversations, thinking, or tool calls recorded.',
         allHidden: 'The current filters hide every event.',
@@ -683,7 +685,10 @@ window.__ModuleLoader__.load({
         h('p', { className: 'assu-sub' }, t.subtitle),
         syncNote ? h('div', { className: 'assu-inline' }, h('span', { className: 'assu-chip' }, syncNote)) : null)
 
-      const filtersRow = h('div', { className: 'assu-filters' },
+      // A mapped employee gets the filter switches and the loaded-count line;
+      // a non-employee session renders the teaching page below without the
+      // zero-count chrome (all-zero switches read like a broken page).
+      const filtersRow = !mapping ? null : h('div', { className: 'assu-filters' },
         h('span', { className: 'assu-sub' }, `${t.filters}:`),
         ...CATEGORIES.map(category => h(FilterSwitch, {
           key: category.id,
@@ -703,9 +708,18 @@ window.__ModuleLoader__.load({
           h('div', null, `${t.loadError}: ${state.error}`),
           h('button', { type: 'button', className: 'assu-btn', onClick: () => void load() }, t.refresh))
       } else if (!mapping) {
+        const employees = (data && Array.isArray(data.employees)) ? data.employees : []
         body = h('div', { className: 'assu-empty' },
           h('div', null, t.notEmployee),
-          h('div', null, t.notEmployeeHint))
+          h('div', null, t.notEmployeeHint),
+          employees.length > 0
+            ? h('div', { style: { marginTop: '10px', textAlign: 'left', display: 'inline-block' } },
+              h('div', { className: 'assu-sub' }, `${t.notEmployeeListTitle}:`),
+              h('ul', { style: { margin: '6px 0 0', paddingLeft: '4px', listStyle: 'none' } },
+                ...employees.map(e => h('li', { key: e.roleId || e.employee, style: { margin: '3px 0' } },
+                  h('span', { className: 'assu-chip' }, e.employee),
+                  e.name && e.name !== e.employee ? h('span', { className: 'assu-sub', style: { marginLeft: '6px' } }, e.name) : null))))
+            : null)
       } else if (events.length === 0) {
         body = h('div', { className: 'assu-empty' },
           h('div', null, t.empty),
@@ -721,7 +735,7 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'assu-inline' },
           h('span', { className: 'assu-chip' }, `${t.sourceSession}: ${data.sources.sessionLog}${data.sources.skipped ? ` (${data.sources.skipped} skipped)` : ''}`),
           h('span', { className: 'assu-chip' }, `${t.sourceStore}: ${data.sources.store ? '✓' : '—'}`),
-          h('span', { className: 'assu-count' }, format(t.pageInfo, { n: events.length })),
+          mapping ? h('span', { className: 'assu-count' }, format(t.pageInfo, { n: events.length })) : null,
           (data.errors || []).slice(0, 2).map((issue, index) => h('span', { key: index, className: 'assu-warn' }, `${issue.source}: ${issue.message}`)))
         : null
 
