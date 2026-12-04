@@ -1,0 +1,12 @@
+[1204/101540.375979:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1204/101540.386066:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1204/101540.386144:WARNING:dbus/object_proxy.cc:439] Failed to connect to NameOwnerChanged signal for object: /org/freedesktop/portal/desktop
+[1204/101540.386237:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1204/101540.386267:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1204/101540.481333:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1204/101540.484206:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1204/101540.509231:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1204/101640.265168:ERROR:content/common/zygote/zygote_communication_linux.cc:320] Failed to send GetTerminationStatus message to zygote: 断开的管道 (32)
+[1204/101640.270695:ERROR:components/headless/command_handler/headless_command_handler.cc:390] Unexpected renderer destruction.
+[1204/101640.275483:ERROR:content/common/zygote/zygote_communication_linux.cc:320] Failed to send GetTerminationStatus message to zygote: 断开的管道 (32)
+[1204/101640.283679:ERROR:content/common/zygote/zygote_communication_linux.cc:320] Failed to send GetTerminationStatus message to zygote: 断开的管道 (32)

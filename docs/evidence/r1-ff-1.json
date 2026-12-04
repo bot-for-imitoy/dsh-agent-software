@@ -1,0 +1,12 @@
+{
+  "title": "DeepSeek Harness",
+  "bodyText": "新会话\n插件\n自动化任务\n虚拟公司\n更多\n工作区\n未分组\n更多\n虚拟公司\n\n2026-12-04T02:34:06.722Z · role=CEO\n\n选择角色\nCEO\nCFO\nCOO\nHR\nbusiness-analyst\nfrontend-dev-1\nqa-engineer\n刷新\n已保存\n总览\n时钟\n角色\n电脑\n工具\n设置\n时钟\n隐藏此页\n公司时钟\n\nAsia/Shanghai\n\nOK\n等待任务\n新的一天没有待办任务，公司暂停中；新任务或客户消息到达后自动恢复。\n模拟时间\n08:00\n班次\noff\n定时器\n0\n暂停\n继续\npanel() JSON\n公司时钟\n\nagent-software-clock\n\n插件 Config（保存后重启插件）\ntick 间隔\n模拟时钟采样真实时间的间隔（毫秒）；时间本身不加速。\n上班时刻\n班次开始的小时（0–23，按配置的时区）。\n下班时刻\n班次结束的小时（1–24，必须晚于上班时刻；24 表示当天 24:00）。\n时区\n班次使用的 IANA 时区，如 Asia/Shanghai；留空表示宿主时区。\n自动开始\n插件加载后立即开始计时。\ntrue\n首次启动从上班时刻开始\n没有 clock.json 时，把虚拟时间设为当天上班时刻（默认 08:00），而不是宿主当前时刻；已有 clock.json 时始终恢复持久化时刻。\ntrue\n自动跳到下一天\n下班后等所有未退休角色都离开 working/resting 时，自动把虚拟时间推进到下一天上班时刻。\ntrue\n空闲自动跳过当天\n全员空闲且任务队列为空时，自动生成当日日终总结并跳过当天剩余时间，直接进入下一天；无宽限期，队列检查通过立即跳。\ntrue\n无任务自动等待\n每天上班时任务队列没有待办任务，就自动暂停公司（时钟停止，面板显示“等待任务”）；新任务或客户消息到达时自动恢复。\ntrue\n空闲轮询间隔\n自动跳天等待期间检查角色状态的间隔（毫秒）。\n等待上限\n等待全员空闲的上限（毫秒，默认 30 分钟）；超时记警告后按当前状态强制推进。\n保存全部变更\n恢复默认\n插件 Config（保存后重启插件）\nrev 0",
+  "clockStatus": {
+    "key": "waiting",
+    "text": "等待任务\n新的一天没有待办任务，公司暂停中；新任务或客户消息到达后自动恢复。",
+    "html": "<div data-clock-status=\"waiting\"><div class=\"asp-inline\"><span class=\"asp-pill warn\">等待任务</span><span class=\"asp-hint\">新的一天没有待办任务，公司暂停中；新任务或客户消息到达后自动恢复。</span></div></div>",
+    "fastforward": false,
+    "fastforwardNote": null,
+    "transitions": []
+  }
+}
