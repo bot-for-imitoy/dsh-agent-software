@@ -27,6 +27,11 @@ export const SERVICE_KEY = 'agentSoftwarePanel'
 /** Exported methods, in the order the client documentation lists them. */
 export const REMOTE_METHODS = Object.freeze([
   'snapshot',
+  'client.threads',
+  'client.thread',
+  'client.reply',
+  'roles.update',
+  'roles.membership',
   'note.read',
   'settings.describe',
   'settings.mutate',

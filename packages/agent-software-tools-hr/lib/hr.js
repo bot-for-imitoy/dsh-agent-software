@@ -358,6 +358,9 @@ export async function hireRole(args, env) {
   const services = resolveServices(env)
   if (services.ok !== true) return services
   const { store, roles } = services
+  if (roles.recruitmentEnabled === false) {
+    return fail('E_HIRING_DISABLED', '招聘当前关闭（固定名单阶段）；如需重新开启，请打开 enableRecruitment。')
+  }
 
   if (typeof store.template === 'function' && store.template(templateId) === undefined) {
     return fail(CODES.UNKNOWN_TEMPLATE, `没有岗位模板 ${JSON.stringify(templateId)}；先用 list_job_templates 查看可用模板`)

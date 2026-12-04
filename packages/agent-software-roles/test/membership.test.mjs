@@ -73,10 +73,56 @@ test('out members are rejected by wake/assign and filtered from groups', async (
   }
 })
 
+test('admit creates a session, remove deactivates it, re-admit reuses the profile', async () => {
+  const h = createHarness({ templates: T })
+  try {
+    h.service.registerDefaultRoles()
+    const admitted = await h.service.admit('frontend_dev_1', { parent: h.parent, by: 'HR' })
+    assert.equal(admitted.membership, 'in')
+    assert.match(admitted.sessionId, /^session-child-/)
+    const removed = await h.service.remove(admitted.id, { by: 'HR', reason: 'test' })
+    assert.equal(removed.membership, 'out')
+    assert.equal(removed.sessionId, null)
+    assert.equal(removed.state, 'offline')
+    const again = await h.service.admit(admitted.id, { parent: h.parent, by: 'HR' })
+    assert.equal(again.membership, 'in')
+    assert.match(again.sessionId, /^session-child-/)
+  } finally {
+    h.cleanup()
+  }
+})
+
 test('the disabled CFO cannot be hired', async () => {
   const h = createHarness({ templates: T })
   try {
     await assert.rejects(h.service.hire('CFO', { parent: h.parent }), error => error.code === 'E_DISABLED')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('recruitment tools are disabled unless the flag is on', async () => {
+  const h = createHarness({ templates: T, config: { enableRecruitment: false } })
+  try {
+    const result = await h.tool('hire_role').execute({ templateId: 'frontend_dev_1' }, { agent: h.parent })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'E_HIRING_DISABLED')
+  } finally {
+    h.cleanup()
+  }
+})
+
+test('dev profile edits are allowlisted and audited', () => {
+  const h = createHarness({ templates: T })
+  try {
+    h.service.registerDefaultRoles()
+    const updated = h.service.updateProfile('CEO', { name: 'New CEO', systemPromptExtra: '简短回答' }, { by: 'dev' })
+    assert.equal(updated.name, 'New CEO')
+    assert.equal(updated.systemPromptExtra, '简短回答')
+    assert.equal(updated.revision, 2)
+    const audit = h.store.readJsonl('roles/CEO/profile-audit.jsonl')
+    assert.equal(audit.length, 1)
+    assert.deepEqual(audit[0].fields.sort(), ['name', 'systemPromptExtra'])
   } finally {
     h.cleanup()
   }

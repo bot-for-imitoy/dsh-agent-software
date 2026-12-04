@@ -29,6 +29,7 @@ export const PANEL_PAGES = Object.freeze([
   Object.freeze({ id: 'overview', zh: '总览', en: 'Overview', hideable: true }),
   Object.freeze({ id: 'clock', zh: '时钟', en: 'Clock', hideable: true }),
   Object.freeze({ id: 'roles', zh: '角色', en: 'Roles', hideable: true }),
+  Object.freeze({ id: 'customer', zh: '客户', en: 'Customer', hideable: true }),
   Object.freeze({ id: 'computers', zh: '电脑', en: 'Computers', hideable: true }),
   Object.freeze({ id: 'tools', zh: '工具', en: 'Tools', hideable: true }),
   Object.freeze({ id: 'dev', zh: '开发者', en: 'Developer', hideable: false }),

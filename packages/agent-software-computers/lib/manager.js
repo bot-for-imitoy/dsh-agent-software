@@ -153,6 +153,7 @@ export function normalizeLogs(result) {
 export function createComputerManager(options) {
   const getStore = options.getStore
   const getSettings = options.getSettings
+  const getRoles = options.getRoles
   const logger = options.logger ?? console
 
   const settings = () => getSettings() ?? {}
@@ -167,6 +168,21 @@ export function createComputerManager(options) {
    * @returns {any} store
    * @throws {ComputerError} `E_NO_STORE`
    */
+  /**
+   * Refuse computer work for an out-of-group role when the roles service is
+   * available. Destroy/stop stay allowed so R2 cleanup can always run.
+   *
+   * @param {string} roleId role id
+   * @returns {void}
+   */
+  function requireAdmitted(roleId) {
+    const roles = typeof getRoles === 'function' ? getRoles() : undefined
+    if (roles === undefined || roles === null || typeof roles.isAdmitted !== 'function') return
+    if (roles.isAdmitted(roleId) !== true) {
+      throw new ComputerError('E_NOT_ADMITTED', `角色 ${roleId} 未进组（或已禁用），不能使用电脑。`)
+    }
+  }
+
   function storeOrThrow() {
     const store = getStore()
     if (store === undefined || store === null || typeof store.path !== 'function') {
@@ -444,6 +460,7 @@ export function createComputerManager(options) {
     async provision(roleId, options = {}) {
       const store = storeOrThrow()
       const id = requireRoleId(roleId)
+      requireAdmitted(id)
       const picked = choose(options?.backend)
       const dir = store.path('roles', id, 'computer')
       const ctx = { roleId: id, dir, store }
@@ -505,6 +522,7 @@ export function createComputerManager(options) {
     async exec(roleId, command, options = {}) {
       const store = storeOrThrow()
       const id = requireRoleId(roleId)
+      requireAdmitted(id)
       const text = typeof command === 'string' ? command : ''
       if (text.trim() === '') throw new ComputerError(CODES.BAD_ARGS, 'command 不能为空')
       const maxCommandChars = Number(settings().maxCommandChars ?? 4_000)

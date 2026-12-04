@@ -135,7 +135,7 @@ async function activate() {
   const configs = {
     'agent-software-core': { dataDir },
     'agent-software-clock': { autoStart: false, tickMs: 60_000 },
-    'agent-software-roles': { subagentProvider: 'spawn' },
+    'agent-software-roles': { subagentProvider: 'spawn', enableRecruitment: true, autoSeedDefaults: false },
   }
   mods.forEach(mod => ctx.plugin(mod, configs[mod.name] ?? {}))
   await settle(ctx)

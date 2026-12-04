@@ -184,6 +184,23 @@ window.__ModuleLoader__.load({
         notAdmitted: '未进组',
         disabledRole: '已禁用',
         ungrouped: '未分组',
+        showAllEmployees: '显示全部员工（含未进组/禁用）',
+        onlyAdmitted: '只看已进组',
+        customer: '客户窗口',
+        customerEmpty: '还没有员工联系你。员工调用 talk_to_client 后会出现在这里。',
+        customerSelect: '选择左侧员工查看对话',
+        customerReply: '回复内容',
+        customerSend: '发送回复',
+        customerNoOpen: '该员工当前没有等待回复的请求',
+        customerLoadFailed: '加载客户消息失败',
+        editRole: '编辑角色（开发者）',
+        saveRole: '保存角色',
+        roleName: '名字',
+        roleTitle: '岗位',
+        rolePrompt: '提示词（systemPromptExtra）',
+        roleAdmission: '进组状态',
+        roleSaved: '已保存',
+        roleSaveFailed: '保存失败',
         model: '模型',
         skills: '技能',
         context: '日终摘要',
@@ -403,6 +420,23 @@ window.__ModuleLoader__.load({
         notAdmitted: 'Not admitted',
         disabledRole: 'Disabled',
         ungrouped: 'Ungrouped',
+        showAllEmployees: 'Show all employees (out/disabled)',
+        onlyAdmitted: 'Admitted only',
+        customer: 'Customer window',
+        customerEmpty: 'No employee has contacted you yet. Calls to talk_to_client appear here.',
+        customerSelect: 'Pick an employee on the left',
+        customerReply: 'Reply',
+        customerSend: 'Send reply',
+        customerNoOpen: 'No open request for this employee',
+        customerLoadFailed: 'Failed to load customer messages',
+        editRole: 'Edit role (dev)',
+        saveRole: 'Save role',
+        roleName: 'Name',
+        roleTitle: 'Title',
+        rolePrompt: 'Prompt (systemPromptExtra)',
+        roleAdmission: 'Admission',
+        roleSaved: 'Saved',
+        roleSaveFailed: 'Save failed',
         model: 'Model',
         skills: 'Skills',
         context: 'Daily summary',
@@ -2127,17 +2161,66 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Dev-only inline role editor (R4): name/title/group/prompt/admission.
+     *
+     * @param {{ employee: object, t: object, call: Function }} props props
+     * @returns {object} React node
+     */
+    function RoleEditor(props) {
+      const { employee, t, call } = props
+      const [draft, setDraft] = useState({
+        name: employee.name || employee.id,
+        title: employee.title || '',
+        group: employee.group || '',
+        systemPromptExtra: employee.context || '',
+        membership: employee.membership === 'out' ? 'out' : 'in',
+      })
+      const [status, setStatus] = useState('')
+      const [busy, setBusy] = useState(false)
+      const update = (key, value) => setDraft(current => ({ ...current, [key]: value }))
+      const save = async () => {
+        if (busy || typeof call !== 'function') return
+        setBusy(true)
+        const result = await call('roles.update', employee.id, {
+          name: draft.name,
+          title: draft.title,
+          group: draft.group,
+          systemPromptExtra: draft.systemPromptExtra,
+        })
+        if (result.ok === true && draft.membership !== employee.membership && typeof call === 'function') {
+          await call('roles.membership', employee.id, draft.membership, 'dev edit')
+        }
+        setBusy(false)
+        setStatus(result.ok === true ? t.roleSaved : `${t.roleSaveFailed}: ${result.error?.message ?? result.error?.code ?? ''}`)
+      }
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '8px' } },
+        h('div', { className: 'asp-label' }, t.editRole),
+        h('input', { className: 'asp-input', value: draft.name, placeholder: t.roleName, onChange: event => update('name', event.target.value) }),
+        h('input', { className: 'asp-input', value: draft.title, placeholder: t.roleTitle, onChange: event => update('title', event.target.value) }),
+        h('input', { className: 'asp-input', value: draft.group, placeholder: t.group, onChange: event => update('group', event.target.value) }),
+        h('textarea', { className: 'asp-input', rows: 3, value: draft.systemPromptExtra, placeholder: t.rolePrompt, onChange: event => update('systemPromptExtra', event.target.value) }),
+        h('select', { className: 'asp-select', value: draft.membership, onChange: event => update('membership', event.target.value) },
+          h('option', { value: 'in' }, t.admitted),
+          h('option', { value: 'out' }, t.notAdmitted)),
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
+          h(Btn, { variant: 'primary', onClick: () => { void save() } }, busy ? '…' : t.saveRole),
+          status ? h('span', { className: 'asp-muteditem' }, status) : null))
+    }
+
+    /**
      * Employee roster with expandable role details and journal summaries.
      *
      * @param {{ company: object, t: object }} props props
      * @returns {object} React node
      */
     function EmployeeRoster(props) {
-      const { company, t } = props
+      const { company, t, devMode, call } = props
       const employees = Array.isArray(company.employees) ? company.employees : []
       const [expanded, setExpanded] = useState(null)
+      const [showAll, setShowAll] = useState(false)
       if (employees.length === 0) return h('div', { className: 'asp-empty' }, t.noEmployees)
-      const ordered = [...employees].sort((left, right) => {
+      const visible = showAll ? employees : employees.filter(employee => employee.membership !== 'out' && employee.disabled !== true)
+      const ordered = [...visible].sort((left, right) => {
         const leftGroup = left.group || t.ungrouped
         const rightGroup = right.group || t.ungrouped
         const leftFirst = /^leadership/i.test(leftGroup) ? 0 : 1
@@ -2146,7 +2229,12 @@ window.__ModuleLoader__.load({
         return leftGroup.localeCompare(rightGroup) || String(left.name || '').localeCompare(String(right.name || ''))
       })
       let lastGroup = null
-      return h('div', { className: 'asp-roster' }, ordered.flatMap(employee => {
+      return h('div', null,
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', margin: '0 0 6px' } },
+          h(Btn, { variant: 'ghost', onClick: () => setShowAll(!showAll) }, showAll ? t.onlyAdmitted : t.showAllEmployees)),
+        ordered.length === 0
+          ? h('div', { className: 'asp-empty' }, t.noEmployees)
+          : h('div', { className: 'asp-roster' }, ordered.flatMap(employee => {
         const open = expanded === employee.id
         const notes = employee.notes || { loaded: false, count: null, recent: [] }
         const todos = employee.todos || { loaded: false, open: null, items: [] }
@@ -2224,7 +2312,8 @@ window.__ModuleLoader__.load({
               : null,
             journalSection,
             notesSection,
-            todosSection)
+            todosSection,
+            devMode === true ? h(RoleEditor, { key: 'editor', employee, t, call }) : null)
         }
         const groupName = employee.group || t.ungrouped
         const header = groupName === lastGroup
@@ -2234,7 +2323,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'asp-muteditem' }, String(employees.filter(item => (item.group || t.ungrouped) === groupName).length)))
         lastGroup = groupName
         return [header, h('section', { key: employee.id, className: 'asp-rostercard' }, head, summary, detail)]
-      }))
+      })))
     }
 
     /**
@@ -2545,7 +2634,7 @@ window.__ModuleLoader__.load({
       const company = companyOf(snapshot)
       return h(PageFrame, { title: t.roles, t, onHide: () => onHide('roles') },
         h(Card, { title: t.roster, subtitle: t.rosterHint },
-          h(EmployeeRoster, { company, t, lang })),
+          h(EmployeeRoster, { company, t, lang, devMode: snapshot && snapshot.panel && snapshot.panel.devMode === true, call: props.call })),
         h(NamespaceBlock, { ns: 'agent-software-roles', description: props.description, t, lang, call: props.call, onSaved: props.onSaved, onConflict: props.onConflict }))
     }
 
@@ -2573,6 +2662,87 @@ window.__ModuleLoader__.load({
     function rowsForPage(snapshot, page) {
       if (!snapshot || !Array.isArray(snapshot.services)) return []
       return snapshot.services.filter(row => row && row.page === page)
+    }
+
+    /**
+     * The single human window (v1): employee→human calls + human replies.
+     *
+     * @param {{ t: object, call: Function }} props props
+     * @returns {object} React node
+     */
+    function CustomerWindow(props) {
+      const { t, call } = props
+      const [threads, setThreads] = useState([])
+      const [selected, setSelected] = useState(null)
+      const [messages, setMessages] = useState([])
+      const [draft, setDraft] = useState('')
+      const [error, setError] = useState('')
+      const [busy, setBusy] = useState(false)
+
+      const loadThreads = async () => {
+        const result = await call('client.threads')
+        if (result.ok === true) setThreads(Array.isArray(result.value?.threads) ? result.value.threads : [])
+        else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
+      }
+      const loadThread = async roleId => {
+        setSelected(roleId)
+        const result = await call('client.thread', roleId)
+        if (result.ok === true) setMessages(Array.isArray(result.value?.messages) ? result.value.messages : [])
+        else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
+      }
+      useEffect(() => { void loadThreads() }, [])
+      const openRequest = [...messages].reverse().find(message => message.direction === 'to_client' && message.status === 'open')
+      const send = async () => {
+        if (openRequest === undefined || draft.trim() === '' || busy) return
+        setBusy(true)
+        const result = await call('client.reply', openRequest.requestId, draft.trim())
+        setBusy(false)
+        if (result.ok === true) {
+          setDraft('')
+          await loadThread(selected)
+          await loadThreads()
+        } else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
+      }
+      const list = threads.length === 0
+        ? h('div', { className: 'asp-empty' }, t.customerEmpty)
+        : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '520px', overflow: 'auto' } },
+          threads.map(thread => h(Btn, {
+            key: thread.roleId,
+            variant: thread.roleId === selected ? 'primary' : 'ghost',
+            onClick: () => { void loadThread(thread.roleId) },
+          }, `${thread.roleName}${thread.awaiting ? ' · ●' : ''}${thread.unread > 0 ? ` (${thread.unread})` : ''}`)))
+      return h(PageFrame, { title: t.customer, t, onHide: props.onHide },
+        error ? h(Banner, { tone: 'warn' }, error) : null,
+        h('div', { style: { display: 'grid', gridTemplateColumns: '260px 1fr', gap: '16px' } },
+          h(Card, { title: t.customer }, list),
+          h(Card, { title: selected ?? t.customerSelect },
+            messages.length === 0
+              ? h('div', { className: 'asp-empty' }, selected === null ? t.customerSelect : t.customerNoOpen)
+              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '420px', overflow: 'auto' } },
+                messages.map(message => h('div', {
+                  key: message.id,
+                  style: {
+                    alignSelf: message.direction === 'from_client' ? 'flex-end' : 'flex-start',
+                    maxWidth: '80%',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    background: message.direction === 'from_client' ? 'var(--dsw-alias-bg-layer-2)' : 'var(--dsw-alias-bg-layer-1)',
+                    border: '1px solid var(--dsw-alias-border-l1)',
+                  },
+                }, message.body))),
+            openRequest === undefined
+              ? h('div', { className: 'asp-hint' }, t.customerNoOpen)
+              : h('div', { style: { marginTop: '12px', display: 'flex', gap: '8px' } },
+                h('textarea', {
+                  className: 'asp-input',
+                  rows: 2,
+                  style: { flex: 1 },
+                  placeholder: t.customerReply,
+                  value: draft,
+                  onChange: event => setDraft(event.target.value),
+                }),
+                h(Btn, { variant: 'primary', onClick: () => { void send() } }, busy ? '…' : t.customerSend)))),
+      )
     }
 
     function ToolsPage(props) {
@@ -3117,6 +3287,7 @@ window.__ModuleLoader__.load({
         case 'clock': page = h(ClockPage, common); break
         case 'roles': page = h(RolesPage, common); break
         case 'computers': page = h(ComputersPage, common); break
+        case 'customer': page = h(CustomerWindow, common); break
         case 'tools': page = h(ToolsPage, common); break
         case 'settings': page = h(SettingsPage, common); break
         case 'dev': page = devMode ? h(DevPage, { ...common, contract: undefined }) : h(Banner, { tone: 'warn' }, t.devRequired); break

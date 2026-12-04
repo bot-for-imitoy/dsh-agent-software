@@ -109,6 +109,9 @@ function render(value) {
  * @returns {Promise<object>} `{ ok:true, roleId, name, template, state, session }` or `{ ok:false, code, error }`
  */
 export async function hireRole(args = {}, exec, env) {
+  if (env.service?.recruitmentEnabled !== true) {
+    return failure('E_HIRING_DISABLED', '招聘当前关闭（固定名单阶段）；如需重新开启，请打开 enableRecruitment。')
+  }
   const agent = exec?.agent
   let callerRole
   try {
@@ -332,6 +335,9 @@ export async function startEpisodeTool(args = {}, exec, env) {
  * @returns {Promise<object>} the pending request or a failure
  */
 export async function requestRecruitmentTool(args = {}, exec, env) {
+  if (env.service?.recruitmentEnabled !== true) {
+    return failure('E_HIRING_DISABLED', '招聘当前关闭（固定名单阶段）；如需重新开启，请打开 enableRecruitment。')
+  }
   const templateId = String(args.templateId ?? '').trim()
   if (templateId === '') return failure('E_BAD_ARGS', 'request_recruitment 需要 templateId。')
   let callerRole
@@ -362,6 +368,9 @@ export async function requestRecruitmentTool(args = {}, exec, env) {
  * @returns {Promise<object>} outcome
  */
 export async function approveRecruitmentTool(args = {}, exec, env) {
+  if (env.service?.recruitmentEnabled !== true) {
+    return failure('E_HIRING_DISABLED', '招聘当前关闭（固定名单阶段）；如需重新开启，请打开 enableRecruitment。')
+  }
   const requestId = String(args.requestId ?? '').trim()
   if (requestId === '') return failure('E_BAD_ARGS', 'approve_recruitment 需要 requestId。')
   let callerRole
@@ -395,6 +404,9 @@ export async function approveRecruitmentTool(args = {}, exec, env) {
  * @returns {Promise<object>} outcome
  */
 export async function rejectRecruitmentTool(args = {}, exec, env) {
+  if (env.service?.recruitmentEnabled !== true) {
+    return failure('E_HIRING_DISABLED', '招聘当前关闭（固定名单阶段）；如需重新开启，请打开 enableRecruitment。')
+  }
   const requestId = String(args.requestId ?? '').trim()
   if (requestId === '') return failure('E_BAD_ARGS', 'reject_recruitment 需要 requestId。')
   let callerRole

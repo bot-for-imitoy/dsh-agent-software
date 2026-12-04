@@ -14,6 +14,7 @@
  * @module agent-software-tools-hr/tools
  */
 import { fireRole, hireRole, listJobTemplates, listRoster } from './hr.js'
+import { admitEmployee, listAllEmployees, removeEmployee } from './admission.js'
 import { loadShipped } from './shipped.js'
 
 const toolsModule = await loadShipped('@deepseek-ai/dsh-tools')
@@ -22,7 +23,7 @@ const toolsModule = await loadShipped('@deepseek-ai/dsh-tools')
 export const defineTool = toolsModule.defineTool
 
 /** Tool names owned by this package (in registration order). */
-export const TOOL_NAMES = Object.freeze(['hire_role', 'fire_role', 'list_roster', 'list_job_templates'])
+export const TOOL_NAMES = Object.freeze(['hire_role', 'fire_role', 'list_roster', 'list_job_templates', 'admit_employee', 'remove_employee', 'list_all_employees'])
 
 /**
  * Render one failure result.
@@ -212,6 +213,52 @@ export function createTools(env) {
       async execute(args, exec) {
         return run(listJobTemplates)(args, exec)
       },
+    }),
+    defineTool({
+      name: 'admit_employee',
+      description: 'HR 直接让一名员工进组（admission）：固定名单里的员工变为 admitted，必要时由 HR 当前会话作 parent 建常驻会话。写 membership 审计。只有 HR（或人类管理员）可调用。',
+      parameters: {
+        roleId: { type: 'string', required: true, description: '员工 roleId 或模板 id（list_all_employees 可查）。' },
+        reason: { type: 'string', description: '原因（写入审计，可选）。' },
+      },
+      output: { schema: { type: 'json' }, render: safeRender((_args, value) => {
+        if (value?.ok !== true) return errorRender(value)
+        return [{ type: 'text', text: `✓ 已进组：${value.roleId}（${value.name}，${value.group}）\n  会话：${value.sessionId ?? '无'}\n  状态：${value.state}` }]
+      }) },
+      timeoutMs: 120_000,
+      async execute(args, exec) { return run(admitEmployee)(args, exec) },
+    }),
+    defineTool({
+      name: 'remove_employee',
+      description: 'HR 把一名员工移出当前大组（membership=out）：停会话/电脑，数据保留；之后可再次 admit。只有 HR（或人类管理员）可调用。',
+      parameters: {
+        roleId: { type: 'string', required: true, description: '员工 roleId（list_all_employees 可查）。' },
+        reason: { type: 'string', description: '原因（写入审计，可选）。' },
+      },
+      output: { schema: { type: 'json' }, render: safeRender((_args, value) => {
+        if (value?.ok !== true) return errorRender(value)
+        return [{ type: 'text', text: `✓ 已移出：${value.roleId}\n  状态：${value.state}\n  会话：${value.sessionId ?? '已释放'}` }]
+      }) },
+      timeoutMs: 60_000,
+      async execute(args, exec) { return run(removeEmployee)(args, exec) },
+    }),
+    defineTool({
+      name: 'list_all_employees',
+      description: '管理层/HR/管理员只读查看全部员工（含未进组、禁用、退休）：roleId、模板、组、membership、状态。普通员工不可调用。',
+      parameters: {
+        group: { type: 'string', description: '只看某个组（不区分大小写，精确匹配）。' },
+        membership: { type: 'string', enum: ['in', 'out'], description: '只看 in 或 out。' },
+      },
+      output: { schema: { type: 'json' }, render: safeRender((_args, value) => {
+        if (value?.ok !== true) return errorRender(value)
+        const lines = [`全部员工 ${value.count}/${value.total}（admitted ${value.counts.admitted} / out ${value.counts.out} / disabled ${value.counts.disabled}）`]
+        for (const employee of value.employees ?? []) {
+          lines.push(`  ${employee.roleId}  ${employee.name}  ${employee.group}  [${employee.membership}${employee.disabled ? '/disabled' : ''}${employee.retired ? '/retired' : ''}]  ${employee.state}`)
+        }
+        return [{ type: 'text', text: lines.join('\n') }]
+      }) },
+      timeoutMs: 15_000,
+      execute(args, exec) { return listAllEmployees(args, exec) },
     }),
   ]
 }

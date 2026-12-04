@@ -315,7 +315,7 @@ export function createHarness(options = {}) {
     })
   }
 
-  const settings = options.settings ?? readConfig(options.config ?? {})
+  const settings = options.settings ?? readConfig({ enableRecruitment: true, ...(options.config ?? {}) })
   const service = createRolesService({ ctx, settings, store, logger: ctx.logger })
   const toolsRegistration = options.withRoleTools === false
     ? { registered: [], reason: 'skipped' }

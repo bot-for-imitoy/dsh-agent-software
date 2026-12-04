@@ -25,7 +25,7 @@ export const inject = ['tools']
 
 /** Live plugin settings. */
 export const Config = z.object({
-  deliverToSession: z.boolean().default(true)
+  deliverToSession: z.boolean().default(false)
     .description('把客户消息同时投递进 DSH 会话（agents 服务不可用时自动跳过，只落盘）。'),
   notifyEmail: z.string().default('')
     .description('客户邮箱地址；留空表示不发邮件。装了 agent-software-tools-email 等提供 agentSoftwareEmail 服务的插件时才会真正发送。'),

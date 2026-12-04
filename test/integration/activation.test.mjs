@@ -155,7 +155,7 @@ async function activateAll() {
     },
     // The activation integration test counts exactly the roles it hires; the
     // default-role seeding has its own tests (roles/defaults-groups.test.mjs).
-    'agent-software-roles': { subagentProvider: 'spawn', autoSeedDefaults: false },
+    'agent-software-roles': { subagentProvider: 'spawn', autoSeedDefaults: false, enableRecruitment: true },
   }
   mods.forEach((mod, index) => {
     ctx.plugin(mod, configs[mod.name] ?? {})

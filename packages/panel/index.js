@@ -22,6 +22,7 @@ import { Config, readPanelConfig } from './lib/config.js'
 import { createAudit } from './lib/audit.js'
 import { createSettingsProxy } from './lib/describe.js'
 import { createSnapshot } from './lib/snapshot.js'
+import { createCustomer } from './lib/customer.js'
 import { createTimeline } from './lib/timeline.js'
 import { createActions } from './lib/actions.js'
 import { createDev, CONFIRM_WORD } from './lib/dev.js'
@@ -59,6 +60,7 @@ export class AgentSoftwarePanel extends Service {
     this.audit = createAudit({ getStore: () => ctx.get('agentSoftwareStore') })
     this.settingsProxy = createSettingsProxy(ctx)
     this.reader = createSnapshot(ctx, { getConfig: options.getConfig, timeline: this.timeline })
+    this.customer = createCustomer({ ctx })
     this.actions = createActions(ctx, {
       snapshot: () => this.reader.snapshot(null),
       describe: () => this.settingsProxy.describe(),
@@ -101,6 +103,78 @@ export class AgentSoftwarePanel extends Service {
    */
   'note.read'(roleId, name) {
     return this.reader.readNote(roleId, name)
+  }
+
+  /**
+   * One human window: employee threads that called the client.
+   *
+   * @returns {object} threads
+   */
+  'client.threads'() {
+    return this.customer.threads()
+  }
+
+  /**
+   * Messages in one employee thread.
+   *
+   * @param {string} roleId employee id
+   * @returns {object} thread
+   */
+  'client.thread'(roleId) {
+    return this.customer.thread(roleId)
+  }
+
+  /**
+   * Reply to one client request from the human window.
+   *
+   * @param {string} requestId client request id
+   * @param {string} text reply body
+   * @returns {Promise<object>} result
+   */
+  'client.reply'(requestId, text) {
+    return this.customer.reply({ requestId, text })
+  }
+
+  /**
+   * Dev-mode role profile edit (allowlisted fields).
+   *
+   * @param {string} roleId role id
+   * @param {object} patch fields
+   * @returns {object} updated role
+   */
+  'roles.update'(roleId, patch) {
+    const roles = this.ctx.get('agentSoftwareRoles')
+    if (roles === undefined || typeof roles.updateProfile !== 'function') {
+      throw new RemoteError('agentSoftware/not-available', 'agentSoftwareRoles 不可用，无法编辑角色。')
+    }
+    try {
+      return { ok: true, role: roles.updateProfile(roleId, patch, { by: 'dev' }) }
+    } catch (error) {
+      return { ok: false, error: { code: error?.code ?? 'E_ROLE', message: error instanceof Error ? error.message : String(error) } }
+    }
+  }
+
+  /**
+   * Dev-mode admission edit.
+   *
+   * @param {string} roleId role id
+   * @param {string} membership in/out
+   * @param {string} reason audit reason
+   * @returns {Promise<object>} updated role
+   */
+  async 'roles.membership'(roleId, membership, reason) {
+    const roles = this.ctx.get('agentSoftwareRoles')
+    if (roles === undefined || typeof roles.setMembership !== 'function') {
+      throw new RemoteError('agentSoftware/not-available', 'agentSoftwareRoles 不可用，无法编辑准入。')
+    }
+    try {
+      const role = membership === 'out'
+        ? await roles.remove(roleId, { by: 'dev', reason })
+        : roles.setMembership(roleId, 'in', { by: 'dev', via: 'dev', reason })
+      return { ok: true, role }
+    } catch (error) {
+      return { ok: false, error: { code: error?.code ?? 'E_ROLE', message: error instanceof Error ? error.message : String(error) } }
+    }
   }
 
   /** @returns {object} whitelisted settings description */

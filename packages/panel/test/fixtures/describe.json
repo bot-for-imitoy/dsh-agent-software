@@ -654,7 +654,7 @@
           "208": {
             "type": "boolean",
             "meta": {
-              "default": true,
+              "default": false,
               "description": "把客户消息同时投递进 DSH 会话（agents 服务不可用时自动跳过，只落盘）。"
             }
           },
@@ -718,7 +718,7 @@
         }
       },
       "value": {
-        "deliverToSession": true,
+        "deliverToSession": false,
         "notifyEmail": "",
         "defaultTimeoutMs": 120000,
         "minTimeoutMs": 1000,

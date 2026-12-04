@@ -84,6 +84,11 @@ test('marker descriptor exports exactly the documented methods', () => {
   // sure each method has the plain identifier parameters the client declares.
   const expected = {
     snapshot: ['roleId', 'paging'],
+    'client.threads': [],
+    'client.thread': ['roleId'],
+    'client.reply': ['requestId', 'text'],
+    'roles.update': ['roleId', 'patch'],
+    'roles.membership': ['roleId', 'membership', 'reason'],
     'note.read': ['roleId', 'name'],
     'settings.describe': [],
     'settings.mutate': ['ns', 'ops', 'revision'],

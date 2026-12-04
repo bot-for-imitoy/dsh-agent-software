@@ -75,6 +75,7 @@ export function apply(ctx, config) {
   const manager = createComputerManager({
     getStore: () => ctx.get('agentSoftwareStore'),
     getSettings: () => config,
+    getRoles: () => ctx.get('agentSoftwareRoles'),
     logger: ctx.logger,
   })
 

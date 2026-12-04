@@ -189,6 +189,151 @@ export function createRolesService(options) {
   }
 
   /**
+   * Update one role profile from the dev-mode editor.
+   *
+   * Allowlisted fields only; admission/disabled go through `setMembership`.
+   *
+   * @param {string} roleId role id
+   * @param {object} patch allowlisted fields
+   * @param {{ revision?: number, by?: string }} [options] CAS + audit
+   * @returns {object} updated role
+   */
+  function updateProfile(roleId, patch = {}, options = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (Number.isInteger(options.revision) && options.revision !== (Number.isInteger(role.revision) ? role.revision : 0)) {
+      throw new AgentSoftwareError('E_REVISION', `角色 ${roleId} 已被修改（revision 不匹配）。`)
+    }
+    const allowed = ['name', 'title', 'titleZh', 'group', 'systemPromptExtra', 'skills', 'model', 'defaultTools']
+    const next = {}
+    for (const key of allowed) {
+      if (patch[key] === undefined) continue
+      next[key] = patch[key]
+    }
+    if (next.name !== undefined) {
+      const name = String(next.name).trim()
+      if (name === '') throw new AgentSoftwareError('E_BAD_ARGS', 'name 不能为空。')
+      next.name = name
+    }
+    if (next.group !== undefined) next.group = String(next.group).trim() || settings.managementGroup
+    if (next.skills !== undefined) {
+      if (!Array.isArray(next.skills)) throw new AgentSoftwareError('E_BAD_ARGS', 'skills 必须是字符串数组。')
+      next.skills = next.skills.map(String).filter(Boolean)
+    }
+    if (next.defaultTools !== undefined) {
+      if (!Array.isArray(next.defaultTools)) throw new AgentSoftwareError('E_BAD_ARGS', 'defaultTools 必须是字符串数组。')
+      next.defaultTools = next.defaultTools.map(String).filter(Boolean)
+    }
+    if (next.systemPromptExtra !== undefined) next.systemPromptExtra = String(next.systemPromptExtra)
+    if (next.model !== undefined) {
+      if (next.model === null || typeof next.model !== 'object') throw new AgentSoftwareError('E_BAD_ARGS', 'model 必须是 {provider,model}。')
+      next.model = { provider: String(next.model.provider ?? ''), model: String(next.model.model ?? '') }
+    }
+    if (Object.keys(next).length === 0) return role
+    next.revision = (Number.isInteger(role.revision) ? role.revision : 0) + 1
+    patchProfile(roleId, next)
+    try {
+      store.appendJsonl(`roles/${roleId}/profile-audit.jsonl`, {
+        at: new Date().toISOString(),
+        by: String(options.by ?? 'dev'),
+        fields: Object.keys(next).filter(key => key !== 'revision'),
+      })
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 写角色 ${roleId} 编辑审计失败：${messageOf(error)}`, error)
+    }
+    return get(roleId)
+  }
+
+  /**
+   * Stop the runtime side of one role without touching its files.
+   *
+   * R2 hard cleanup: dispose the session/activation, release tool restrictions
+   * and ask the computer manager to stop the instance (data directory stays).
+   *
+   * @param {string} roleId role id
+   * @returns {Promise<void>} resolves after cleanup
+   */
+  async function deactivate(roleId) {
+    const role = get(roleId)
+    if (role === undefined) return
+    const release = restrictions.get(roleId)
+    if (release !== undefined) {
+      try { release() } catch {}
+      restrictions.delete(roleId)
+    }
+    if (role.sessionId !== null) sessionToRole.delete(role.sessionId)
+    const activation = activations.get(roleId)
+    activations.delete(roleId)
+    try { await activation?.dispose?.() } catch (error) {
+      logger.warn?.(`[agent-software-roles] 释放角色 ${roleId} 的激活失败：${messageOf(error)}`, error)
+    }
+    try { await delivery.disposeRole(roleId) } catch (error) {
+      logger.warn?.(`[agent-software-roles] 释放角色 ${roleId} 的投递句柄失败：${messageOf(error)}`, error)
+    }
+    try {
+      const manager = ctx.get('computerManager')
+      if (typeof manager?.stop === 'function') await manager.stop(roleId)
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 停止角色 ${roleId} 的电脑失败（数据保留）：${messageOf(error)}`, error)
+    }
+    patchState(roleId, { state: 'offline', sessionId: null, currentTask: null })
+  }
+
+  /**
+   * Admit one employee (HR / admin). Creates a session when needed, using the
+   * caller's live agent as parent (no system session).
+   *
+   * @param {string} roleId role id or template id
+   * @param {{ by?: string, parent?: object, reason?: string }} [meta] audit metadata
+   * @returns {Promise<object>} admitted role
+   */
+  async function admit(roleId, meta = {}) {
+    let role = get(roleId)
+    if (role === undefined) {
+      const template = typeof store.template === 'function' ? store.template(String(roleId)) : undefined
+      if (template === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色/模板 ${JSON.stringify(roleId)}。`)
+      if (isDisabledTemplate(template.id)) throw new AgentSoftwareError('E_DISABLED', `模板 ${template.id} 已禁用。`)
+      role = await hire(template.id, { parent: meta.parent, strictSession: true })
+      return role
+    }
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休。`)
+    if (role.disabled) throw new AgentSoftwareError('E_DISABLED', `角色 ${roleId} 已禁用。`)
+    if (role.sessionId === null) {
+      const template = templateOf(role)
+      if (template === undefined) throw new AgentSoftwareError('E_TEMPLATE_NOT_FOUND', `角色 ${roleId} 没有模板。`)
+      await hire(template.id, { parent: meta.parent, reuseRoleId: role.id, strictSession: true })
+    }
+    return setMembership(role.id, 'in', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'admitted' })
+  }
+
+  /**
+   * Remove one employee from the current cohort and stop its runtime.
+   *
+   * @param {string} roleId role id
+   * @param {{ by?: string, reason?: string }} [meta] audit metadata
+   * @returns {Promise<object>} removed role
+   */
+  async function remove(roleId, meta = {}) {
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    setMembership(roleId, 'out', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'removed' })
+    await deactivate(roleId)
+    return get(roleId)
+  }
+
+  /**
+   * Whether one role belongs to the configured management group.
+   *
+   * @param {string} roleId role id
+   * @returns {boolean} management
+   */
+  function isManagement(roleId) {
+    const role = get(roleId)
+    const template = role !== undefined ? templateOf(role) : (typeof store.template === 'function' ? store.template(String(roleId)) : undefined)
+    return template !== undefined && template.group === settings.managementGroup
+  }
+
+  /**
    * Templates that bootstrap into the initial cohort: management group minus disabled.
    *
    * @returns {object[]} templates
@@ -2276,7 +2421,14 @@ export function createRolesService(options) {
     reply,
     roster,
     isAdmitted,
+    isManagement,
     setMembership,
+    updateProfile,
+    admit,
+    remove,
+    deactivate,
+    recruitmentEnabled: settings.enableRecruitment === true,
+    managementGroup: settings.managementGroup,
     groupRoster,
     recruitmentRequests,
     requestRecruitment,

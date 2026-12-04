@@ -84,7 +84,7 @@ describe('plugin', () => {
     const ctx = pluginContext(services)
     plugin.apply(ctx, { protectedTemplates: ['CEO'] })
 
-    assert.deepEqual([...ctx.tools.list()], ['hire_role', 'fire_role', 'list_roster', 'list_job_templates'])
+    assert.deepEqual([...ctx.tools.list()], ['hire_role', 'fire_role', 'list_roster', 'list_job_templates', 'admit_employee', 'remove_employee', 'list_all_employees'])
     assert.notEqual(services.agentSoftwareHr, undefined)
     const panel = services.agentSoftwareHr.panel()
     assert.equal(panel.ok, true)
@@ -119,7 +119,7 @@ describe('plugin', () => {
     const ctx = pluginContext(services, ['hire_role'])
     plugin.apply(ctx, { protectedTemplates: ['CEO'] })
 
-    assert.deepEqual([...ctx.tools.list()], ['hire_role', 'fire_role', 'list_roster', 'list_job_templates'])
+    assert.deepEqual([...ctx.tools.list()], ['hire_role', 'fire_role', 'list_roster', 'list_job_templates', 'admit_employee', 'remove_employee', 'list_all_employees'])
     assert.equal(ctx.logs.some(entry => String(entry.args[0]).includes('复用现有实现')), true)
   })
 
@@ -155,7 +155,7 @@ describe('plugin', () => {
     const { createTools } = await import('../lib/tools.js')
     const tools = createTools({ ctx: { get: () => undefined }, getConfig: () => ({}), log: () => {} })
     const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
-    assert.deepEqual(Object.keys(byName), ['hire_role', 'fire_role', 'list_roster', 'list_job_templates'])
+    assert.deepEqual(Object.keys(byName), ['hire_role', 'fire_role', 'list_roster', 'list_job_templates', 'admit_employee', 'remove_employee', 'list_all_employees'])
     assert.equal(byName.fire_role.parameters.type, 'object')
     assert.deepEqual(byName.fire_role.parameters.required, ['roleId'])
     assert.equal(byName.list_roster.parameters.properties.state.type, 'string')
