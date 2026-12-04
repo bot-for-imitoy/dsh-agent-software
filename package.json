@@ -7,9 +7,10 @@
   "license": "MIT",
   "author": "bot-for-imitoy",
   "scripts": {
-    "test": "node --test packages/*/test/*.test.mjs",
+    "test": "node --test packages/*/test/*.test.mjs test/user-doc.test.mjs",
     "test:integration": "node --test test/integration/*.test.mjs",
-    "test:all": "node --test packages/*/test/*.test.mjs test/integration/*.test.mjs"
+    "test:all": "node --test packages/*/test/*.test.mjs test/integration/*.test.mjs test/user-doc.test.mjs",
+    "test:doc": "python3 scripts/check_user_doc.py"
   },
   "engines": {
     "node": ">=22"
