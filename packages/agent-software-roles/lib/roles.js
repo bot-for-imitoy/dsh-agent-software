@@ -35,6 +35,9 @@ import {
 /** The four role states from SPEC-P1 §2.3. */
 export const ROLE_STATES = ['idle', 'working', 'resting', 'offline']
 
+/** Organisation membership states (ALIGN-DESIGN v1). */
+export const MEMBERSHIP_STATES = ['in', 'out']
+
 /** Events emitted through `.on()`. */
 export const ROLE_EVENTS = ['role:created', 'role:woke', 'role:slept', 'role:retired']
 
@@ -64,6 +67,136 @@ export function createRolesService(options) {
   /** @type {Map<string, Set<Function>>} */
   const handlers = new Map()
   const delivery = createDelivery({ ctx, settings, logger })
+
+  /** membership log sequence (lazy, from the last persisted record). */
+  let membershipSeq = 0
+
+  /**
+   * Template for one role/profile.
+   *
+   * @param {object} role role or profile
+   * @returns {object | undefined} template
+   */
+  function templateOf(role) {
+    return typeof store.template === 'function' ? store.template(String(role?.templateId ?? role?.id ?? '')) : undefined
+  }
+
+  /**
+   * Whether a template is disabled by config (CFO by default).
+   *
+   * @param {string} templateId template id
+   * @returns {boolean} disabled
+   */
+  function isDisabledTemplate(templateId) {
+    return Array.isArray(settings.disabledTemplates) && settings.disabledTemplates.includes(String(templateId))
+  }
+
+  /**
+   * Default membership for a template that has no explicit profile value.
+   *
+   * @param {object | undefined} template template
+   * @returns {'in' | 'out'} membership
+   */
+  function defaultMembership(template) {
+    if (template === undefined) return 'out'
+    if (isDisabledTemplate(template.id)) return 'out'
+    return template.group === settings.managementGroup ? 'in' : 'out'
+  }
+
+  /**
+   * Effective membership of a role view or profile.
+   *
+   * @param {object} role role/profile
+   * @returns {'in' | 'out'} membership
+   */
+  function membershipOf(role) {
+    if (MEMBERSHIP_STATES.includes(role?.membership)) return role.membership
+    return defaultMembership(templateOf(role))
+  }
+
+  /**
+   * Append one membership audit record.
+   *
+   * @param {object} record audit fields
+   * @returns {void}
+   */
+  function appendMembershipLog(record) {
+    if (membershipSeq === 0) {
+      try {
+        const last = store.readJsonl('membership/log.jsonl', { limit: 1 })[0]
+        membershipSeq = Number.isInteger(last?.seq) ? last.seq : 0
+      } catch {}
+    }
+    membershipSeq += 1
+    try {
+      store.appendJsonl('membership/log.jsonl', {
+        seq: membershipSeq,
+        at: new Date().toISOString(),
+        atVirtual: record.atVirtual ?? null,
+        ...record,
+      })
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 写 membershipLog 失败：${messageOf(error)}`, error)
+    }
+  }
+
+  /**
+   * Persist one membership transition (no session/computer side effects yet).
+   *
+   * @param {string} roleId role id
+   * @param {'in' | 'out'} membership target
+   * @param {{ by?: string, via?: string, reason?: string, disabled?: boolean, atVirtual?: string }} [meta] audit metadata
+   * @returns {object | undefined} updated role
+   */
+  function setMembership(roleId, membership, meta = {}) {
+    if (!MEMBERSHIP_STATES.includes(membership)) {
+      throw new AgentSoftwareError('E_MEMBERSHIP', `membership 必须是 ${MEMBERSHIP_STATES.join(' / ')}`)
+    }
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    const disabled = meta.disabled === undefined ? role.disabled === true : meta.disabled === true
+    if (membership === 'in' && (role.retired || disabled)) {
+      throw new AgentSoftwareError('E_NOT_ADMITTED', `角色 ${roleId} retired/disabled，不能进组。`)
+    }
+    const before = role.membership
+    const revision = (Number.isInteger(role.revision) ? role.revision : 0) + 1
+    const next = patchProfile(roleId, {
+      membership,
+      disabled,
+      revision,
+      membershipUpdatedAt: new Date().toISOString(),
+      membershipUpdatedBy: String(meta.by ?? 'system'),
+      membershipReason: String(meta.reason ?? ''),
+    })
+    if (before !== membership || meta.disabled !== undefined) {
+      appendMembershipLog({
+        roleId,
+        templateId: role.templateId ?? null,
+        action: membership === 'in' ? 'admit' : 'remove',
+        from: before,
+        to: membership,
+        by: String(meta.by ?? 'system'),
+        byRoleId: meta.byRoleId ?? null,
+        via: String(meta.via ?? 'system'),
+        reason: String(meta.reason ?? ''),
+        revisionBefore: Number.isInteger(role.revision) ? role.revision : 0,
+        revisionAfter: revision,
+        disabled,
+        atVirtual: meta.atVirtual ?? null,
+      })
+    }
+    return get(roleId) ?? { ...next, membership, disabled }
+  }
+
+  /**
+   * Templates that bootstrap into the initial cohort: management group minus disabled.
+   *
+   * @returns {object[]} templates
+   */
+  function initialAdmittedTemplates() {
+    const templates = typeof store.templates === 'function' ? store.templates() : []
+    return templates.filter(template => template?.group === settings.managementGroup && !isDisabledTemplate(template.id))
+  }
 
   /**
    * Relative paths for one role directory.
@@ -260,10 +393,20 @@ export function createRolesService(options) {
     const profile = store.readJson(pathsOf(roleId).profile, null)
     if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) return undefined
     const state = readState(roleId)
+    const disabled = profile.disabled === true || isDisabledTemplate(profile.templateId)
+    const membership = MEMBERSHIP_STATES.includes(profile.membership)
+      ? profile.membership
+      : defaultMembership(templateOf(profile))
     return {
       ...profile,
-      state: ROLE_STATES.includes(state.state) ? state.state : 'offline',
+      membership,
+      disabled,
       retired: state.retired === true,
+      revision: Number.isInteger(profile.revision) ? profile.revision : 0,
+      membershipUpdatedAt: typeof profile.membershipUpdatedAt === 'string' ? profile.membershipUpdatedAt : null,
+      membershipUpdatedBy: typeof profile.membershipUpdatedBy === 'string' ? profile.membershipUpdatedBy : null,
+      membershipReason: typeof profile.membershipReason === 'string' ? profile.membershipReason : '',
+      state: ROLE_STATES.includes(state.state) ? state.state : 'offline',
       sessionId: typeof state.sessionId === 'string' && state.sessionId !== '' ? state.sessionId : null,
       wakeCount: Number.isInteger(state.wakeCount) ? state.wakeCount : 0,
       lastWakeAt: typeof state.lastWakeAt === 'string' ? state.lastWakeAt : null,
@@ -278,11 +421,14 @@ export function createRolesService(options) {
    *
    * @returns {object[]} roles
    */
-  function list() {
+  function list(options = {}) {
     const roles = []
     for (const roleId of store.list('roles')) {
       const role = get(roleId)
-      if (role !== undefined) roles.push(role)
+      if (role === undefined) continue
+      if (options.membership !== undefined && role.membership !== options.membership) continue
+      if (options.admittedOnly === true && !isAdmitted(role)) continue
+      roles.push(role)
     }
     return roles.sort((left, right) => {
       const leftAt = String(left.createdAt ?? '')
@@ -290,6 +436,35 @@ export function createRolesService(options) {
       if (leftAt !== rightAt) return leftAt < rightAt ? -1 : 1
       return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
     })
+  }
+
+  /**
+   * Whether one role/template is admitted (in the current cohort).
+   *
+   * Accepts a role view or a role/template id; templates without profiles are
+   * admitted only when their default membership is `in`.
+   *
+   * @param {object | string} input role view or id
+   * @returns {boolean} admitted
+   */
+  function isAdmitted(input) {
+    if (input !== null && typeof input === 'object') {
+      return input.membership === 'in' && input.retired !== true && input.disabled !== true
+    }
+    const id = String(input ?? '')
+    const role = get(id)
+    if (role !== undefined) return isAdmitted(role)
+    const template = typeof store.template === 'function' ? store.template(id) : undefined
+    return template !== undefined && defaultMembership(template) === 'in'
+  }
+
+  /**
+   * Admitted roles only (oldest first).
+   *
+   * @returns {object[]} roles
+   */
+  function listAdmitted() {
+    return list({ admittedOnly: true })
   }
 
   /**
@@ -593,6 +768,10 @@ export function createRolesService(options) {
       )
     }
 
+    if (isDisabledTemplate(template.id)) {
+      throw new AgentSoftwareError('E_DISABLED', `模板 ${template.id} 已被禁用（disabledTemplates），不能招聘/进组。`)
+    }
+
     const strictSession = hireOptions.strictSession === true
     // `reuseRoleId` attaches a session to a role that already exists without one
     // (the default roles seeded at company init). Without it hire() would create
@@ -630,6 +809,12 @@ export function createRolesService(options) {
       contextUpdatedAt: null,
       createdAt,
       updatedAt: createdAt,
+      membership: 'in',
+      disabled: false,
+      revision: 1,
+      membershipUpdatedAt: createdAt,
+      membershipUpdatedBy: 'hire',
+      membershipReason: 'hired into cohort',
     }
     if (reuseRoleId === '') {
       store.writeJson(pathsOf(roleId).profile, profile)
@@ -692,6 +877,7 @@ export function createRolesService(options) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能再唤醒。`)
+    if (!isAdmitted(role)) throw new AgentSoftwareError('E_NOT_ADMITTED', `角色 ${roleId} 未进组（membership=${role.membership}），不能唤醒。`)
     if (role.state === 'resting') {
       throw new AgentSoftwareError('E_ROLE_RESTING', `角色 ${roleId} 正在休息；先 resume(${JSON.stringify(roleId)}) 再唤醒。`)
     }
@@ -1164,22 +1350,108 @@ export function createRolesService(options) {
   }
 
   /**
+   * Whole company roster: templates ∪ existing role profiles.
+   *
+   * A template without a profile is an out-of-group employee ("假死"): it has
+   * no session/computer and appears only in management views (`includeOut`).
+   *
+   * @param {{ includeOut?: boolean, includeRetired?: boolean }} [options] filters
+   * @returns {{ employees: object[], total: number, counts: object }} roster
+   */
+  function roster(options = {}) {
+    const includeOut = options.includeOut === true
+    const includeRetired = options.includeRetired === true
+    const templates = typeof store.templates === 'function' ? store.templates() : []
+    const roles = list()
+    const byTemplate = new Map()
+    const leftovers = []
+    for (const role of roles) {
+      const templateId = String(role.templateId ?? '')
+      if (templateId !== '' && !byTemplate.has(templateId)) byTemplate.set(templateId, role)
+      else leftovers.push(role)
+    }
+
+    const entries = []
+    for (const template of templates) {
+      const role = byTemplate.get(template.id)
+      byTemplate.delete(template.id)
+      const membership = role !== undefined ? membershipOf(role) : defaultMembership(template)
+      const disabled = role !== undefined ? role.disabled === true : isDisabledTemplate(template.id)
+      entries.push({
+        roleId: role?.id ?? String(template.id),
+        templateId: String(template.id),
+        name: role?.name ?? (typeof template.personaName === 'string' && template.personaName !== '' ? template.personaName : (template.titleZh ?? template.title ?? template.id)),
+        title: role?.titleZh ?? template.titleZh ?? template.title ?? '',
+        group: role?.group ?? template.group ?? 'Ungrouped',
+        membership,
+        disabled,
+        retired: role?.retired === true,
+        state: role?.state ?? 'offline',
+        sessionId: role?.sessionId ?? null,
+        hasProfile: role !== undefined,
+        isDefault: template.isDefault === true,
+        revision: Number.isInteger(role?.revision) ? role.revision : 0,
+      })
+    }
+    for (const role of [...byTemplate.values(), ...leftovers]) {
+      entries.push({
+        roleId: role.id,
+        templateId: String(role.templateId ?? ''),
+        name: role.name ?? role.id,
+        title: role.titleZh ?? role.title ?? '',
+        group: role.group ?? 'Ungrouped',
+        membership: membershipOf(role),
+        disabled: role.disabled === true,
+        retired: role.retired === true,
+        state: role.state,
+        sessionId: role.sessionId ?? null,
+        hasProfile: true,
+        isDefault: role.isDefault === true,
+        revision: Number.isInteger(role.revision) ? role.revision : 0,
+      })
+    }
+
+    const visible = entries.filter(entry => {
+      if (entry.retired === true && !includeRetired) return false
+      if (entry.membership !== 'in' && !includeOut) return false
+      return true
+    })
+    visible.sort((left, right) => {
+      const leftFirst = /^leadership/i.test(left.group) ? 0 : 1
+      const rightFirst = /^leadership/i.test(right.group) ? 0 : 1
+      if (leftFirst !== rightFirst) return leftFirst - rightFirst
+      const groupOrder = String(left.group).localeCompare(String(right.group))
+      if (groupOrder !== 0) return groupOrder
+      return String(left.name).localeCompare(String(right.name)) || String(left.roleId).localeCompare(String(right.roleId))
+    })
+    return {
+      employees: visible,
+      total: visible.length,
+      counts: {
+        admitted: entries.filter(entry => entry.membership === 'in' && !entry.retired).length,
+        out: entries.filter(entry => entry.membership === 'out' && !entry.disabled && !entry.retired).length,
+        disabled: entries.filter(entry => entry.disabled === true).length,
+        retired: entries.filter(entry => entry.retired === true).length,
+      },
+    }
+  }
+
+  /**
    * Roles grouped for the roster view, Leadership first (upstream `/api/state`).
    *
-   * Upstream `AgentSystem` exposes a group roster where the Leadership group is
-   * listed first; our port only ever used `group` as a label. This is the data
-   * half of "进组" — the tool/panel halves read it.
-   *
-   * @param {{ includeRetired?: boolean }} [options] options
+   * @param {{ includeOut?: boolean, includeRetired?: boolean }} [options] filters
    * @returns {{ groups: { group: string, count: number, roles: object[] }[], total: number }} roster
    */
   function groupRoster(options = {}) {
-    const roles = list().filter(role => options.includeRetired === true || role.retired !== true)
+    const entries = roster({
+      includeOut: options.includeOut === true,
+      includeRetired: options.includeRetired === true,
+    }).employees
     const buckets = new Map()
-    for (const role of roles) {
-      const group = typeof role.group === 'string' && role.group !== '' ? role.group : 'Ungrouped'
+    for (const entry of entries) {
+      const group = typeof entry.group === 'string' && entry.group !== '' ? entry.group : 'Ungrouped'
       if (!buckets.has(group)) buckets.set(group, [])
-      buckets.get(group).push(role)
+      buckets.get(group).push(entry)
     }
     const order = [...buckets.keys()].sort((left, right) => {
       const leftFirst = /^leadership/i.test(left) ? 0 : 1
@@ -1192,16 +1464,19 @@ export function createRolesService(options) {
         group,
         count: buckets.get(group).length,
         roles: buckets.get(group).map(role => ({
-          id: role.id,
+          id: role.roleId,
+          roleId: role.roleId,
           name: role.name,
-          title: role.titleZh ?? role.title,
+          title: role.title,
           group,
+          membership: role.membership,
+          disabled: role.disabled,
           state: role.state,
           retired: role.retired === true,
           templateId: role.templateId ?? null,
         })),
       })),
-      total: roles.length,
+      total: entries.length,
     }
   }
 
@@ -1290,45 +1565,104 @@ export function createRolesService(options) {
   }
 
   /**
-   * Register the four upstream default roles (CEO/COO/HR/CFO) without sessions.
+   * Initialize missing membership fields and align disabled templates.
    *
-   * Equivalent of upstream `AgentSystem.addDefaultRoles()`: on a fresh company
-   * those four exist before anyone hires. Sessions need a parent agent, so this
-   * creates the role records as `offline`; `attachDefaultSessions()` (the
-   * `seed_default_roles` tool) hires them properly from a human session.
+   * R1 is intentionally non-destructive: out-of-group roles keep their files
+   * and (if the runtime still owns one) their session for R2 cleanup, but their
+   * state becomes offline and every wake/list path filters them out.
    *
-   * Idempotent: a role whose template `isDefault` is true and already exists is
-   * skipped, so repeated triggers never duplicate anybody.
+   * @returns {{ changed: string[] }} roles whose membership was initialized
+   */
+  function migrateMembership() {
+    const changed = []
+    for (const role of list()) {
+      const template = templateOf(role)
+      const disabled = isDisabledTemplate(role.templateId)
+      const desired = disabled ? 'out' : (role.membership === 'in' ? 'in' : defaultMembership(template))
+      const needs = role.membership !== desired || role.disabled !== disabled
+      if (!needs) continue
+      patchProfile(role.id, {
+        membership: desired,
+        disabled,
+        revision: (Number.isInteger(role.revision) ? role.revision : 0) + 1,
+        membershipUpdatedAt: new Date().toISOString(),
+        membershipUpdatedBy: 'bootstrap',
+        membershipReason: disabled ? 'disabled template' : 'initial cohort',
+      })
+      if (desired === 'out' && role.state !== 'offline') {
+        patchState(role.id, { state: 'offline', currentTask: null })
+      }
+      appendMembershipLog({
+        roleId: role.id,
+        templateId: role.templateId ?? null,
+        action: disabled ? 'disable' : 'bootstrap',
+        from: role.membership,
+        to: desired,
+        by: 'system',
+        via: 'bootstrap',
+        reason: disabled ? 'disabled template' : 'initial cohort',
+        revisionBefore: Number.isInteger(role.revision) ? role.revision : 0,
+        revisionAfter: (Number.isInteger(role.revision) ? role.revision : 0) + 1,
+        disabled,
+      })
+      changed.push(role.id)
+    }
+    return { changed }
+  }
+
+  /**
+   * Register the initial cohort without sessions: management group minus disabled.
+   *
+   * The fixed roster means every template is an employee; only the management
+   * group (minus CFO) is admitted at bootstrap. Sessions are attached later by
+   * `attachDefaultSessions()` (`seed_default_roles`).
    *
    * @returns {{ created: string[], skipped: string[] }} outcome
    */
   function registerDefaultRoles() {
-    const templates = typeof store.templates === 'function' ? store.templates() : []
-    const defaults = templates.filter(template => template?.isDefault === true)
-    const existing = new Set(list().map(role => role.templateId).filter(Boolean))
+    migrateMembership()
+    const admitted = initialAdmittedTemplates()
+    const existingByTemplate = new Map()
+    for (const role of list()) {
+      if (!existingByTemplate.has(role.templateId)) existingByTemplate.set(role.templateId, role)
+    }
     const created = []
     const skipped = []
-    for (const template of defaults) {
-      if (existing.has(template.id)) {
-        skipped.push(template.id)
+    for (const template of admitted) {
+      const existing = existingByTemplate.get(template.id)
+      if (existing !== undefined) {
+        if (existing.membership !== 'in' || existing.disabled) {
+          setMembership(existing.id, 'in', { by: 'bootstrap', via: 'bootstrap', reason: 'initial management cohort', disabled: false })
+          created.push(existing.id)
+        } else {
+          skipped.push(template.id)
+        }
         continue
       }
       const roleId = String(template.id)
+      const now = new Date().toISOString()
       const profile = {
         id: roleId,
         name: typeof template.personaName === 'string' && template.personaName !== '' ? template.personaName : roleId,
         title: template.title ?? roleId,
         titleZh: template.titleZh ?? template.title ?? roleId,
         templateId: template.id,
-        group: template.group ?? 'Leadership Group',
+        group: template.group ?? settings.managementGroup,
         skills: Array.isArray(template.skills) ? template.skills.slice() : [],
         defaultTools: Array.isArray(template.defaultTools) ? template.defaultTools.slice() : [],
         model: { provider: settings.modelProvider, model: settings.model },
         context: '',
         hiringSessionId: null,
-        isDefault: true,
-        createdAt: new Date().toISOString(),
+        isDefault: template.isDefault === true,
+        createdAt: now,
+        updatedAt: now,
         source: 'default-role',
+        membership: 'in',
+        disabled: false,
+        revision: 1,
+        membershipUpdatedAt: now,
+        membershipUpdatedBy: 'bootstrap',
+        membershipReason: 'initial management cohort',
       }
       store.writeJson(pathsOf(roleId).profile, profile)
       store.writeJson(pathsOf(roleId).state, {
@@ -1338,16 +1672,41 @@ export function createRolesService(options) {
         wakeCount: 0,
         lastWakeAt: null,
         currentTask: null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
+      })
+      appendMembershipLog({
+        roleId,
+        templateId: template.id,
+        action: 'bootstrap',
+        from: 'out',
+        to: 'in',
+        by: 'system',
+        via: 'bootstrap',
+        reason: 'initial management cohort',
+        revisionBefore: 0,
+        revisionAfter: 1,
+        disabled: false,
       })
       created.push(roleId)
     }
+    // Existing disabled templates (CFO) must be out / disabled even if they were
+    // seeded by an older version.
+    for (const template of (typeof store.templates === 'function' ? store.templates() : [])) {
+      if (!isDisabledTemplate(template.id)) continue
+      const existing = existingByTemplate.get(template.id)
+      if (existing === undefined) continue
+      if (existing.membership !== 'out' || existing.disabled !== true) {
+        setMembership(existing.id, 'out', {
+          by: 'bootstrap',
+          via: 'bootstrap',
+          reason: 'disabled template',
+          disabled: true,
+        })
+      }
+    }
     if (created.length > 0) {
-      logger.info?.(`[agent-software-roles] 已登记默认角色（无会话）：${created.join(', ')}`)
-      // Company creation: the CEO takes the customer-communication kickoff
-      // task, so the task queue is not empty and the company starts running
-      // (the day-start "waiting for tasks" auto-pause must not fire here).
+      logger.info?.(`[agent-software-roles] 已登记初始大组（无会话）：${created.join(', ')}`)
       try {
         seedCustomerCommunicationTask()
       } catch (error) {
@@ -1358,34 +1717,45 @@ export function createRolesService(options) {
   }
 
   /**
-   * Attach sessions to default roles that were seeded as `offline`.
+   * Attach sessions to the admitted management cohort that was seeded offline.
    *
    * @param {{ parent?: object }} [options] hiring parent (the human session)
    * @returns {Promise<{ hired: string[], skipped: string[] }>} outcome
    */
   async function attachDefaultSessions(options = {}) {
-    const templates = typeof store.templates === 'function' ? store.templates() : []
-    const defaults = templates.filter(template => template?.isDefault === true)
+    const admitted = initialAdmittedTemplates()
     const hired = []
     const skipped = []
-    for (const template of defaults) {
-      const role = get(String(template.id))
+    for (const template of admitted) {
+      const role = list().find(item => item.templateId === template.id)
       if (role === undefined) {
-        await hire(String(template.id), { parent: options.parent })
-        hired.push(String(template.id))
+        try {
+          await hire(String(template.id), { parent: options.parent })
+          hired.push(String(template.id))
+        } catch (error) {
+          logger.warn?.(`[agent-software-roles] 初始大组 ${template.id} 会话建立失败：${messageOf(error)}`, error)
+          skipped.push(String(template.id))
+        }
         continue
+      }
+      if (role.membership !== 'in') {
+        try {
+          setMembership(role.id, 'in', { by: 'bootstrap', via: 'bootstrap', reason: 'initial management cohort' })
+        } catch (error) {
+          logger.warn?.(`[agent-software-roles] 初始大组 ${role.id} 进组失败：${messageOf(error)}`, error)
+          skipped.push(role.id)
+          continue
+        }
       }
       if (role.sessionId !== null) {
         skipped.push(role.id)
         continue
       }
-      // Existing record without a session: hire() would refuse (template already
-      // registered), so re-attach through the same path hire() uses.
       try {
         await hire(String(template.id), { parent: options.parent, reuseRoleId: role.id })
         hired.push(role.id)
       } catch (error) {
-        logger.warn?.(`[agent-software-roles] 默认角色 ${role.id} 会话建立失败：${messageOf(error)}`, error)
+        logger.warn?.(`[agent-software-roles] 初始大组 ${role.id} 会话建立失败：${messageOf(error)}`, error)
         skipped.push(role.id)
       }
     }
@@ -1412,6 +1782,7 @@ export function createRolesService(options) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能回复。`)
+    if (!isAdmitted(role)) throw new AgentSoftwareError('E_NOT_ADMITTED', `角色 ${roleId} 未进组（membership=${role.membership}），不能回复。`)
     const body = String(text ?? '').trim()
     if (body === '') throw new AgentSoftwareError('E_REPLY', 'reply_to_role 需要非空正文。')
     // A customer message arrived: wake a `waiting-for-tasks` company even when
@@ -1465,6 +1836,8 @@ export function createRolesService(options) {
   async function assign(roleId, task = {}) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休，不能派活。`)
+    if (!isAdmitted(role)) throw new AgentSoftwareError('E_NOT_ADMITTED', `角色 ${roleId} 未进组（membership=${role.membership}），不能派活。`)
     const title = String(task.title ?? '').trim()
     if (title === '') throw new AgentSoftwareError('E_TASK', 'assign() 需要非空的 title。')
     const body = String(task.body ?? '').trim()
@@ -1545,6 +1918,14 @@ export function createRolesService(options) {
       restrictions.delete(roleId)
     }
     if (role.sessionId !== null) sessionToRole.delete(role.sessionId)
+    patchProfile(roleId, {
+      membership: 'out',
+      disabled: false,
+      revision: (Number.isInteger(role.revision) ? role.revision : 0) + 1,
+      membershipUpdatedAt: new Date().toISOString(),
+      membershipUpdatedBy: 'retire',
+      membershipReason: 'retired',
+    })
     patchState(roleId, { state: 'offline', retired: true, currentTask: null })
     const activation = activations.get(roleId)
     activations.delete(roleId)
@@ -1585,7 +1966,7 @@ export function createRolesService(options) {
       const roleId = sessionToRole.get(candidate)
       if (roleId !== undefined) {
         const role = get(roleId)
-        if (role !== undefined && role.retired !== true) return roleId
+        if (role !== undefined && role.retired !== true && isAdmitted(role)) return roleId
       }
     }
     return undefined
@@ -1735,6 +2116,8 @@ export function createRolesService(options) {
         title: role.titleZh ?? role.title,
         state: role.state,
         retired: role.retired,
+        membership: role.membership,
+        disabled: role.disabled,
         sessionId: role.sessionId,
         model: role.model,
         wakeCount: role.wakeCount,
@@ -1743,9 +2126,10 @@ export function createRolesService(options) {
         currentTask: role.currentTask,
       })),
       count: roles.length,
+      roster: roster({ includeOut: true, includeRetired: true }),
       recentWakes: recent.slice(0, 20),
       episode: episodeView(),
-      groups: groupRoster(),
+      groups: groupRoster({ includeOut: true }),
       recruitment: {
         pending: recruitmentRequests({ status: 'pending' }).length,
         total: recruitmentRequests().length,
@@ -1799,6 +2183,14 @@ export function createRolesService(options) {
     sessionToRole.clear()
     handlers.clear()
     await delivery.dispose()
+  }
+
+  // Initialise membership for pre-existing profiles (R1 migration is
+  // non-destructive: out roles are filtered/blocked; R2 cleans sessions/computers).
+  try {
+    migrateMembership()
+  } catch (error) {
+    logger.warn?.(`[agent-software-roles] membership 初始化失败（不影响启动）：${messageOf(error)}`, error)
   }
 
   // Rebuild the identity map before other plugins can ask resolveCaller().
@@ -1876,11 +2268,15 @@ export function createRolesService(options) {
 
   return {
     list,
+    listAdmitted,
     get,
     hire,
     wake,
     assign,
     reply,
+    roster,
+    isAdmitted,
+    setMembership,
     groupRoster,
     recruitmentRequests,
     requestRecruitment,

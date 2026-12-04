@@ -7,6 +7,7 @@
 /** Public tool/plugin codes. */
 export const CODES = Object.freeze({
   NO_ROLE: 'E_NO_ROLE',
+  NOT_ADMITTED: 'E_NOT_ADMITTED',
   NO_COMPUTER: 'E_NO_COMPUTER',
   NO_BACKEND: 'E_NO_BACKEND',
   NO_STORE: 'E_NO_STORE',

@@ -79,7 +79,7 @@ describe('send_email', () => {
   })
 
   it('keeps external mail local and says so when SMTP is not configured', async t => {
-    const env = fixture(t)
+    const env = fixture(t, { config: { allowExternal: true } })
     const result = await sendEmail({ to: 'client@example.com', subject: '报价', body: '见附件' }, env)
     assert.equal(result.ok, true, JSON.stringify(result))
     assert.equal(result.status, 'local-only')
@@ -92,7 +92,7 @@ describe('send_email', () => {
   it('uses the injected SMTP transport for external recipients only', async t => {
     const calls = []
     const env = fixture(t, {
-      config: { smtpHost: 'smtp.example.com', smtpPort: 2525 },
+      config: { smtpHost: 'smtp.example.com', smtpPort: 2525, allowExternal: true },
       sendSmtp: async options => {
         calls.push(options)
         return { accepted: options.message.to.map(item => item.address), response: 'queued' }
@@ -111,7 +111,7 @@ describe('send_email', () => {
 
   it('records an SMTP failure but keeps the local copy', async t => {
     const env = fixture(t, {
-      config: { smtpHost: 'smtp.example.com' },
+      config: { smtpHost: 'smtp.example.com', allowExternal: true },
       sendSmtp: async () => {
         const error = new Error('认证失败')
         error.code = 'E_SMTP_AUTH'
@@ -297,8 +297,8 @@ describe('fetch_email', () => {
 
 describe('agentSoftwareEmail service', () => {
   it('sends as the company system sender and reports local mode', async t => {
-    const env = fixture(t)
-    const service = createEmailService({ ctx: env.ctx, getConfig: () => ({}), log: () => {} })
+    const env = fixture(t, { config: { allowExternal: true } })
+    const service = createEmailService({ ctx: env.ctx, getConfig: () => ({ allowExternal: true }), log: () => {} })
     const result = await service.send({
       to: 'client@example.com',
       subject: '客户通知',
@@ -325,7 +325,7 @@ describe('agentSoftwareEmail service', () => {
     const store = createFakeStore()
     t.after(() => store.dispose())
     const env = environment({ store, withRoles: false })
-    const service = createEmailService({ ctx: env.ctx, getConfig: () => ({}), log: () => {} })
+    const service = createEmailService({ ctx: env.ctx, getConfig: () => ({ allowExternal: true }), log: () => {} })
     await assert.rejects(service.send({ to: 'client@example.com', subject: '', body: 'x' }), error => {
       assert.equal(error.code, 'E_BAD_ARGS')
       return true

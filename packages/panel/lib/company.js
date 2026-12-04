@@ -571,6 +571,8 @@ export function createCompanyReader(ctx) {
         titleEn: text(role?.title),
         templateId: text(role?.templateId),
         group: text(role?.group),
+        membership: role?.membership === 'out' ? 'out' : 'in',
+        disabled: role?.disabled === true,
         state: text(role?.state) || 'offline',
         retired: role?.retired === true,
         sessionId: text(role?.sessionId) || null,
@@ -600,7 +602,7 @@ export function createCompanyReader(ctx) {
     }
 
     const activity = activityOf(roles, computers, notesByRole, journalsByRole, generatedAt)
-    const online = employees.filter(employee => ONLINE_STATES.includes(employee.state) && employee.retired !== true)
+    const online = employees.filter(employee => employee.membership === 'in' && employee.disabled !== true && ONLINE_STATES.includes(employee.state) && employee.retired !== true)
     const notesLoaded = employees.some(employee => employee.notes.loaded === true)
     const todosLoaded = employees.some(employee => employee.todos.loaded === true)
     const notesTotal = notesLoaded

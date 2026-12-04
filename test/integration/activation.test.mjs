@@ -344,7 +344,7 @@ test('a hired role can use the whole P1 tool set end to end', async t => {
   const human = 'human-root'
   const ada = await run('hire_role', { templateId: 'architect', name: 'Ada' }, human)
   assert.equal(ada.ok, true, JSON.stringify(ada))
-  const eve = await run('hire_role', { templateId: 'qa_engineer', name: 'Eve' }, human)
+  const eve = await run('hire_role', { templateId: 'architect', name: 'Eve' }, human)
   assert.equal(eve.ok, true, JSON.stringify(eve))
 
   const adaSession = ada.session.id

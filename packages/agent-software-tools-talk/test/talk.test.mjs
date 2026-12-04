@@ -224,7 +224,7 @@ describe('list_roles', () => {
     assert.equal(result.ok, true)
     assert.equal(result.me, 'role-a')
     assert.equal(result.count, 3)
-    assert.deepEqual(result.roles[1], { id: 'role-b', name: '阿乙', title: '产品经理', state: 'offline' })
+    assert.deepEqual(result.roles[1], { id: 'role-b', name: '阿乙', title: '产品经理', group: '', state: 'offline' })
   })
 
   it('degrades with E_NO_ROLE without the roles service', () => {
@@ -369,9 +369,10 @@ describe('group semantics on talk records (upstream parity)', () => {
     assert.equal(recordIn.sameGroup, true)
 
     const across = await talk({ to: 'role-c', message: '跨组同步' }, env)
-    assert.equal(across.ok, true)
-    const recordCross = env.store.readJsonl('roles/role-c/inbox.jsonl').at(-1)
-    assert.equal(recordCross.sameGroup, false)
-    assert.equal(recordCross.toGroup, 'Testing Group')
+    assert.equal(across.ok, false)
+    assert.equal(across.code, 'E_CROSS_GROUP')
+    assert.equal(across.fromGroup, 'Frontend Development Group')
+    assert.equal(across.toGroup, 'Testing Group')
+    assert.equal(env.store.readJsonl('roles/role-c/inbox.jsonl').length, 0)
   })
 })

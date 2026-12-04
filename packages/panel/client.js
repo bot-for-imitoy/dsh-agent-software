@@ -180,6 +180,10 @@ window.__ModuleLoader__.load({
         computerNone: '未创建',
         roleDetail: '角色详情',
         group: '组',
+        admitted: '已进组',
+        notAdmitted: '未进组',
+        disabledRole: '已禁用',
+        ungrouped: '未分组',
         model: '模型',
         skills: '技能',
         context: '日终摘要',
@@ -395,6 +399,10 @@ window.__ModuleLoader__.load({
         computerNone: 'Not created',
         roleDetail: 'Role detail',
         group: 'Group',
+        admitted: 'Admitted',
+        notAdmitted: 'Not admitted',
+        disabledRole: 'Disabled',
+        ungrouped: 'Ungrouped',
         model: 'Model',
         skills: 'Skills',
         context: 'Daily summary',
@@ -2129,7 +2137,16 @@ window.__ModuleLoader__.load({
       const employees = Array.isArray(company.employees) ? company.employees : []
       const [expanded, setExpanded] = useState(null)
       if (employees.length === 0) return h('div', { className: 'asp-empty' }, t.noEmployees)
-      return h('div', { className: 'asp-roster' }, employees.map(employee => {
+      const ordered = [...employees].sort((left, right) => {
+        const leftGroup = left.group || t.ungrouped
+        const rightGroup = right.group || t.ungrouped
+        const leftFirst = /^leadership/i.test(leftGroup) ? 0 : 1
+        const rightFirst = /^leadership/i.test(rightGroup) ? 0 : 1
+        if (leftFirst !== rightFirst) return leftFirst - rightFirst
+        return leftGroup.localeCompare(rightGroup) || String(left.name || '').localeCompare(String(right.name || ''))
+      })
+      let lastGroup = null
+      return h('div', { className: 'asp-roster' }, ordered.flatMap(employee => {
         const open = expanded === employee.id
         const notes = employee.notes || { loaded: false, count: null, recent: [] }
         const todos = employee.todos || { loaded: false, open: null, items: [] }
@@ -2139,6 +2156,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'asp-rostername' },
             h('h3', { className: 'asp-rostertitle' }, employee.name || employee.id),
             h(Pill, { tone: stateTone(employee.state, employee.retired) }, stateText(t, employee.state, employee.retired)),
+            h(Pill, { tone: employee.disabled ? 'fail' : employee.membership === 'in' ? 'ok' : 'warn' },
+              employee.disabled ? t.disabledRole : employee.membership === 'in' ? t.admitted : t.notAdmitted),
             h('span', { className: 'asp-roleid' }, employee.id),
             employee.title ? h('span', { className: 'asp-tag' }, employee.title) : null),
           h(Btn, { variant: 'ghost', onClick: () => setExpanded(open ? null : employee.id) }, open ? t.collapse : t.expand))
@@ -2207,7 +2226,14 @@ window.__ModuleLoader__.load({
             notesSection,
             todosSection)
         }
-        return h('section', { key: employee.id, className: 'asp-rostercard' }, head, summary, detail)
+        const groupName = employee.group || t.ungrouped
+        const header = groupName === lastGroup
+          ? null
+          : h('div', { key: `group-${groupName}`, style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', margin: '14px 0 4px', fontWeight: 600 } },
+            h('span', null, groupName),
+            h('span', { className: 'asp-muteditem' }, String(employees.filter(item => (item.group || t.ungrouped) === groupName).length)))
+        lastGroup = groupName
+        return [header, h('section', { key: employee.id, className: 'asp-rostercard' }, head, summary, detail)]
       }))
     }
 

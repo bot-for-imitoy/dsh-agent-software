@@ -67,9 +67,9 @@ export function apply(ctx, config) {
 
   ctx.effect?.(() => () => { void roles.dispose() })
 
-  // Upstream `AgentSystem.addDefaultRoles()`: a fresh company already knows its
-  // CEO/COO/HR/CFO. Sessions need a parent agent, so this seeds records and the
-  // `seed_default_roles` tool attaches sessions later.
+  // Fixed roster: bootstrap seeds the management group minus the disabled CFO
+  // (CEO/COO/HR/CTO/business_analyst). Sessions need a parent agent, so this
+  // seeds records and the `seed_default_roles` tool attaches sessions later.
   if (settings.autoSeedDefaults === true) {
     try {
       const seeded = roles.registerDefaultRoles()

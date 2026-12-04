@@ -34,7 +34,7 @@ export const inject = ['tools']
 export const Config = z.object({
   companyDomain: z.string().default(DEFAULTS.companyDomain)
     .description('公司邮箱域名；角色默认地址为 <roleId>@<companyDomain>。'),
-  allowExternal: z.boolean().default(true)
+  allowExternal: z.boolean().default(false)
     .description('是否允许发给公司域名之外的地址；false 时外发返回 E_EXTERNAL。'),
   wakeRecipients: z.boolean().default(true)
     .description('内部收件人是否同时写入 roles/<roleId>/inbox.jsonl 并唤醒该角色。'),

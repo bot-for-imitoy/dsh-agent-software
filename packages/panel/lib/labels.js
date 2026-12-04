@@ -188,6 +188,30 @@ export const LABELS = {
         "en": "Staffing fallback chain",
         "zhDescription": "招聘失败后的降级顺序：reuse-same-group（同组空闲复用）→ reuse-any-group（跨组借用）→ escalate（上报人类）。每一步写 roles/staffing-log.jsonl。",
         "enDescription": "Fallback order after a failed hire: reuse-same-group → reuse-any-group → escalate. Each step is appended to roles/staffing-log.jsonl."
+      },
+      "managementGroup": {
+        "zh": "管理组",
+        "en": "Management group",
+        "zhDescription": "初始大组来自该组成员；默认 Leadership Group。",
+        "enDescription": "Initial cohort comes from this group; default Leadership Group."
+      },
+      "disabledTemplates": {
+        "zh": "禁用模板",
+        "en": "Disabled templates",
+        "zhDescription": "固定名单中临时禁用的模板 id；默认 CFO。",
+        "enDescription": "Temporarily disabled template ids in the fixed roster; default CFO."
+      },
+      "enableRecruitment": {
+        "zh": "启用招聘",
+        "en": "Enable recruitment",
+        "zhDescription": "固定名单阶段关闭；打开后恢复招聘/审批工具。",
+        "enDescription": "Off during the fixed-roster phase; turning it on restores hiring/approval tools."
+      },
+      "fixedRoster": {
+        "zh": "固定名单",
+        "en": "Fixed roster",
+        "zhDescription": "名单来自模板库，不新增员工。",
+        "enDescription": "Roster comes from the template library; no new employees."
       }
     }
   },

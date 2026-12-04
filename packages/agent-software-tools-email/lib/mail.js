@@ -81,7 +81,7 @@ export const ADDRESS_PATTERN = /^[^\s@,;<>"\\]+@[^\s@,;<>"\\]+\.[^\s@,;<>"\\]+$/
 /** Defaults for every setting (also used by the schema defaults). */
 export const DEFAULTS = Object.freeze({
   companyDomain: DEFAULT_COMPANY_DOMAIN,
-  allowExternal: true,
+  allowExternal: false,
   wakeRecipients: true,
   maxBodyChars: DEFAULT_MAX_BODY_CHARS,
   maxRecipients: DEFAULT_MAX_RECIPIENTS,
@@ -167,7 +167,7 @@ export function normalizeConfig(config = {}) {
   const domain = String(setting(config.companyDomain) ?? DEFAULT_COMPANY_DOMAIN).trim().toLowerCase()
   return {
     companyDomain: /^[a-z0-9.-]+\.[a-z0-9-]+$/.test(domain) ? domain : DEFAULT_COMPANY_DOMAIN,
-    allowExternal: setting(config.allowExternal) !== false,
+    allowExternal: setting(config.allowExternal) === true,
     wakeRecipients: setting(config.wakeRecipients) !== false,
     maxBodyChars: intIn(setting(config.maxBodyChars), DEFAULT_MAX_BODY_CHARS, 1, 200_000),
     maxRecipients: intIn(setting(config.maxRecipients), DEFAULT_MAX_RECIPIENTS, 1, 100),
@@ -625,7 +625,7 @@ export async function sendMail(options) {
   let allRoles = []
   if (roles !== undefined && roles !== null) {
     try {
-      allRoles = roles.list()
+      allRoles = roles.list().filter(role => role?.membership !== 'out' && role?.disabled !== true && role?.retired !== true)
     } catch (error) {
       return fail(CODES.STORE, `读取角色列表失败：${messageOf(error)}`)
     }

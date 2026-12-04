@@ -68,6 +68,9 @@ export function createHandlers(options) {
     if (typeof roleId !== 'string' || roleId === '') {
       return { failure: fail(CODES.NO_ROLE, '调用方没有对应的公司角色；pc_* 工具拒绝人类主会话调用。') }
     }
+    if (typeof roles.isAdmitted === 'function' && roles.isAdmitted(roleId) !== true) {
+      return { failure: fail(CODES.NOT_ADMITTED, `角色 ${roleId} 未进组（或已禁用），不能使用电脑。`) }
+    }
     return { roleId }
   }
 

@@ -38,7 +38,15 @@ export const Config = z.object({
   staffingFallback: z.array(z.string()).default(['reuse-same-group', 'reuse-any-group', 'escalate'])
     .description('招聘失败后的降级链（默认 同组复用 → 跨组借用 → 上报人类）。每一步都会写 roles/staffing-log.jsonl。'),
   autoSeedDefaults: z.boolean().default(true)
-    .description('公司初始化时登记上游的 4 个默认角色（CEO/COO/HR/CFO，模板 isDefault=true）为 offline 记录；会话由 seed_default_roles 工具补。幂等，已存在的跳过。'),
+    .description('公司初始化时登记管理组（Leadership Group）为 offline 记录；CFO 禁用，其余管理成员进入初始大组；会话由 seed_default_roles 工具补。幂等，已存在的跳过。'),
+  managementGroup: z.string().default('Leadership Group')
+    .description('管理组名；初始 admitted = 该组成员 − disabledTemplates。'),
+  disabledTemplates: z.array(z.string()).default(['CFO'])
+    .description('固定名单中禁用的模板 id；默认 CFO 暂停。禁用模板不可招聘/进组/唤醒。'),
+  enableRecruitment: z.boolean().default(false)
+    .description('是否允许招聘/招聘审批；固定名单阶段默认 false，相关工具返回 E_HIRING_DISABLED。'),
+  fixedRoster: z.boolean().default(true)
+    .description('固定名单模式：名单来自模板库，不新增员工。'),
   autoCompletionHint: z.boolean().default(true)
     .description('派活时自动在唤醒消息末尾追加"必须调用 complete_task(taskId, ...)"的收口要求，避免交付依赖人记得写。关掉后消息原样发送。'),
   staleAfterHours: z.number().default(2)
@@ -103,8 +111,16 @@ export function readConfig(config = {}) {
   const staffingFallback = Array.isArray(setting(config.staffingFallback))
     ? setting(config.staffingFallback).filter(step => typeof step === 'string')
     : ['reuse-same-group', 'reuse-any-group', 'escalate']
+  const managementGroup = String(setting(config.managementGroup) ?? 'Leadership Group').trim() || 'Leadership Group'
+  const disabledTemplates = Array.isArray(setting(config.disabledTemplates))
+    ? [...new Set(setting(config.disabledTemplates).filter(item => typeof item === 'string' && item.trim() !== '').map(item => item.trim()))]
+    : ['CFO']
   return {
     staffingFallback,
+    managementGroup,
+    disabledTemplates,
+    enableRecruitment: setting(config.enableRecruitment) === true,
+    fixedRoster: setting(config.fixedRoster) !== false,
     autoSeedDefaults: setting(config.autoSeedDefaults) !== false,
     autoCompletionHint: setting(config.autoCompletionHint) !== false,
     staleAfterHours,

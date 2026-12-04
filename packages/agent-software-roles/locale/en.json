@@ -48,6 +48,22 @@
     "staffingFallback": {
       "label": "Staffing fallback chain",
       "description": "Fallback order after a failed hire: reuse-same-group → reuse-any-group → escalate. Each step is appended to roles/staffing-log.jsonl."
+    },
+    "managementGroup": {
+      "label": "Management group",
+      "description": "Initial cohort comes from this group; default Leadership Group."
+    },
+    "disabledTemplates": {
+      "label": "Disabled templates",
+      "description": "Temporarily disabled template ids in the fixed roster; default CFO."
+    },
+    "enableRecruitment": {
+      "label": "Enable recruitment",
+      "description": "Off during the fixed-roster phase; turning it on restores hiring/approval tools."
+    },
+    "fixedRoster": {
+      "label": "Fixed roster",
+      "description": "Roster comes from the template library; no new employees."
     }
   },
   "panel": {

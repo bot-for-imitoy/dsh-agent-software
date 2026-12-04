@@ -219,7 +219,7 @@
       "service": "agentSoftwareRoles",
       "page": "roles",
       "schema": {
-        "uid": 88,
+        "uid": 101,
         "refs": {
           "56": {
             "type": "string",
@@ -290,24 +290,59 @@
             "type": "boolean",
             "meta": {
               "default": true,
-              "description": "公司初始化时登记上游的 4 个默认角色（CEO/COO/HR/CFO，模板 isDefault=true）为 offline 记录；会话由 seed_default_roles 工具补。幂等，已存在的跳过。"
+              "description": "公司初始化时登记管理组（Leadership Group）为 offline 记录；CFO 禁用，其余管理成员进入初始大组；会话由 seed_default_roles 工具补。幂等，已存在的跳过。"
             }
           },
           "84": {
+            "type": "string",
+            "meta": {
+              "default": "Leadership Group",
+              "description": "管理组名；初始 admitted = 该组成员 − disabledTemplates。"
+            }
+          },
+          "85": {
+            "type": "string",
+            "meta": {}
+          },
+          "88": {
+            "type": "array",
+            "meta": {
+              "default": [
+                "CFO"
+              ],
+              "description": "固定名单中禁用的模板 id；默认 CFO 暂停。禁用模板不可招聘/进组/唤醒。"
+            },
+            "inner": 85
+          },
+          "91": {
+            "type": "boolean",
+            "meta": {
+              "default": false,
+              "description": "是否允许招聘/招聘审批；固定名单阶段默认 false，相关工具返回 E_HIRING_DISABLED。"
+            }
+          },
+          "94": {
+            "type": "boolean",
+            "meta": {
+              "default": true,
+              "description": "固定名单模式：名单来自模板库，不新增员工。"
+            }
+          },
+          "97": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "派活时自动在唤醒消息末尾追加\"必须调用 complete_task(taskId, ...)\"的收口要求，避免交付依赖人记得写。关掉后消息原样发送。"
             }
           },
-          "87": {
+          "100": {
             "type": "number",
             "meta": {
               "default": 2,
               "description": "任务超过多少个**虚拟小时**没有 complete_task 收口，就降级为 stale（不是 done）。0 关闭。默认 2。"
             }
           },
-          "88": {
+          "101": {
             "type": "object",
             "meta": {
               "default": {}
@@ -322,8 +357,12 @@
               "autoDailyWrap": 74,
               "staffingFallback": 78,
               "autoSeedDefaults": 81,
-              "autoCompletionHint": 84,
-              "staleAfterHours": 87
+              "managementGroup": 84,
+              "disabledTemplates": 88,
+              "enableRecruitment": 91,
+              "fixedRoster": 94,
+              "autoCompletionHint": 97,
+              "staleAfterHours": 100
             }
           }
         }
@@ -342,6 +381,12 @@
           "escalate"
         ],
         "autoSeedDefaults": true,
+        "managementGroup": "Leadership Group",
+        "disabledTemplates": [
+          "CFO"
+        ],
+        "enableRecruitment": false,
+        "fixedRoster": true,
         "autoCompletionHint": true,
         "staleAfterHours": 2
       }
@@ -351,20 +396,20 @@
       "service": "computerManager",
       "page": "computers",
       "schema": {
-        "uid": 172,
+        "uid": 185,
         "refs": {
-          "135": {
+          "148": {
             "type": "string",
             "meta": {
               "default": "docker",
               "description": "provision 未显式指定 backend 时使用的后端 id，默认 docker。docker 未注册或不可用时按 allowFallback 决定是否降级到 local；留空则回退到 backendPriority 的旧顺序。local 是救急用法，不是主线。"
             }
           },
-          "136": {
+          "149": {
             "type": "string",
             "meta": {}
           },
-          "139": {
+          "152": {
             "type": "array",
             "meta": {
               "default": [
@@ -372,123 +417,123 @@
               ],
               "description": "后端优先级（仅在 defaultBackend 留空时生效）；排在前面的先用，都不可用时降级到 local。"
             },
-            "inner": 136
+            "inner": 149
           },
-          "142": {
+          "155": {
             "type": "number",
             "meta": {
               "default": 30000,
               "description": "local 后端单条命令的超时（毫秒），超时 SIGKILL 并返回 124。"
             }
           },
-          "145": {
+          "158": {
             "type": "number",
             "meta": {
               "default": 65536,
               "description": "local 后端 stdout/stderr 各自的字节上限；超出截断并标记 truncated。"
             }
           },
-          "148": {
+          "161": {
             "type": "number",
             "meta": {
               "default": 4000,
               "description": "单条命令的字符上限，超出直接拒绝（E_BAD_ARGS）。"
             }
           },
-          "151": {
+          "164": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "首选后端未注册/不可用或启动/执行失败时是否降级到 local；关闭则直接报错，local 只在显式指定 backend:\"local\" 时使用。"
             }
           },
-          "152": {
+          "165": {
             "type": "const",
             "meta": {},
             "value": "bwrap"
           },
-          "153": {
+          "166": {
             "type": "const",
             "meta": {},
             "value": "none"
           },
-          "156": {
+          "169": {
             "type": "union",
             "meta": {
               "default": "bwrap",
               "description": "local 后端的隔离方式：bwrap（默认，bubblewrap 沙箱；探测失败时降级为未沙箱执行并在每次执行时打醒目告警，不拒绝执行）或 none（不经沙箱裸执行，每次告警并标记 unsandboxed）。"
             },
             "list": [
-              152,
-              153
+              165,
+              166
             ]
           },
-          "157": {
+          "170": {
             "type": "const",
             "meta": {},
             "value": "tmpfs"
           },
-          "158": {
+          "171": {
             "type": "const",
             "meta": {},
             "value": "bind"
           },
-          "161": {
+          "174": {
             "type": "union",
             "meta": {
               "default": "tmpfs",
               "description": "沙箱内 /etc 的提供方式：tmpfs（默认，空 tmpfs 后逐个只读 bind 必要文件，/etc/shadow 等不可见）或 bind（只读整棵 /etc，兼容性回退）。"
             },
             "list": [
-              157,
-              158
+              170,
+              171
             ]
           },
-          "164": {
+          "177": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "沙箱是否保留宿主网络（--share-net）；关闭则不挂网络命名空间外的任何接口。"
             }
           },
-          "165": {
+          "178": {
             "type": "string",
             "meta": {}
           },
-          "168": {
+          "181": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "显式白名单：这些宿主环境变量会注入沙箱。默认不注入任何变量，SSH_AUTH_SOCK、云凭据等也默认拒绝，只有列在这里才放行。"
             },
-            "inner": 165
+            "inner": 178
           },
-          "171": {
+          "184": {
             "type": "object",
             "meta": {
               "default": {},
               "description": "local 后端的沙箱设置。"
             },
             "dict": {
-              "isolation": 156,
-              "etc": 161,
-              "network": 164,
-              "envPassthrough": 168
+              "isolation": 169,
+              "etc": 174,
+              "network": 177,
+              "envPassthrough": 181
             }
           },
-          "172": {
+          "185": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "defaultBackend": 135,
-              "backendPriority": 139,
-              "localTimeoutMs": 142,
-              "maxOutputBytes": 145,
-              "maxCommandChars": 148,
-              "allowFallback": 151,
-              "local": 171
+              "defaultBackend": 148,
+              "backendPriority": 152,
+              "localTimeoutMs": 155,
+              "maxOutputBytes": 158,
+              "maxCommandChars": 161,
+              "allowFallback": 164,
+              "local": 184
             }
           }
         }
@@ -515,79 +560,79 @@
       "service": "agentSoftwareTalk",
       "page": "tools",
       "schema": {
-        "uid": 192,
+        "uid": 205,
         "refs": {
-          "175": {
+          "188": {
             "type": "number",
             "meta": {
               "default": 60000,
               "description": "同一发送者向同一收件人重复投递相同内容的去重窗口（毫秒）。0 表示不去重。"
             }
           },
-          "178": {
+          "191": {
             "type": "number",
             "meta": {
               "default": 2000,
               "description": "唤醒消息里引用的原文字数上限；完整正文始终在收件箱里。"
             }
           },
-          "181": {
+          "194": {
             "type": "number",
             "meta": {
               "default": 12,
               "description": "同一对角色 1 小时内最多互发多少条（真实时间滑窗）。默认 12；0 关闭。用来挡住\"确认收到您的确认\"式的无限唤醒循环——2026-12-01 第一次真实试运行里公司因此一直无法收工。"
             }
           },
-          "182": {
+          "195": {
             "type": "string",
             "meta": {}
           },
-          "184": {
+          "197": {
             "type": "array",
             "meta": {
               "default": []
             },
-            "inner": 182
+            "inner": 195
           },
-          "186": {
+          "199": {
             "type": "string",
             "meta": {
               "default": ""
             }
           },
-          "187": {
+          "200": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "members": 184,
-              "description": 186
+              "members": 197,
+              "description": 199
             }
           },
-          "189": {
+          "202": {
             "type": "string",
             "meta": {}
           },
-          "191": {
+          "204": {
             "type": "dict",
             "meta": {
               "default": {},
               "description": "首次使用时写入 <root>/groups.json 的群组默认值；已存在该文件时不覆盖。"
             },
-            "inner": 187,
-            "sKey": 189
+            "inner": 200,
+            "sKey": 202
           },
-          "192": {
+          "205": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "dedupeWindowMs": 175,
-              "wakeMaxChars": 178,
-              "maxPerPairPerHour": 181,
-              "defaultGroups": 191
+              "dedupeWindowMs": 188,
+              "wakeMaxChars": 191,
+              "maxPerPairPerHour": 194,
+              "defaultGroups": 204
             }
           }
         }
@@ -604,70 +649,70 @@
       "service": "agentSoftwareClientInbox",
       "page": "tools",
       "schema": {
-        "uid": 214,
+        "uid": 227,
         "refs": {
-          "195": {
+          "208": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "把客户消息同时投递进 DSH 会话（agents 服务不可用时自动跳过，只落盘）。"
             }
           },
-          "198": {
+          "211": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "客户邮箱地址；留空表示不发邮件。装了 agent-software-tools-email 等提供 agentSoftwareEmail 服务的插件时才会真正发送。"
             }
           },
-          "201": {
+          "214": {
             "type": "number",
             "meta": {
               "default": 120000,
               "description": "askReply=true 且未给 timeoutMs 时的等待上限（毫秒）。"
             }
           },
-          "204": {
+          "217": {
             "type": "number",
             "meta": {
               "default": 1000,
               "description": "timeoutMs 下限（毫秒）。"
             }
           },
-          "207": {
+          "220": {
             "type": "number",
             "meta": {
               "default": 600000,
               "description": "timeoutMs 上限（毫秒）。"
             }
           },
-          "210": {
+          "223": {
             "type": "number",
             "meta": {
               "default": 1000,
               "description": "轮询 client/replies.jsonl 的间隔（毫秒）。"
             }
           },
-          "213": {
+          "226": {
             "type": "number",
             "meta": {
               "default": 8000,
               "description": "单条客户消息的字数上限，超出截断。"
             }
           },
-          "214": {
+          "227": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "deliverToSession": 195,
-              "notifyEmail": 198,
-              "defaultTimeoutMs": 201,
-              "minTimeoutMs": 204,
-              "maxTimeoutMs": 207,
-              "replyPollMs": 210,
-              "maxMessageChars": 213
+              "deliverToSession": 208,
+              "notifyEmail": 211,
+              "defaultTimeoutMs": 214,
+              "minTimeoutMs": 217,
+              "maxTimeoutMs": 220,
+              "replyPollMs": 223,
+              "maxMessageChars": 226
             }
           }
         }
@@ -687,38 +732,38 @@
       "service": "agentSoftwareTodo",
       "page": "tools",
       "schema": {
-        "uid": 224,
+        "uid": 237,
         "refs": {
-          "217": {
+          "230": {
             "type": "number",
             "meta": {
               "default": 15,
               "description": "新增待办时默认提前多少分钟提醒（0–10080）。待办自己的 remindMinutes 优先。"
             }
           },
-          "220": {
+          "233": {
             "type": "number",
             "meta": {
               "default": 500,
               "description": "每个角色最多保留多少条待办；达到上限后 todo_add 返回 E_TODO_LIMIT。"
             }
           },
-          "223": {
+          "236": {
             "type": "number",
             "meta": {
               "default": 500,
               "description": "提醒唤醒消息里引用待办正文的字符上限；完整提醒始终写入收件箱。"
             }
           },
-          "224": {
+          "237": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "defaultRemindMinutes": 217,
-              "maxItems": 220,
-              "wakeMaxChars": 223
+              "defaultRemindMinutes": 230,
+              "maxItems": 233,
+              "wakeMaxChars": 236
             }
           }
         }
@@ -734,23 +779,23 @@
       "service": "agentSoftwareNote",
       "page": "tools",
       "schema": {
-        "uid": 236,
+        "uid": 249,
         "refs": {
-          "227": {
+          "240": {
             "type": "number",
             "meta": {
               "default": 65536,
               "description": "单条笔记正文的 UTF-8 字节上限；超出返回 E_TOO_LARGE。"
             }
           },
-          "230": {
+          "243": {
             "type": "number",
             "meta": {
               "default": 200,
               "description": "每个角色最多保留的笔记条数；写满后返回 E_NOTE_LIMIT。"
             }
           },
-          "235": {
+          "248": {
             "type": "number",
             "meta": {
               "default": 60,
@@ -759,15 +804,15 @@
               "description": "note_search 摘要里命中位置前后保留的字符数（20–200）。"
             }
           },
-          "236": {
+          "249": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "maxNoteBytes": 227,
-              "maxNotes": 230,
-              "searchSnippetRadius": 235
+              "maxNoteBytes": 240,
+              "maxNotes": 243,
+              "searchSnippetRadius": 248
             }
           }
         }
@@ -783,38 +828,38 @@
       "service": "agentSoftwareTime",
       "page": "tools",
       "schema": {
-        "uid": 246,
+        "uid": 259,
         "refs": {
-          "239": {
+          "252": {
             "type": "number",
             "meta": {
               "default": 100,
               "description": "每个角色未触发提醒的上限；超过时 set_reminder 返回 E_REMINDER_LIMIT。已触发的旧记录会先被清理。"
             }
           },
-          "242": {
+          "255": {
             "type": "number",
             "meta": {
               "default": 500,
               "description": "单条提醒正文的长度上限（字符）；超长时 set_reminder 返回 E_BAD_ARGS。"
             }
           },
-          "245": {
+          "258": {
             "type": "number",
             "meta": {
               "default": 480,
               "description": "take_rest 允许的最长休息分钟数；超出时返回 E_BAD_ARGS。"
             }
           },
-          "246": {
+          "259": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "maxReminders": 239,
-              "maxTextChars": 242,
-              "maxRestMinutes": 245
+              "maxReminders": 252,
+              "maxTextChars": 255,
+              "maxRestMinutes": 258
             }
           }
         }
@@ -830,25 +875,25 @@
       "service": "agentSoftwareHr",
       "page": "tools",
       "schema": {
-        "uid": 267,
+        "uid": 280,
         "refs": {
-          "247": {
+          "260": {
             "type": "string",
             "meta": {}
           },
-          "250": {
+          "263": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "允许招聘/解雇的岗位模板 id（例如 [\"HR\"]）。默认为空：只有人类主会话能扩编/裁员，角色会话会被拒绝。"
             },
-            "inner": 247
+            "inner": 260
           },
-          "251": {
+          "264": {
             "type": "string",
             "meta": {}
           },
-          "254": {
+          "267": {
             "type": "array",
             "meta": {
               "default": [
@@ -856,48 +901,48 @@
               ],
               "description": "受保护、不可解雇的岗位模板 id；默认保护 CEO。"
             },
-            "inner": 251
+            "inner": 264
           },
-          "257": {
+          "270": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "解雇时是否把 profile/state/tasks/笔记名归档到 hr/retired/。"
             }
           },
-          "260": {
+          "273": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "解雇后是否默认删除 roles/<roleId>/ 目录；单个 fire_role 可用 purge 覆盖。"
             }
           },
-          "263": {
+          "276": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "list_roster 默认是否包含已离职角色；工具参数 includeRetired 可覆盖。"
             }
           },
-          "266": {
+          "279": {
             "type": "number",
             "meta": {
               "default": 1000,
               "description": "解雇原因的最大字符数（1–10000）。"
             }
           },
-          "267": {
+          "280": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "recruiterTemplates": 250,
-              "protectedTemplates": 254,
-              "archiveRetired": 257,
-              "purgeOnFire": 260,
-              "includeRetired": 263,
-              "maxReasonChars": 266
+              "recruiterTemplates": 263,
+              "protectedTemplates": 267,
+              "archiveRetired": 270,
+              "purgeOnFire": 273,
+              "includeRetired": 276,
+              "maxReasonChars": 279
             }
           }
         }
@@ -918,213 +963,213 @@
       "service": "agentSoftwareEmail",
       "page": "tools",
       "schema": {
-        "uid": 340,
+        "uid": 353,
         "refs": {
-          "270": {
+          "283": {
             "type": "string",
             "meta": {
               "default": "agent-software.local",
               "description": "公司邮箱域名；角色默认地址为 <roleId>@<companyDomain>。"
             }
           },
-          "273": {
+          "286": {
             "type": "boolean",
             "meta": {
-              "default": true,
+              "default": false,
               "description": "是否允许发给公司域名之外的地址；false 时外发返回 E_EXTERNAL。"
             }
           },
-          "276": {
+          "289": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "内部收件人是否同时写入 roles/<roleId>/inbox.jsonl 并唤醒该角色。"
             }
           },
-          "279": {
+          "292": {
             "type": "number",
             "meta": {
               "default": 20000,
               "description": "单封正文的字符上限；超出返回 E_TOO_LARGE。"
             }
           },
-          "282": {
+          "295": {
             "type": "number",
             "meta": {
               "default": 20,
               "description": "to + cc 的收件人总数上限；超出返回 E_RECIPIENT_LIMIT。"
             }
           },
-          "285": {
+          "298": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "SMTP 服务器主机；留空表示本地模式，不尝试外发。"
             }
           },
-          "288": {
+          "301": {
             "type": "number",
             "meta": {
               "default": 587,
               "description": "SMTP 端口（默认 587）。"
             }
           },
-          "291": {
+          "304": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "是否直接使用 TLS 连接（465 常用 true；587 用 STARTTLS 时为 false）。"
             }
           },
-          "294": {
+          "307": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "服务器声明支持时是否升级 STARTTLS。"
             }
           },
-          "297": {
+          "310": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "SMTP 用户名；留空表示不认证。"
             }
           },
-          "300": {
+          "313": {
             "type": "string",
             "meta": {
               "default": "AGENT_SOFTWARE_SMTP_PASSWORD",
               "description": "保存 SMTP 密码的环境变量名（仅本插件使用，不读取 DSH 邮件插件的凭据）。"
             }
           },
-          "303": {
+          "316": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "外发信封/From 地址；留空使用发件角色的公司地址。"
             }
           },
-          "306": {
+          "319": {
             "type": "number",
             "meta": {
               "default": 15000,
               "description": "SMTP 连接/会话超时（毫秒，1000–120000）。"
             }
           },
-          "309": {
+          "322": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "是否把内部收件人也交给 SMTP 外发（默认 false：内部邮件只走本地邮箱）。"
             }
           },
-          "312": {
+          "325": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "IMAP 服务器主机；留空表示不同步外部邮件（fetch_email 返回本地模式提示）。"
             }
           },
-          "315": {
+          "328": {
             "type": "number",
             "meta": {
               "default": 993,
               "description": "IMAP 端口（默认 993）。"
             }
           },
-          "318": {
+          "331": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "IMAP 是否直接使用 TLS。"
             }
           },
-          "321": {
+          "334": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "IMAP 用户名。"
             }
           },
-          "324": {
+          "337": {
             "type": "string",
             "meta": {
               "default": "AGENT_SOFTWARE_IMAP_PASSWORD",
               "description": "保存 IMAP 密码的环境变量名（仅本插件使用）。"
             }
           },
-          "327": {
+          "340": {
             "type": "string",
             "meta": {
               "default": "INBOX",
               "description": "同步的邮箱文件夹名。"
             }
           },
-          "330": {
+          "343": {
             "type": "number",
             "meta": {
               "default": 15000,
               "description": "IMAP 连接/会话超时（毫秒，1000–120000）。"
             }
           },
-          "333": {
+          "346": {
             "type": "number",
             "meta": {
               "default": 20,
               "description": "每次 fetch_email 默认最多同步的未读邮件数（1–100）。"
             }
           },
-          "336": {
+          "349": {
             "type": "boolean",
             "meta": {
               "default": true,
               "description": "导入成功后是否在 IMAP 服务器上标记 \\Seen。"
             }
           },
-          "339": {
+          "352": {
             "type": "number",
             "meta": {
               "default": 800,
               "description": "唤醒内部收件人时引用的正文长度上限；完整正文始终在邮箱里。"
             }
           },
-          "340": {
+          "353": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "companyDomain": 270,
-              "allowExternal": 273,
-              "wakeRecipients": 276,
-              "maxBodyChars": 279,
-              "maxRecipients": 282,
-              "smtpHost": 285,
-              "smtpPort": 288,
-              "smtpSecure": 291,
-              "smtpStartTls": 294,
-              "smtpUser": 297,
-              "smtpPasswordEnv": 300,
-              "smtpFrom": 303,
-              "smtpTimeoutMs": 306,
-              "smtpRelayInternal": 309,
-              "imapHost": 312,
-              "imapPort": 315,
-              "imapSecure": 318,
-              "imapUser": 321,
-              "imapPasswordEnv": 324,
-              "imapMailbox": 327,
-              "imapTimeoutMs": 330,
-              "imapMaxMessages": 333,
-              "imapMarkSeen": 336,
-              "wakeMaxChars": 339
+              "companyDomain": 283,
+              "allowExternal": 286,
+              "wakeRecipients": 289,
+              "maxBodyChars": 292,
+              "maxRecipients": 295,
+              "smtpHost": 298,
+              "smtpPort": 301,
+              "smtpSecure": 304,
+              "smtpStartTls": 307,
+              "smtpUser": 310,
+              "smtpPasswordEnv": 313,
+              "smtpFrom": 316,
+              "smtpTimeoutMs": 319,
+              "smtpRelayInternal": 322,
+              "imapHost": 325,
+              "imapPort": 328,
+              "imapSecure": 331,
+              "imapUser": 334,
+              "imapPasswordEnv": 337,
+              "imapMailbox": 340,
+              "imapTimeoutMs": 343,
+              "imapMaxMessages": 346,
+              "imapMarkSeen": 349,
+              "wakeMaxChars": 352
             }
           }
         }
       },
       "value": {
         "companyDomain": "agent-software.local",
-        "allowExternal": true,
+        "allowExternal": false,
         "wakeRecipients": true,
         "maxBodyChars": 20000,
         "maxRecipients": 20,
@@ -1154,67 +1199,67 @@
       "service": "agentSoftwareSkill",
       "page": "tools",
       "schema": {
-        "uid": 360,
+        "uid": 373,
         "refs": {
-          "343": {
+          "356": {
             "type": "number",
             "meta": {
               "default": 65536,
               "description": "单条 SKILL.md 正文的 UTF-8 字节上限；超出返回 E_TOO_LARGE。"
             }
           },
-          "346": {
+          "359": {
             "type": "number",
             "meta": {
               "default": 500,
               "description": "技能库最多保留多少条；达到上限后新建返回 E_SKILL_LIMIT。"
             }
           },
-          "349": {
+          "362": {
             "type": "number",
             "meta": {
               "default": 60,
               "description": "skill_search 摘要里命中位置前后保留的字符数（20–200）。"
             }
           },
-          "352": {
+          "365": {
             "type": "number",
             "meta": {
               "default": 64,
               "description": "由 name 生成 id 时的最大长度（8–64）。"
             }
           },
-          "353": {
+          "366": {
             "type": "string",
             "meta": {}
           },
-          "356": {
+          "369": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "可以给其他角色挂/摘技能的岗位模板 id（例如 [\"HR\"]）；默认为空：只有人类主会话能改其他角色。"
             },
-            "inner": 353
+            "inner": 366
           },
-          "359": {
+          "372": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "角色是否可以给自己挂/摘技能；默认 false（只有人类主会话/管理者）。"
             }
           },
-          "360": {
+          "373": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "maxSkillBytes": 343,
-              "maxSkills": 346,
-              "searchSnippetRadius": 349,
-              "maxIdChars": 352,
-              "managerTemplates": 356,
-              "allowSelfAttach": 359
+              "maxSkillBytes": 356,
+              "maxSkills": 359,
+              "searchSnippetRadius": 362,
+              "maxIdChars": 365,
+              "managerTemplates": 369,
+              "allowSelfAttach": 372
             }
           }
         }
@@ -1233,38 +1278,38 @@
       "service": "agentSoftwareTaskview",
       "page": "tools",
       "schema": {
-        "uid": 370,
+        "uid": 383,
         "refs": {
-          "363": {
+          "376": {
             "type": "number",
             "meta": {
               "default": 500,
               "description": "每个视图最多返回多少行（1–2000）；limit 参数不能超过它。"
             }
           },
-          "366": {
+          "379": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "花名册/总览默认是否包含已离职角色；工具参数可以覆盖花名册。"
             }
           },
-          "369": {
+          "382": {
             "type": "number",
             "meta": {
               "default": 200,
               "description": "company_todos 里待办正文预览的最大字符数（0–2000）。"
             }
           },
-          "370": {
+          "383": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "maxRows": 363,
-              "includeRetired": 366,
-              "todoPreviewChars": 369
+              "maxRows": 376,
+              "includeRetired": 379,
+              "todoPreviewChars": 382
             }
           }
         }
@@ -1280,86 +1325,86 @@
       "service": "agentSoftwareMemory",
       "page": "tools",
       "schema": {
-        "uid": 398,
+        "uid": 411,
         "refs": {
-          "373": {
+          "386": {
             "type": "number",
             "meta": {
               "default": 2000,
               "description": "每个角色最多保留多少条记忆；达到上限后 remember 返回 E_MEMORY_LIMIT。"
             }
           },
-          "376": {
+          "389": {
             "type": "number",
             "meta": {
               "default": 4000,
               "description": "单条记忆正文的字符上限；超出返回 E_TOO_LARGE。"
             }
           },
-          "379": {
+          "392": {
             "type": "number",
             "meta": {
               "default": 20,
               "description": "单条记忆的标签上限。"
             }
           },
-          "382": {
+          "395": {
             "type": "number",
             "meta": {
               "default": 32,
               "description": "单条记忆的显式关键词上限；自动提取也受此上限约束。"
             }
           },
-          "385": {
+          "398": {
             "type": "number",
             "meta": {
               "default": 10,
               "description": "recall 未给 limit 时的返回条数（1–50）。"
             }
           },
-          "388": {
+          "401": {
             "type": "number",
             "meta": {
               "default": 50,
               "description": "recall 允许的最大返回条数（1–50）。"
             }
           },
-          "391": {
+          "404": {
             "type": "number",
             "meta": {
               "default": 5000,
               "description": "一次导出最多包含多少条记忆。"
             }
           },
-          "394": {
+          "407": {
             "type": "string",
             "meta": {
               "default": "exports/memory",
               "description": "默认导出目录（相对数据根），例如 exports/memory。"
             }
           },
-          "397": {
+          "410": {
             "type": "number",
             "meta": {
               "default": 60000,
               "description": "相同正文的去重窗口（毫秒）；0 表示不去重。"
             }
           },
-          "398": {
+          "411": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "maxEntries": 373,
-              "maxTextChars": 376,
-              "maxTags": 379,
-              "maxKeys": 382,
-              "defaultRecallLimit": 385,
-              "maxRecallLimit": 388,
-              "maxExportEntries": 391,
-              "exportDir": 394,
-              "dedupeWindowMs": 397
+              "maxEntries": 386,
+              "maxTextChars": 389,
+              "maxTags": 392,
+              "maxKeys": 395,
+              "defaultRecallLimit": 398,
+              "maxRecallLimit": 401,
+              "maxExportEntries": 404,
+              "exportDir": 407,
+              "dedupeWindowMs": 410
             }
           }
         }
@@ -1381,161 +1426,161 @@
       "service": "agentSoftwareMcp",
       "page": "tools",
       "schema": {
-        "uid": 445,
+        "uid": 458,
         "refs": {
-          "399": {
+          "412": {
             "type": "const",
             "meta": {},
             "value": "stdio"
           },
-          "400": {
+          "413": {
             "type": "const",
             "meta": {},
             "value": "http"
           },
-          "403": {
+          "416": {
             "type": "union",
             "meta": {
               "default": "stdio",
               "description": "传输方式：stdio（本地子进程）或 http（远程端点）。"
             },
             "list": [
-              399,
-              400
+              412,
+              413
             ]
           },
-          "404": {
+          "417": {
             "type": "string",
             "meta": {}
           },
-          "407": {
+          "420": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "stdio 的命令与参数数组，逐项传给 spawn，不经 shell。要 shell 请显式写 [\"sh\",\"-c\",\"…\"]。"
             },
-            "inner": 404
+            "inner": 417
           },
-          "410": {
+          "423": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "http 的端点 URL，必须 http(s) 且不能内嵌凭据。"
             }
           },
-          "411": {
+          "424": {
             "type": "string",
             "meta": {}
           },
-          "414": {
+          "427": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "转发给子进程的宿主环境变量名白名单。默认不转发任何变量；DSH_* 与凭据类变量即使列在这里也永不转发。"
             },
-            "inner": 411
+            "inner": 424
           },
-          "417": {
+          "430": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "stdio 子进程的工作目录，留空表示继承。"
             }
           },
-          "420": {
+          "433": {
             "type": "string",
             "meta": {
               "default": "",
               "description": "给人看的说明。"
             }
           },
-          "421": {
+          "434": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "transport": 403,
-              "argv": 407,
-              "url": 410,
-              "envAllowlist": 414,
-              "cwd": 417,
-              "description": 420
+              "transport": 416,
+              "argv": 420,
+              "url": 423,
+              "envAllowlist": 427,
+              "cwd": 430,
+              "description": 433
             }
           },
-          "423": {
+          "436": {
             "type": "string",
             "meta": {}
           },
-          "425": {
+          "438": {
             "type": "dict",
             "meta": {
               "default": {},
               "description": "管理员维护的 MCP server allowlist。角色只能 attach 这里已声明的 server，不能自己新增。"
             },
-            "inner": 421,
-            "sKey": 423
+            "inner": 434,
+            "sKey": 436
           },
-          "426": {
+          "439": {
             "type": "string",
             "meta": {}
           },
-          "429": {
+          "442": {
             "type": "array",
             "meta": {
               "default": [],
               "description": "允许使用 MCP 工具的角色 id。默认为空：谁都不能用。每个 MCP 调用都是一次 spawn 或一次出网，不能默认开启。"
             },
-            "inner": 426
+            "inner": 439
           },
-          "432": {
+          "445": {
             "type": "number",
             "meta": {
               "default": 30000,
               "description": "单次 MCP 工具调用的超时（毫秒），超时返回 E_MCP_TIMEOUT。"
             }
           },
-          "435": {
+          "448": {
             "type": "number",
             "meta": {
               "default": 65536,
               "description": "单次调用结果的字节上限；超出截断并标记 truncated:true。"
             }
           },
-          "438": {
+          "451": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "是否允许写类工具在提供正确 confirm 时执行。默认 false：写操作一律拒绝。"
             }
           },
-          "441": {
+          "454": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "是否允许明文 http 到公网地址。默认 false：公网 http 一律拒绝（参数会明文传输）。到 loopback/私网的 http 始终允许但会告警。"
             }
           },
-          "444": {
+          "457": {
             "type": "number",
             "meta": {
               "default": 20,
               "description": "servers 的最大条目数；超出的条目被忽略并告警。"
             }
           },
-          "445": {
+          "458": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "servers": 425,
-              "roleAllowlist": 429,
-              "callTimeoutMs": 432,
-              "maxOutputBytes": 435,
-              "autoApproveWrite": 438,
-              "allowInsecureHttp": 441,
-              "maxServers": 444
+              "servers": 438,
+              "roleAllowlist": 442,
+              "callTimeoutMs": 445,
+              "maxOutputBytes": 448,
+              "autoApproveWrite": 451,
+              "allowInsecureHttp": 454,
+              "maxServers": 457
             }
           }
         }
@@ -1555,44 +1600,44 @@
       "service": "agentSoftwareApp",
       "page": "overview",
       "schema": {
-        "uid": 454,
+        "uid": 467,
         "refs": {
-          "446": {
+          "459": {
             "type": "const",
             "meta": {},
             "value": "zh-CN"
           },
-          "447": {
+          "460": {
             "type": "const",
             "meta": {},
             "value": "en"
           },
-          "450": {
+          "463": {
             "type": "union",
             "meta": {
               "default": "zh-CN",
               "description": "自检报告使用的语言。"
             },
             "list": [
-              446,
-              447
+              459,
+              460
             ]
           },
-          "453": {
+          "466": {
             "type": "boolean",
             "meta": {
               "default": false,
               "description": "为 true 时，缺少任一元包视为必需的包就拒绝激活；默认只记录警告并在面板/日志里报告影响。"
             }
           },
-          "454": {
+          "467": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "language": 450,
-              "strict": 453
+              "language": 463,
+              "strict": 466
             }
           }
         }
@@ -1607,22 +1652,22 @@
       "service": "agentSoftwarePanel",
       "page": "settings",
       "schema": {
-        "uid": 464,
+        "uid": 477,
         "refs": {
-          "455": {
+          "468": {
             "type": "string",
             "meta": {}
           },
-          "459": {
+          "472": {
             "type": "array",
             "meta": {
               "default": [],
               "volatile": true,
               "description": "隐藏的面板页 id（默认 [] 表示谁都不隐藏）。可选：overview、clock、roles、computers、tools。设置页与开发者页不受此字段影响。"
             },
-            "inner": 455
+            "inner": 468
           },
-          "463": {
+          "476": {
             "type": "boolean",
             "meta": {
               "default": false,
@@ -1630,14 +1675,14 @@
               "description": "开发者模式：显示开发者页，并允许面板调用 Host 的 dev() 危险操作。关闭时 Host 直接拒绝 dev()。"
             }
           },
-          "464": {
+          "477": {
             "type": "object",
             "meta": {
               "default": {}
             },
             "dict": {
-              "hiddenPanels": 459,
-              "devMode": 463
+              "hiddenPanels": 472,
+              "devMode": 476
             }
           }
         }

@@ -747,7 +747,7 @@ export function createRoleTools(env) {
     }),
     defineTool({
       name: 'seed_default_roles',
-      description: '补齐上游的 4 个默认角色（CEO/COO/HR/CFO）的常驻会话：公司初始化时它们已被登记为 offline，这个工具把会话建起来（幂等，已有会话的跳过）。人类主会话调用。',
+      description: '补齐初始大组（管理组 CEO/COO/HR/CTO/business_analyst，CFO 禁用）的常驻会话：公司初始化时它们已被登记为 offline，这个工具把会话建起来（幂等，已有会话的跳过）。人类主会话调用。',
       parameters: {},
       output: { schema: { type: 'json' }, render: (_args, value) => {
         if (value.ok !== true) {

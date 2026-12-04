@@ -48,6 +48,22 @@
     "staffingFallback": {
       "label": "招聘降级链",
       "description": "招聘失败后的降级顺序：reuse-same-group（同组空闲复用）→ reuse-any-group（跨组借用）→ escalate（上报人类）。每一步写 roles/staffing-log.jsonl。"
+    },
+    "managementGroup": {
+      "label": "管理组",
+      "description": "初始大组来自该组成员；默认 Leadership Group。"
+    },
+    "disabledTemplates": {
+      "label": "禁用模板",
+      "description": "固定名单中临时禁用的模板 id；默认 CFO。"
+    },
+    "enableRecruitment": {
+      "label": "启用招聘",
+      "description": "固定名单阶段关闭；打开后恢复招聘/审批工具。"
+    },
+    "fixedRoster": {
+      "label": "固定名单",
+      "description": "名单来自模板库，不新增员工。"
     }
   },
   "panel": {

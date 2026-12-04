@@ -17,13 +17,13 @@ const TEMPLATES = [
   { id: 'qa_engineer', title: 'QA', titleZh: '质量工程师', group: 'Testing Group', responsibilities: 'x', personality: 'y', skills: ['test'], defaultTools: ['talk'], isDefault: false },
 ]
 
-test('registerDefaultRoles creates exactly the four isDefault roles and is idempotent', () => {
+test('registerDefaultRoles creates the management cohort minus the disabled CFO', () => {
   const h = createHarness({ templates: TEMPLATES })
   try {
     const first = h.service.registerDefaultRoles()
-    assert.deepEqual(first.created.sort(), ['CEO', 'CFO', 'COO', 'HR'])
+    assert.deepEqual(first.created.sort(), ['CEO', 'COO', 'HR'])
     const roles = h.service.list()
-    assert.equal(roles.length, 4)
+    assert.equal(roles.length, 3)
     for (const role of roles) {
       assert.equal(role.isDefault ?? h.store.readJson(`roles/${role.id}/profile.json`).isDefault, true)
       assert.equal(role.group, 'Leadership Group')
@@ -32,8 +32,8 @@ test('registerDefaultRoles creates exactly the four isDefault roles and is idemp
     }
     const second = h.service.registerDefaultRoles()
     assert.deepEqual(second.created, [])
-    assert.equal(second.skipped.length, 4)
-    assert.equal(h.service.list().length, 4, 'a re-run must not duplicate anybody')
+    assert.equal(second.skipped.length, 3)
+    assert.equal(h.service.list().length, 3, 'a re-run must not duplicate anybody')
   } finally {
     h.cleanup()
   }
@@ -47,13 +47,13 @@ test('the seed_default_roles tool attaches sessions to the seeded defaults only'
     assert.ok(tool, 'seed_default_roles must be registered')
     const result = await tool.execute({}, { agent: h.parent })
     assert.equal(result.ok, true)
-    assert.deepEqual(result.hired.sort(), ['CEO', 'CFO', 'COO', 'HR'])
+    assert.deepEqual(result.hired.sort(), ['CEO', 'COO', 'HR'])
     const ceo = h.service.get('CEO')
     assert.equal(ceo.state, 'idle')
     assert.match(ceo.sessionId, /^session-child-/)
     const again = await tool.execute({}, { agent: h.parent })
     assert.deepEqual(again.hired, [])
-    assert.equal(again.skipped.length, 4, 'sessions are not rebuilt twice')
+    assert.equal(again.skipped.length, 3, 'sessions are not rebuilt twice')
   } finally {
     h.cleanup()
   }
@@ -80,9 +80,9 @@ test('groupRoster puts Leadership first, then the rest alphabetically', async ()
     await h.service.hire('qa_engineer', { name: 'QA' })
     const roster = h.service.groupRoster()
     assert.equal(roster.groups[0].group, 'Leadership Group')
-    assert.equal(roster.groups[0].count, 4)
+    assert.equal(roster.groups[0].count, 3)
     assert.deepEqual(roster.groups.slice(1).map(g => g.group), ['Frontend Development Group', 'Testing Group'])
-    assert.equal(roster.total, 6)
+    assert.equal(roster.total, 5)
     assert.deepEqual(h.service.panel().groups.groups[0].group, 'Leadership Group')
   } finally {
     h.cleanup()

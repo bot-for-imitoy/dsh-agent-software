@@ -26,6 +26,7 @@ export const CODES = Object.freeze({
   NO_GROUP: 'E_NO_GROUP',
   BAD_ARGS: 'E_BAD_ARGS',
   SELF_TALK: 'E_SELF_TALK',
+  CROSS_GROUP: 'E_CROSS_GROUP',
   // Role-to-role acknowledgement loops: observed in the first real trial, where
   // 产品经理/测试/前端 kept confirming each other ("收到您的确认") and every
   // message woke the other side, so the company never went idle.
@@ -136,9 +137,11 @@ export function findRole(roles, to) {
   } catch {
     list = []
   }
-  const exact = list.find(role => role?.id === to)
+  const admitted = role => role?.membership !== 'out' && role?.disabled !== true && role?.retired !== true
+  const visible = list.filter(admitted)
+  const exact = visible.find(role => role?.id === to)
   if (exact !== undefined) return exact
-  const byName = list.filter(role => roleName(role) === to)
+  const byName = visible.filter(role => roleName(role) === to)
   return byName.length === 1 ? byName[0] : undefined
 }
 
@@ -410,6 +413,12 @@ export async function talk(args, env) {
   const fromRole = (() => { try { return roles.get?.(from) } catch { return undefined } })()
   const fromGroup = typeof fromRole?.group === 'string' ? fromRole.group : ''
   const toGroup = typeof target?.group === 'string' ? target.group : ''
+  if (fromGroup !== '' && toGroup !== '' && fromGroup !== toGroup && !/^leadership/i.test(fromGroup)) {
+    return fail(CODES.CROSS_GROUP, `talk 只允许同组（你在 ${fromGroup}，对方在 ${toGroup}）；跨组请用邮件 send_email。`, {
+      fromGroup,
+      toGroup,
+    })
+  }
   const record = {
     id: `msg-${randomUUID()}`,
     fromGroup,
@@ -500,7 +509,7 @@ export async function talkGroup(args, env) {
     } catch {
       member = undefined
     }
-    if (member === undefined || member === null) {
+    if (member === undefined || member === null || member.membership === 'out' || member.disabled === true || member.retired === true) {
       missing.push(memberId)
       continue
     }
@@ -562,10 +571,12 @@ export function listRoles(args, env) {
   }
   const roster = list
     .filter(role => role !== null && typeof role === 'object' && role.id !== undefined)
+    .filter(role => role.membership !== 'out' && role.disabled !== true && role.retired !== true)
     .map(role => ({
       id: String(role.id),
       name: roleName(role) || String(role.id),
       title: roleTitle(role),
+      group: String(role.group ?? ''),
       state: roleState(role),
     }))
   return { ok: true, me, roles: roster, count: roster.length }

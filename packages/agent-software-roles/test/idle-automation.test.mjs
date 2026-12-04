@@ -36,7 +36,7 @@ test('scenario 4: company creation gives the CEO the customer-communication task
   t.after(h.cleanup)
 
   const seeded = h.service.registerDefaultRoles()
-  assert.deepEqual(seeded.created.sort(), ['CEO', 'CFO', 'COO', 'HR'])
+  assert.deepEqual(seeded.created.sort(), ['CEO', 'COO', 'HR'])
 
   // The CEO is assigned the customer-communication task at creation…
   const board = h.store.readJson('roles/CEO/tasks.json', [])
