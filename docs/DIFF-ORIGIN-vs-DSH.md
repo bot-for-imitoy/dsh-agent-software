@@ -113,9 +113,11 @@
 
 > 备注：refactor3 的 `CompanyRoster/Staffing/ClientChannel` 是设计/部分实现；本表“对齐”指语义对齐，不等于原版可运行。凡是老板明确改过的点（HR 准入、CFO 禁用、单一人类窗口），本表标“老板决定”，不冒充 refactor3。
 
-## 9. 隔离回归与本轮 STOP 项
+## 9. 隔离回归与 Company-root bootstrap
 
-- 隔离实例：`DSH_HOME=/tmp/dsh-r5`，独立 `dataDir=/tmp/dsh-r5/agent-software`，22 个包，`dsh web --port 3999` 启动成功（token 访问返回 303）。
-- 启动后 `roles/` = CEO/COO/HR/CTO/business_analyst；`membership/log.jsonl` = 5 条 bootstrap；CFO 无目录；5 个角色均 `offline` 且 `sessionId=null`（未调用 `seed_default_roles`）。
-- **STOP 项**：v1 同时要求“无 human main session / 无 system session / 招聘关闭”，但新公司初始 admitted 角色的常驻会话仍需 `roles.hire()` 的 parent（`E_NO_PARENT`）。当前唯一路径是人类会话调用 `seed_default_roles`，与“移除人类主会话”冲突。生产 3912 已有会话不受影响；新装会停在 5 admitted/offline。需决策 A（保留最小 admin 会话仅 seed）/ B（DSH root bootstrap API）/ C（其他），未自行实施。
-- 未做真实 3912 迁移；未推送。
+- 隔离实例：`DSH_HOME=/tmp/dsh-r6`，独立 `dataDir=/tmp/dsh-r6/agent-software`，22 个包，`dsh web --port 3989` 启动成功。
+- 启动后 `roles/` = CEO/COO/HR/CTO/business_analyst；`membership/log.jsonl` = 5 条 bootstrap；CFO 无目录；5 个角色均 `idle` 且有 `sessionId`。
+- **Bootstrap 实现**：`roles.bootstrapSessions()` 在初始化时用 `ctx.agents.create()` 创建 company root，再以它为 parent 调 `roles.hire(...,{reuseRoleId})`；root id 持久化在 `company-root.json`，重启用 `agents.resume`。
+- **UI 隐藏**：company root 是普通顶层会话但 `blank`（无 turn）；DSH `sessionVisible` 对 blank 非当前会话返回 false，故不进侧栏；它不是员工、不是客户、不是 system session。
+- 5 个角色 session 的 `parentSession` 均指向 company root；没有 human main session。
+- 未做真实 3912 迁移；未推送。招聘重开时 parent 仍是 open item（不建 system session）。

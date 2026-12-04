@@ -14,6 +14,7 @@
  *
  * @module agent-software-roles/roles
  */
+import { randomUUID } from 'node:crypto'
 import { AgentSoftwareError, messageOf } from './errors.js'
 import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
 import { buildRolePrompt, buildWakePrompt } from './prompt.js'
@@ -64,6 +65,10 @@ export function createRolesService(options) {
   const restrictions = new Map()
   /** @type {Map<string, object>} role id → activation handle */
   const activations = new Map()
+  /** Company root AgentHandle created by bootstrap (not a role). */
+  let companyRootHandle = null
+  /** In-flight bootstrap promise, so plugin load + tool calls never race. */
+  let bootstrapPromise = null
   /** @type {Map<string, Set<Function>>} */
   const handlers = new Map()
   const delivery = createDelivery({ ctx, settings, logger })
@@ -1756,6 +1761,96 @@ export function createRolesService(options) {
   }
 
   /**
+   * Ensure the company-root Agent that owns bootstrap role sessions.
+   *
+   * This is initialization code, not a human/system session: the root is
+   * created programmatically through `ctx.agents.create()` with `origin:
+   * 'subagent'` (hidden from top-level session lists), persisted by id, and
+   * resumed on restart. Role sessions simply hang off it in the tree.
+   *
+   * @returns {Promise<object | undefined>} live root Agent, or undefined when
+   *   the platform has no agent factory in this context
+   */
+  async function ensureCompanyRoot() {
+    const agents = ctx.get('agents')
+    if (agents === undefined || agents === null || typeof agents.create !== 'function') return undefined
+    const saved = store.readJson('company-root.json', null)
+    const savedId = typeof saved?.sessionId === 'string' && saved.sessionId !== '' ? saved.sessionId : null
+    if (savedId !== null) {
+      const live = agents.get?.(savedId)
+      if (live !== undefined) return live
+      if (typeof agents.resume === 'function') {
+        try {
+          companyRootHandle = await agents.resume({ resumeSessionId: savedId })
+          return companyRootHandle.agent
+        } catch (error) {
+          logger.warn?.(`[agent-software-roles] 公司根会话恢复失败，将重建：${messageOf(error)}`, error)
+        }
+      }
+    }
+    if (typeof agents.create !== 'function') return undefined
+    const sessionId = randomUUID()
+    try {
+      companyRootHandle = await agents.create({
+        sessionId,
+        meta: { cwd: store.root },
+      })
+      store.writeJson('company-root.json', {
+        sessionId,
+        createdAt: new Date().toISOString(),
+        purpose: 'company-root for bootstrap role sessions (not a human/system actor)',
+      })
+      logger.info?.(`[agent-software-roles] 已创建公司根会话 ${sessionId}（用于 bootstrap，不进入 UI 员工列表）`)
+      return companyRootHandle.agent
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 公司根会话创建失败：${messageOf(error)}`, error)
+      companyRootHandle = null
+      return undefined
+    }
+  }
+
+  /**
+   * Bootstrap resident sessions for the initial admitted cohort using the
+   * company root as parent. No human/system session is involved.
+   *
+   * Idempotent: roles that already have a session are skipped. Existing
+   * installations whose setup script passes a human parent keep using
+   * `attachDefaultSessions({parent})` unchanged.
+   *
+   * @returns {Promise<{ created: string[], skipped: string[], root: string|null, reason?: string }>} outcome
+   */
+  async function bootstrapSessions() {
+    if (bootstrapPromise !== null) return await bootstrapPromise
+    bootstrapPromise = (async () => {
+      const admitted = list().filter(role => role.membership === 'in' && role.sessionId === null && role.retired !== true && role.disabled !== true)
+      if (admitted.length === 0) return { created: [], skipped: [], root: null, reason: 'no-missing-sessions' }
+      const root = await ensureCompanyRoot()
+      if (root === undefined) {
+        return { created: [], skipped: admitted.map(role => role.id), root: null, reason: 'no-agent-factory' }
+      }
+      const created = []
+      const skipped = []
+      for (const role of admitted) {
+        const template = templateOf(role)
+        if (template === undefined) { skipped.push(role.id); continue }
+        try {
+          await hire(template.id, { parent: root, reuseRoleId: role.id, strictSession: true })
+          created.push(role.id)
+        } catch (error) {
+          logger.warn?.(`[agent-software-roles] bootstrap 角色 ${role.id} 会话创建失败：${messageOf(error)}`, error)
+          skipped.push(role.id)
+        }
+      }
+      return { created, skipped, root: root.id ?? null }
+    })()
+    try {
+      return await bootstrapPromise
+    } finally {
+      bootstrapPromise = null
+    }
+  }
+
+  /**
    * Register the initial cohort without sessions: management group minus disabled.
    *
    * The fixed roster means every template is an employee; only the management
@@ -2328,6 +2423,11 @@ export function createRolesService(options) {
     sessionToRole.clear()
     handlers.clear()
     await delivery.dispose()
+    const root = companyRootHandle
+    companyRootHandle = null
+    try { await root?.dispose?.() } catch (error) {
+      logger.warn?.(`[agent-software-roles] 释放公司根会话失败：${messageOf(error)}`, error)
+    }
   }
 
   // Initialise membership for pre-existing profiles (R1 migration is
@@ -2437,6 +2537,7 @@ export function createRolesService(options) {
     staffingFallback: settings.staffingFallback ?? [...DEFAULT_STAFFING_FALLBACK],
     registerDefaultRoles,
     attachDefaultSessions,
+    bootstrapSessions,
     seedCustomerCommunicationTask,
     taskQueue,
     startEpisode,

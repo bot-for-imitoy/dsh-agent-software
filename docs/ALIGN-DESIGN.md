@@ -322,15 +322,15 @@ node --test packages/agent-software-roles/test/membership.test.mjs  # 5 pass
 
 **已完成**
 - 全量测试 **1066 / 1066**（`node --test packages/*/test/*.test.mjs test/integration/*.test.mjs`）。
-- 隔离实例：`DSH_HOME=/tmp/dsh-r5` + 独立 dataDir，安装 22 个包，`dsh web --port 3999` 启动成功（带 token 访问 303）。
-- 隔离实例 bootstrap 结果：`roles/` 下 CEO/COO/HR/CTO/business_analyst 五个目录；`membership/log.jsonl` 5 条 `bootstrap`；**CFO 未实例化**；五个角色 `offline`、无会话（未调用 `seed_default_roles`）。
+- 隔离实例：`DSH_HOME=/tmp/dsh-r6` + 独立 dataDir，安装 22 个包，`dsh web --port 3989` 启动成功。
+- **Company-root bootstrap 已落地**（`roles.bootstrapSessions()` / `ensureCompanyRoot()`）：
+  - 公司初始化时通过 `ctx.agents.create()` 创建 **company root**（session id 持久化在 `company-root.json`），再以它作为 parent 为 5 个 admitted 角色创建常驻会话。
+  - **没有 human main session，没有 system session，没有额外 actor**；company root 是普通顶层会话但为 **blank**（无 turn），DSH 会话列表的 `sessionVisible` 会隐藏 blank 非当前会话，故不出现在 UI。
+  - `E_NO_PARENT` 仍保留给交互招聘；招聘关闭，不受影响。
+- 隔离实例实测：CEO/COO/HR/CTO/business_analyst 全部 `idle` 且有 `sessionId`；CFO 无目录；`membership/log.jsonl` 5 条 bootstrap；`company-root.json` 1 条；5 个角色 session header 的 `parentSession` 均指向 company root。
 - 交付 diff：`docs/DIFF-ORIGIN-vs-DSH.md`（refactor3 为参照，逐行证据）。
 
-**STOP 项（需老板/lead 决策，不自行 improvise）**
-- 隔离实例暴露一个 v1 决策冲突：**没有 human main session、没有 system session、招聘关闭**，但新装公司的初始 5 个 admitted 角色需要 `parent` 才能建常驻会话（`roles.hire()` 的 `E_NO_PARENT`）。当前只能由人类会话调用 `seed_default_roles`，这与“移除人类主会话”冲突。
-- 现有生产 3912 因已有会话不受影响；**新装/迁移后首次启动**会出现“5 admitted 但 offline 无会话”。
-- 可选方向（未实施）：A 保留一个的最小 admin 会话仅用于 seed（不参与客户对话）；B 找 DSH 的 root/bootstrap API 免 parent；C 预创建会话（需要 parent，仍回到 A/B）。**没有 system session**；不擅自加隐藏会话。
-
 **未做**
-- 真实 3912 迁移（按要求不触碰）；仅隔离实例 + 单测。
+- 真实 3912 迁移（按要求不触碰）；isolated 3989 已停止。
 - 客户窗口真机截图/浏览器交互验证（面板单测覆盖 adapter/页面注册）。
+- 招聘重开时的 parent 来源仍是 open item（按老板要求不建 system session）。

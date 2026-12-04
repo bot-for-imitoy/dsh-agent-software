@@ -67,6 +67,28 @@ export function apply(ctx, config) {
 
   ctx.effect?.(() => () => { void roles.dispose() })
 
+  /**
+   * Run the company-root bootstrap once the agents service is available.
+   *
+   * `agents` may be registered after this plugin; the inject callback retries.
+   * `bootstrapSessions()` is idempotent and guards concurrency.
+   *
+   * @returns {void}
+   */
+  const runBootstrap = () => {
+    void roles.bootstrapSessions()
+      .then(outcome => {
+        if (outcome.created.length > 0) {
+          ctx.logger?.info?.(`[agent-software-roles] bootstrap 会话：${outcome.created.join(', ')}（root=${outcome.root ?? 'none'}）`)
+        } else if (outcome.reason !== 'no-missing-sessions') {
+          ctx.logger?.warn?.(`[agent-software-roles] bootstrap 未创建会话：${outcome.reason ?? 'unknown'}`)
+        }
+      })
+      .catch(error => ctx.logger?.warn?.(`[agent-software-roles] bootstrap 失败：${messageOf(error)}`, error))
+  }
+  ctx.inject?.(['agents'], () => runBootstrap())
+  if (ctx.get('agents') !== undefined) runBootstrap()
+
   // Fixed roster: bootstrap seeds the management group minus the disabled CFO
   // (CEO/COO/HR/CTO/business_analyst). Sessions need a parent agent, so this
   // seeds records and the `seed_default_roles` tool attaches sessions later.
@@ -75,9 +97,13 @@ export function apply(ctx, config) {
       const seeded = roles.registerDefaultRoles()
       if (seeded.created.length > 0) {
         ctx.logger?.warn?.(
-          `[agent-software-roles] 已登记默认角色（无会话）：${seeded.created.join(', ')}；用 seed_default_roles 补会话。`,
+          `[agent-software-roles] 已登记初始大组（无会话）：${seeded.created.join(', ')}；由公司根 bootstrap 补会话。`,
         )
       }
+      // Company-root bootstrap: create the initial admitted cohort's resident
+      // sessions programmatically. No human/system session is involved; the
+      // root is initialization-only and hidden from top-level session lists.
+      setTimeout(() => runBootstrap(), 0)
     } catch (error) {
       ctx.logger?.warn?.(`[agent-software-roles] 默认角色登记失败（不影响启动）：${messageOf(error)}`, error)
     }
