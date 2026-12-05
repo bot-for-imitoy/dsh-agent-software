@@ -1804,9 +1804,9 @@ export function createRolesService(options) {
    * Ensure the company-root Agent that owns bootstrap role sessions.
    *
    * This is initialization code, not a human/system session: the root is
-   * created programmatically through `ctx.agents.create()` with `origin:
-   * 'subagent'` (hidden from top-level session lists), persisted by id, and
-   * resumed on restart. Role sessions simply hang off it in the tree.
+   * created programmatically through `ctx.agents.create()` (blank, so DSH's
+   * session list hides it), persisted by id, and resumed on restart with the
+   * configured/default model route. Role sessions simply hang off it in the tree.
    *
    * @returns {Promise<object | undefined>} live root Agent, or undefined when
    *   the platform has no agent factory in this context
@@ -1814,6 +1814,7 @@ export function createRolesService(options) {
   async function ensureCompanyRoot() {
     const agents = ctx.get('agents')
     if (agents === undefined || agents === null || typeof agents.create !== 'function') return undefined
+    const selection = resolveModelSelection({ provider: settings.modelProvider, model: settings.model })
     const saved = store.readJson('company-root.json', null)
     const savedId = typeof saved?.sessionId === 'string' && saved.sessionId !== '' ? saved.sessionId : null
     if (savedId !== null) {
@@ -1821,7 +1822,7 @@ export function createRolesService(options) {
       if (live !== undefined) return live
       if (typeof agents.resume === 'function') {
         try {
-          companyRootHandle = await agents.resume({ resumeSessionId: savedId })
+          companyRootHandle = await agents.resume({ resumeSessionId: savedId, ...(selection === undefined ? {} : { agentOptions: selection }) })
           return companyRootHandle.agent
         } catch (error) {
           logger.warn?.(`[agent-software-roles] 公司根会话恢复失败，将重建：${messageOf(error)}`, error)
@@ -1831,7 +1832,6 @@ export function createRolesService(options) {
     if (typeof agents.create !== 'function') return undefined
     const sessionId = randomUUID()
     try {
-      const selection = resolveModelSelection({ provider: settings.modelProvider, model: settings.model })
       if (selection === undefined) {
         logger.warn?.('[agent-software-roles] 无法创建公司根会话：没有配置 modelProvider/model，也没有 agentDefaultModel 默认模型。')
         return undefined
