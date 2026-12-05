@@ -17,6 +17,17 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { TOOL_PROVIDERS } from '../../agent-software-roles/lib/toolset.js'
+import { TOOL_PROVIDER as talkProvider } from '../../agent-software-tools-talk/index.js'
+import { TOOL_PROVIDER as clientProvider } from '../../agent-software-tools-client/index.js'
+import { TOOL_PROVIDER as todoProvider } from '../../agent-software-tools-todo/index.js'
+import { TOOL_PROVIDER as noteProvider } from '../../agent-software-tools-note/index.js'
+import { TOOL_PROVIDER as timeProvider } from '../../agent-software-tools-time/index.js'
+import { TOOL_PROVIDER as hrProvider } from '../../agent-software-tools-hr/index.js'
+import { TOOL_PROVIDER as emailProvider } from '../../agent-software-tools-email/index.js'
+import { TOOL_PROVIDER as skillProvider } from '../../agent-software-tools-skill/index.js'
+import { TOOL_PROVIDER as taskviewProvider } from '../../agent-software-tools-taskview/index.js'
+import { TOOL_PROVIDER as memoryProvider } from '../../agent-software-tools-memory/index.js'
+import { TOOL_PROVIDER as mcpProvider } from '../../agent-software-tools-mcp/index.js'
 import { CATALOG, WHITELIST } from '../../panel/lib/catalog.js'
 import { LABELS } from '../../panel/lib/labels.js'
 import { PAGE_IDS } from '../../panel/lib/config.js'
@@ -149,4 +160,18 @@ test('static tool providers and panel entries are unique and fully labelled', ()
     assert.ok((label.enTitle ?? '').trim() !== '', `entry ${entry.entryId} has no enTitle`)
   }
   assert.deepEqual(Object.keys(LABELS).sort(), [...entryIds].sort(), 'label rows and catalogue entries diverged')
+})
+
+test('package TOOL_PROVIDER descriptors reconcile with the seed', () => {
+  const selfRegistered = [
+    talkProvider, clientProvider, todoProvider, noteProvider, timeProvider, hrProvider,
+    emailProvider, skillProvider, taskviewProvider, memoryProvider, mcpProvider,
+  ]
+  const expected = new Map(TOOL_PROVIDERS.filter(provider => provider.plugin !== 'agent-software-roles').map(provider => [provider.plugin, provider]))
+  assert.equal(selfRegistered.length, expected.size)
+  for (const descriptor of selfRegistered) {
+    const seed = expected.get(descriptor.plugin)
+    assert.ok(seed, `unexpected self-registered plugin ${descriptor.plugin}`)
+    assert.deepEqual(JSON.parse(JSON.stringify(descriptor)), JSON.parse(JSON.stringify(seed)), `descriptor drift for ${descriptor.plugin}`)
+  }
 })

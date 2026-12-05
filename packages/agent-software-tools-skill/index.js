@@ -51,7 +51,44 @@ export const Config = z.object({
  * @param {object} config live plugin configuration
  * @returns {void}
  */
+/**
+ * Self-registration descriptor: must match the roles seed exactly. The roles
+ * service starts with the seed, so this is an idempotent no-op on a normal
+ * load and the fallback for profiles that load this package without roles.
+ */
+export const TOOL_PROVIDER = Object.freeze({
+  "service": "agentSoftwareSkill",
+  "plugin": "agent-software-tools-skill",
+  "tools": [
+    "skill_write",
+    "skill_read",
+    "skill_list",
+    "skill_search",
+    "skill_attach",
+    "skill_detach"
+  ],
+  "always": true
+})
+
+/**
+ * Register this package's tools with the roles service when it appears.
+ *
+ * @param {any} ctx plugin context
+ * @returns {void}
+ */
+function registerToolProvider(ctx) {
+  const bind = target => {
+    try {
+      const roles = target?.get?.('agentSoftwareRoles')
+      if (typeof roles?.registerToolProvider === 'function') roles.registerToolProvider(TOOL_PROVIDER)
+    } catch {}
+  }
+  bind(ctx)
+  if (ctx?.get?.('agentSoftwareRoles') === undefined) ctx.inject?.(['agentSoftwareRoles'], bind)
+}
+
 export function apply(ctx, config) {
+  registerToolProvider(ctx)
   ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const log = (level, message, error) => {
     const sink = ctx.logger?.[level]

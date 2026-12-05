@@ -78,8 +78,98 @@ export const TOOL_PROVIDERS = [
   },
 ]
 
-/** Every company tool name the role restriction knows about. */
+/** Every company tool name in the shipped seed (compat export). */
 export const COMPANY_TOOL_NAMES = new Set(TOOL_PROVIDERS.flatMap(provider => provider.tools))
+
+/**
+ * Validate one tool-provider descriptor.
+ *
+ * @param {object} provider candidate
+ * @returns {{ service: string, plugin: string, tools: string[], always?: boolean }} frozen clone
+ * @throws {TypeError} malformed descriptor
+ */
+export function normalizeToolProvider(provider) {
+  if (provider === null || typeof provider !== 'object') throw new TypeError('tool provider must be an object')
+  const service = String(provider.service ?? '').trim()
+  const plugin = String(provider.plugin ?? '').trim()
+  const tools = Array.isArray(provider.tools) ? provider.tools.map(tool => String(tool).trim()).filter(Boolean) : []
+  if (service === '') throw new TypeError('tool provider service is required')
+  if (plugin === '') throw new TypeError('tool provider plugin is required')
+  if (tools.length === 0) throw new TypeError(`tool provider ${plugin} needs at least one tool`)
+  if (new Set(tools).size !== tools.length) throw new TypeError(`tool provider ${plugin} has duplicate tools`)
+  return Object.freeze({ service, plugin, tools: Object.freeze(tools), always: provider.always === true })
+}
+
+/**
+ * Create one per-service tool-provider registry.
+ *
+ * The shipped `TOOL_PROVIDERS` array is the seed and the static fallback:
+ * packages self-register their optional descriptor, but a package that has not
+ * been updated yet still works through the seed. Registration is idempotent
+ * by plugin id; identical re-registration is a no-op.
+ *
+ * @param {readonly object[]} [seed] seed descriptors
+ * @returns {{ register: Function, unregister: Function, list: Function, get: Function, has: Function }} registry
+ */
+export function createToolProviderRegistry(seed = TOOL_PROVIDERS) {
+  /** @type {Map<string, object>} plugin id → descriptor */
+  const entries = new Map()
+  for (const provider of seed) {
+    const normalized = normalizeToolProvider(provider)
+    entries.set(normalized.plugin, normalized)
+  }
+  return {
+    /**
+     * @param {object} provider descriptor
+     * @returns {{ ok: true, added: boolean, changed: boolean, plugin: string }} outcome
+     */
+    register(provider) {
+      const next = normalizeToolProvider(provider)
+      const previous = entries.get(next.plugin)
+      if (previous !== undefined && JSON.stringify(previous) === JSON.stringify(next)) {
+        return { ok: true, added: false, changed: false, plugin: next.plugin }
+      }
+      entries.set(next.plugin, next)
+      return { ok: true, added: previous === undefined, changed: previous !== undefined, plugin: next.plugin }
+    },
+    /**
+     * @param {string} plugin plugin id
+     * @returns {boolean} removed
+     */
+    unregister(plugin) {
+      return entries.delete(String(plugin))
+    },
+    /** @returns {object[]} effective providers (seed + registered) */
+    list() {
+      return [...entries.values()].map(provider => ({ ...provider, tools: [...provider.tools] }))
+    },
+    /**
+     * @param {string} plugin plugin id
+     * @returns {object|undefined} provider
+     */
+    get(plugin) {
+      const provider = entries.get(String(plugin))
+      return provider === undefined ? undefined : { ...provider, tools: [...provider.tools] }
+    },
+    /**
+     * @param {string} plugin plugin id
+     * @returns {boolean} present
+     */
+    has(plugin) {
+      return entries.has(String(plugin))
+    },
+  }
+}
+
+/**
+ * Set of company tool names for a provider list.
+ *
+ * @param {readonly object[]} [providers] providers
+ * @returns {Set<string>} names
+ */
+export function companyToolNames(providers = TOOL_PROVIDERS) {
+  return new Set(providers.flatMap(provider => provider.tools))
+}
 
 /** Prefix the MCP client gives every server tool (`mcp__<server>__<tool>`). */
 export const MCP_TOOL_PREFIX = 'mcp__'
@@ -141,7 +231,7 @@ function mcpAllowed(name, prefixes) {
  *   discovered: string[], hasToolsRegistry: boolean,
  * }} resolution
  */
-export function resolveRoleTools(ctx, role) {
+export function resolveRoleTools(ctx, role, providerList = TOOL_PROVIDERS) {
   const tools = ctx.get('tools')
   const hasToolsRegistry = tools !== undefined && typeof tools.get === 'function'
   const wanted = Array.isArray(role?.defaultTools) ? role.defaultTools.filter(name => typeof name === 'string') : []
@@ -150,7 +240,7 @@ export function resolveRoleTools(ctx, role) {
   const providers = []
   const discovered = []
 
-  for (const provider of TOOL_PROVIDERS) {
+  for (const provider of providerList) {
     const servicePresent = ctx.get(provider.service) !== undefined
     let providerUsed = false
     for (const name of provider.tools) {
@@ -183,10 +273,11 @@ export function resolveRoleTools(ctx, role) {
  * @param {string[]} assigned company tools the role keeps
  * @returns {string[]} names for `agent.ctx.tools.restrict({ allow })`
  */
-export function allowedToolNames(ctx, role, assigned) {
+export function allowedToolNames(ctx, role, assigned, providers = TOOL_PROVIDERS) {
   const tools = ctx.get('tools')
   const definitions = typeof tools?.definitions === 'function' ? tools.definitions() : []
   const keep = new Set(assigned)
+  const companyNames = companyToolNames(providers)
   // MCP tools are filtered by server, not by the company-tool list: their names
   // are generated per server and cannot be enumerated in advance.
   const mcpPrefixes = allowedMcpToolNames(ctx, role)
@@ -194,7 +285,7 @@ export function allowedToolNames(ctx, role, assigned) {
   for (const definition of definitions) {
     const name = definition?.name
     if (typeof name !== 'string') continue
-    if (COMPANY_TOOL_NAMES.has(name) && !keep.has(name)) continue
+    if (companyNames.has(name) && !keep.has(name)) continue
     if (!mcpAllowed(name, mcpPrefixes)) continue
     names.push(name)
   }
@@ -212,14 +303,14 @@ export function allowedToolNames(ctx, role, assigned) {
  * @param {object | undefined} [agent] the role's live agent
  * @returns {{ applied: boolean, allow: string[], release?: () => void, reason?: string }} outcome
  */
-export function applyRoleToolRestriction(ctx, role, agent) {
+export function applyRoleToolRestriction(ctx, role, agent, providers = TOOL_PROVIDERS) {
   const liveAgent = agent ?? ctx.get('agents')?.get?.(role.sessionId)
   const scopedTools = liveAgent?.ctx?.tools
   if (scopedTools === undefined || typeof scopedTools.restrict !== 'function') {
     return { applied: false, allow: [], reason: 'no-live-agent' }
   }
-  const resolution = resolveRoleTools(ctx, role)
-  const allow = allowedToolNames(ctx, role, resolution.available)
+  const resolution = resolveRoleTools(ctx, role, providers)
+  const allow = allowedToolNames(ctx, role, resolution.available, providers)
   if (allow.length === 0) {
     return { applied: false, allow, reason: 'empty-allow-list' }
   }

@@ -19,7 +19,7 @@ import { AgentSoftwareError, messageOf } from './errors.js'
 import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
 import { buildRolePrompt, buildWakePrompt } from './prompt.js'
 import { createDelivery } from './delivery.js'
-import { applyRoleToolRestriction, resolveRoleTools } from './toolset.js'
+import { applyRoleToolRestriction, createToolProviderRegistry, resolveRoleTools } from './toolset.js'
 import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findDuplicateOpenTask, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
 import { dedupeInbox } from './inbox.js'
@@ -69,6 +69,8 @@ export function createRolesService(options) {
   let companyRootHandle = null
   /** In-flight bootstrap promise, so plugin load + tool calls never race. */
   let bootstrapPromise = null
+  /** Per-service tool-provider registry (seed + self-registered descriptors). */
+  const toolProviders = createToolProviderRegistry()
   /** @type {Map<string, Set<Function>>} */
   const handlers = new Map()
   const delivery = createDelivery({ ctx, settings, logger })
@@ -715,7 +717,7 @@ export function createRolesService(options) {
     }
     const live = agent ?? (role.sessionId === null ? undefined : ctx.get('agents')?.get?.(role.sessionId))
     if (live === undefined) return { applied: false, allow: [], reason: 'no-live-agent' }
-    const outcome = applyRoleToolRestriction(ctx, role, live)
+    const outcome = applyRoleToolRestriction(ctx, role, live, toolProviders.list())
     if (outcome.release !== undefined) restrictions.set(role.id, outcome.release)
     if (!outcome.applied) {
       logger.warn?.(`[agent-software-roles] 角色 ${role.id} 的工具限制未生效：${outcome.reason ?? 'unknown'}`)
@@ -790,7 +792,7 @@ export function createRolesService(options) {
       )
     }
 
-    const resolution = resolveRoleTools(ctx, role)
+    const resolution = resolveRoleTools(ctx, role, toolProviders.list())
     const prompt = buildRolePrompt({
       role,
       template,
@@ -1044,7 +1046,7 @@ export function createRolesService(options) {
     notifyWorkArrived(options.kind === 'reply' ? 'client' : 'task')
 
     const restriction = refreshRestriction(role)
-    const resolution = resolveRoleTools(ctx, role)
+    const resolution = resolveRoleTools(ctx, role, toolProviders.list())
     const currentStamp = stamp()
     const clock = clockSnapshot()
     const text = buildWakePrompt({
@@ -2336,6 +2338,25 @@ export function createRolesService(options) {
    *
    * @returns {object} panel data
    */
+  /**
+   * Register one tool provider for this context only.
+   *
+   * Idempotent by plugin id; identical re-registration is a no-op. The shipped
+   * seed remains the fallback, so packages that do not self-register yet keep
+   * working.
+   *
+   * @param {{ service: string, plugin: string, tools: string[], always?: boolean }} provider descriptor
+   * @returns {{ ok: true, added: boolean, changed: boolean, plugin: string }} outcome
+   */
+  function registerToolProvider(provider) {
+    return toolProviders.register(provider)
+  }
+
+  /** @returns {object[]} effective tool providers (seed + registered) */
+  function listToolProviders() {
+    return toolProviders.list()
+  }
+
   function panel() {
     const today = stamp().date
     const roles = list()
@@ -2524,6 +2545,8 @@ export function createRolesService(options) {
     isManagement,
     setMembership,
     updateProfile,
+    registerToolProvider,
+    listToolProviders,
     admit,
     remove,
     deactivate,
