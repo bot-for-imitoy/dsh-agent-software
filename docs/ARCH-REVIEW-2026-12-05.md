@@ -1,5 +1,7 @@
 # Architecture Review — DSH AgentSoftware plugin family
 
+> **Follow-up (2026-12-05): Option B approved and implemented in R0/R3/R4; R1/R2/R6 deferred. See `ARCH-REFACTOR.md` for the protocol, guards and future increments.**
+>
 > **Phase 1 / read-only.** No plugin code, config, or running instance changed. This document is the only deliverable.
 > Baseline: `dsh-agent-software` HEAD `b315886` (R1–R5 aligned), 23 packages, **1066 tests green**.
 > Scope: the 23 `packages/*` plugins in this workspace. “Original” references are outside this review; here we judge the DSH port on its own boundaries.
