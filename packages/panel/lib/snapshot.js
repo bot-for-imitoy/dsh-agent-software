@@ -54,6 +54,8 @@ function arrayAt(value, path) {
 export function createSnapshot(ctx, options) {
   const getConfig = options.getConfig ?? (() => ({}))
   const timeline = options.timeline
+  const catalog = options.catalog
+  const snapshotTargets = typeof catalog?.snapshotTargets === 'function' ? catalog.snapshotTargets() : SNAPSHOT_TARGETS
   const companyReader = createCompanyReader(ctx)
 
   /**
@@ -177,7 +179,7 @@ export function createSnapshot(ctx, options) {
     const chosen = typeof roleId === 'string' && roleId !== ''
       ? roleId
       : (roleIds[0] ?? null)
-    const services = await Promise.all(SNAPSHOT_TARGETS.map(row => callRow(row, chosen)))
+    const services = await Promise.all(snapshotTargets.map(row => callRow(row, chosen)))
     const byService = new Map(services.map(row => [row.service, row]))
     const valueOf = service => (byService.get(service)?.ok === true ? byService.get(service).value : null)
     const config = readPanelConfig(getConfig())

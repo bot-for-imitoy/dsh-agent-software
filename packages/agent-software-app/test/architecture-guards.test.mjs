@@ -28,6 +28,23 @@ import { TOOL_PROVIDER as skillProvider } from '../../agent-software-tools-skill
 import { TOOL_PROVIDER as taskviewProvider } from '../../agent-software-tools-taskview/index.js'
 import { TOOL_PROVIDER as memoryProvider } from '../../agent-software-tools-memory/index.js'
 import { TOOL_PROVIDER as mcpProvider } from '../../agent-software-tools-mcp/index.js'
+import { PANEL_ENTRY as agent_software_coreEntry } from '../../agent-software-core/index.js'
+import { PANEL_ENTRY as agent_software_clockEntry } from '../../agent-software-clock/index.js'
+import { PANEL_ENTRY as agent_software_rolesEntry } from '../../agent-software-roles/index.js'
+import { PANEL_ENTRY as agent_software_computersEntry } from '../../agent-software-computers/index.js'
+import { PANEL_ENTRY as agent_software_tools_talkEntry } from '../../agent-software-tools-talk/index.js'
+import { PANEL_ENTRY as agent_software_tools_clientEntry } from '../../agent-software-tools-client/index.js'
+import { PANEL_ENTRY as agent_software_tools_todoEntry } from '../../agent-software-tools-todo/index.js'
+import { PANEL_ENTRY as agent_software_tools_noteEntry } from '../../agent-software-tools-note/index.js'
+import { PANEL_ENTRY as agent_software_tools_timeEntry } from '../../agent-software-tools-time/index.js'
+import { PANEL_ENTRY as agent_software_tools_hrEntry } from '../../agent-software-tools-hr/index.js'
+import { PANEL_ENTRY as agent_software_tools_emailEntry } from '../../agent-software-tools-email/index.js'
+import { PANEL_ENTRY as agent_software_tools_skillEntry } from '../../agent-software-tools-skill/index.js'
+import { PANEL_ENTRY as agent_software_tools_taskviewEntry } from '../../agent-software-tools-taskview/index.js'
+import { PANEL_ENTRY as agent_software_tools_memoryEntry } from '../../agent-software-tools-memory/index.js'
+import { PANEL_ENTRY as agent_software_tools_mcpEntry } from '../../agent-software-tools-mcp/index.js'
+import { PANEL_ENTRY as agent_software_appEntry } from '../../agent-software-app/index.js'
+import { PANEL_ENTRY as panelEntry } from '../../panel/index.js'
 import { CATALOG, WHITELIST } from '../../panel/lib/catalog.js'
 import { LABELS } from '../../panel/lib/labels.js'
 import { PAGE_IDS } from '../../panel/lib/config.js'
@@ -173,5 +190,23 @@ test('package TOOL_PROVIDER descriptors reconcile with the seed', () => {
     const seed = expected.get(descriptor.plugin)
     assert.ok(seed, `unexpected self-registered plugin ${descriptor.plugin}`)
     assert.deepEqual(JSON.parse(JSON.stringify(descriptor)), JSON.parse(JSON.stringify(seed)), `descriptor drift for ${descriptor.plugin}`)
+  }
+})
+
+test('package PANEL_ENTRY descriptors reconcile with the panel seed', () => {
+  const selfRegistered = [
+    agent_software_coreEntry, agent_software_clockEntry, agent_software_rolesEntry,
+    agent_software_computersEntry, agent_software_tools_talkEntry, agent_software_tools_clientEntry,
+    agent_software_tools_todoEntry, agent_software_tools_noteEntry, agent_software_tools_timeEntry,
+    agent_software_tools_hrEntry, agent_software_tools_emailEntry, agent_software_tools_skillEntry,
+    agent_software_tools_taskviewEntry, agent_software_tools_memoryEntry, agent_software_tools_mcpEntry,
+    agent_software_appEntry, panelEntry,
+  ]
+  const expected = new Map(CATALOG.map(entry => [entry.entryId, entry]))
+  assert.equal(selfRegistered.length, expected.size)
+  for (const descriptor of selfRegistered) {
+    const seed = expected.get(descriptor.entryId)
+    assert.ok(seed, `unexpected self-registered entry ${descriptor.entryId}`)
+    assert.deepEqual(JSON.parse(JSON.stringify(descriptor)), JSON.parse(JSON.stringify(seed)), `descriptor drift for ${descriptor.entryId}`)
   }
 })

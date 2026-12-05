@@ -58,7 +58,40 @@ export const Config = z.object({
  * @param {Record<string, any>} config live plugin configuration
  * @returns {void}
  */
+/**
+ * Self-registration descriptor for the unified panel. Must match the panel
+ * seed exactly; registration is an idempotent no-op on a normal profile.
+ */
+export const PANEL_ENTRY = Object.freeze({
+  "entryId": "agent-software-computers",
+  "service": "computerManager",
+  "page": "computers",
+  "method": "panel",
+  "takesRole": false,
+  "packageName": "agent-software-computers",
+  "zh": "电脑后端",
+  "en": "Computers"
+})
+
+/**
+ * Register this package's panel entry when the panel service appears.
+ *
+ * @param {any} ctx plugin context
+ * @returns {void}
+ */
+function registerPanelEntry(ctx) {
+  const bind = target => {
+    try {
+      const panel = target?.get?.('agentSoftwarePanel')
+      if (typeof panel?.registerEntry === 'function') panel.registerEntry(PANEL_ENTRY)
+    } catch {}
+  }
+  bind(ctx)
+  if (ctx?.get?.('agentSoftwarePanel') === undefined) ctx.inject?.(['agentSoftwarePanel'], bind)
+}
+
 export function apply(ctx, config) {
+  registerPanelEntry(ctx)
   ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const log = (level, message, error) => {
     const sink = ctx.logger?.[level]

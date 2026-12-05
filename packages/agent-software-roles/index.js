@@ -34,7 +34,40 @@ export { Config }
  * @returns {void}
  * @throws {AgentSoftwareError} `E_CONFIG`, `E_SERVICE_EXISTS`
  */
+/**
+ * Self-registration descriptor for the unified panel. Must match the panel
+ * seed exactly; registration is an idempotent no-op on a normal profile.
+ */
+export const PANEL_ENTRY = Object.freeze({
+  "entryId": "agent-software-roles",
+  "service": "agentSoftwareRoles",
+  "page": "roles",
+  "method": "panel",
+  "takesRole": false,
+  "packageName": "agent-software-roles",
+  "zh": "角色与预算",
+  "en": "Roles and budget"
+})
+
+/**
+ * Register this package's panel entry when the panel service appears.
+ *
+ * @param {any} ctx plugin context
+ * @returns {void}
+ */
+function registerPanelEntry(ctx) {
+  const bind = target => {
+    try {
+      const panel = target?.get?.('agentSoftwarePanel')
+      if (typeof panel?.registerEntry === 'function') panel.registerEntry(PANEL_ENTRY)
+    } catch {}
+  }
+  bind(ctx)
+  if (ctx?.get?.('agentSoftwarePanel') === undefined) ctx.inject?.(['agentSoftwarePanel'], bind)
+}
+
 export function apply(ctx, config) {
+  registerPanelEntry(ctx)
   ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settings = readConfig(config)
 

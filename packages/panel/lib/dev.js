@@ -60,6 +60,9 @@ export const RESET_TARGETS = Object.freeze([
  */
 export function createDev(ctx, deps) {
   const { getConfig, snapshot, describe, audit, timeline } = deps
+  const catalog = deps.catalog
+  const catalogRows = () => (typeof catalog?.list === 'function' ? catalog.list() : CATALOG)
+  const catalogServices = () => (typeof catalog?.serviceKeys === 'function' ? catalog.serviceKeys() : SERVICE_KEYS)
   const env = deps.env ?? process.env
   /** @type {Map<string, { file: string, json: unknown, diff: object, backup: object|undefined, at: number }>} */
   const previews = new Map()
@@ -167,8 +170,8 @@ export function createDev(ctx, deps) {
         },
         confirmWord: CONFIRM_WORD,
         confirmWordNote: '危险操作必须在 Web 表单里手动输入这个大写单词；Host 侧校验，不依赖前端。',
-        catalog: CATALOG.map(row => ({ entryId: row.entryId, service: row.service, page: row.page })),
-        services: SERVICE_KEYS,
+        catalog: catalogRows().map(row => ({ entryId: row.entryId, service: row.service, page: row.page })),
+        services: catalogServices(),
         pages: aggregate.panel.pages,
         imports: IMPORT_TARGETS.map(target => ({ id: target.id, pattern: String(target.pattern) })),
         resets: RESET_TARGETS,
@@ -202,13 +205,13 @@ export function createDev(ctx, deps) {
   function autoPages() {
     const settings = ctx.get('settings')
     if (settings === undefined || settings === null || typeof settings.describe !== 'function') {
-      return { available: false, pages: [], managed: CATALOG.map(row => ({ ns: row.entryId, listed: false, autoGenerate: null })) }
+      return { available: false, pages: [], managed: catalogRows().map(row => ({ ns: row.entryId, listed: false, autoGenerate: null })) }
     }
     let rows
     try {
       rows = settings.describe({ redactSecrets: true })
     } catch {
-      return { available: false, pages: [], managed: CATALOG.map(row => ({ ns: row.entryId, listed: false, autoGenerate: null })) }
+      return { available: false, pages: [], managed: catalogRows().map(row => ({ ns: row.entryId, listed: false, autoGenerate: null })) }
     }
     const pages = (Array.isArray(rows) ? rows : rows?.namespaces ?? []).map(row => ({
       ns: row.ns,
@@ -218,7 +221,7 @@ export function createDev(ctx, deps) {
     return {
       available: true,
       pages,
-      managed: CATALOG.map(row => {
+      managed: catalogRows().map(row => {
         const page = pages.find(entry => entry.ns === row.entryId)
         return { ns: row.entryId, listed: page !== undefined, autoGenerate: page === undefined ? null : page.autoGenerate }
       }),

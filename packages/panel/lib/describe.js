@@ -55,8 +55,8 @@ function withLabels(row, view) {
  * @returns {object} catalogue row
  * @throws {RemoteError} `agentSoftware/unknown-namespace`
  */
-function requireEntry(ns) {
-  const row = typeof ns === 'string' ? entryOf(ns) : undefined
+function requireEntry(ns, resolve = entryOf) {
+  const row = typeof ns === 'string' ? resolve(ns) : undefined
   if (row === undefined) {
     throw new RemoteError('agentSoftware/unknown-namespace', `面板不管理配置命名空间 ${JSON.stringify(ns)}。`, { ns: String(ns) })
   }
@@ -92,7 +92,10 @@ function settingsDescriptors(settings) {
  * @param {object} ctx Cordis context of the panel plugin
  * @returns {object} proxy methods used by the Remote service
  */
-export function createSettingsProxy(ctx) {
+export function createSettingsProxy(ctx, options = {}) {
+  const catalog = options.catalog
+  const whitelist = typeof catalog?.whitelist === 'function' ? catalog.whitelist() : WHITELIST
+  const resolveEntry = typeof catalog?.get === 'function' ? ns => catalog.get(ns) : entryOf
   /** @type {Map<string, { raw: string, revision: number }>} */
   const revisions = new Map()
 
@@ -226,7 +229,7 @@ export function createSettingsProxy(ctx) {
    * @returns {object} namespace view
    */
   function viewOf(ns, sources = {}) {
-    const row = requireEntry(ns)
+    const row = requireEntry(ns, resolveEntry)
     const settings = sources.settings ?? settingsDescriptors(ctx.get('settings'))
     const configEditor = sources.configEditor ?? ctx.get('configEditor')
     const descriptor = settings.get(ns)
@@ -252,8 +255,8 @@ export function createSettingsProxy(ctx) {
     const settings = ctx.get('settings')
     const settingsMap = settingsDescriptors(settings)
     const layers = layerMap(configEditor)
-    const namespaces = WHITELIST.map(ns => {
-      const row = entryOf(ns)
+    const namespaces = whitelist.map(ns => {
+      const row = resolveEntry(ns)
       try {
         const descriptor = settingsMap.get(ns)
         if (descriptor !== undefined) return withLabels(row, settingsView(row, descriptor))
@@ -290,7 +293,7 @@ export function createSettingsProxy(ctx) {
    * @throws {RemoteError} `agentSoftware/not-available` when neither path exists
    */
   function routeOf(ns) {
-    const row = requireEntry(ns)
+    const row = requireEntry(ns, resolveEntry)
     const settings = ctx.get('settings')
     if (settings !== undefined && settings !== null && typeof settings.describe === 'function') {
       const map = settingsDescriptors(settings)
@@ -458,7 +461,7 @@ export function createSettingsProxy(ctx) {
      * @returns {Promise<object>} fresh namespace view
      */
     async mutate(ns, ops, expected) {
-      requireEntry(ns)
+      requireEntry(ns, resolveEntry)
       const route = routeOf(ns)
       if (route.kind === 'settings') {
         await settingsWrite(ns, () => route.settings.mutate(ns, ops, expected ?? undefined))
@@ -478,7 +481,7 @@ export function createSettingsProxy(ctx) {
      * @returns {Promise<object>} fresh namespace view
      */
     async update(ns, patch, expected) {
-      requireEntry(ns)
+      requireEntry(ns, resolveEntry)
       const route = routeOf(ns)
       if (!isPlainObject(patch)) {
         throw new RemoteError('agentSoftware/rejected', 'patch 必须是一个对象。', {})
@@ -501,7 +504,7 @@ export function createSettingsProxy(ctx) {
      * @returns {Promise<object>} fresh namespace view
      */
     async replace(ns, section, expected) {
-      requireEntry(ns)
+      requireEntry(ns, resolveEntry)
       const route = routeOf(ns)
       if (!isPlainObject(section)) {
         throw new RemoteError('agentSoftware/rejected', '配置区必须是一个对象。', {})
@@ -523,7 +526,7 @@ export function createSettingsProxy(ctx) {
      * @returns {Promise<object>} fresh namespace view
      */
     async reset(ns, expected) {
-      requireEntry(ns)
+      requireEntry(ns, resolveEntry)
       const route = routeOf(ns)
       if (route.kind === 'settings') {
         await settingsWrite(ns, () => route.settings.replace(ns, {}, expected ?? undefined))

@@ -24,6 +24,7 @@ import { createSettingsProxy } from './lib/describe.js'
 import { createSnapshot } from './lib/snapshot.js'
 import { createCustomer } from './lib/customer.js'
 import { createTimeline } from './lib/timeline.js'
+import { createPanelRegistry } from './lib/registry.js'
 import { createActions } from './lib/actions.js'
 import { createDev, CONFIRM_WORD } from './lib/dev.js'
 import { SERVICE_KEY, markRemoteMethods } from './lib/remote.js'
@@ -48,6 +49,18 @@ export { Config, CONFIRM_WORD }
  * names matter: the Gateway's source-mode fallback reads them from the method
  * source, so keep them plain identifiers matching the client descriptors.
  */
+/** Seed descriptor exported for reconciliation tests; the registry already seeds it. */
+export const PANEL_ENTRY = Object.freeze({
+  "entryId": "agent-software-panel",
+  "service": "agentSoftwarePanel",
+  "page": "settings",
+  "method": null,
+  "takesRole": false,
+  "packageName": "agent-software-panel",
+  "zh": "本面板",
+  "en": "This panel"
+})
+
 export class AgentSoftwarePanel extends Service {
   /**
    * @param {import('@deepseek-ai/cordis').Context} ctx plugin context
@@ -57,9 +70,10 @@ export class AgentSoftwarePanel extends Service {
     super(ctx, SERVICE_KEY)
     this.typertRemote = bindTypertRemote(this, SERVICE_KEY, { namespace: 'agentSoftware' })
     this.timeline = createTimeline()
+    this.registry = createPanelRegistry()
     this.audit = createAudit({ getStore: () => ctx.get('agentSoftwareStore') })
-    this.settingsProxy = createSettingsProxy(ctx)
-    this.reader = createSnapshot(ctx, { getConfig: options.getConfig, timeline: this.timeline })
+    this.settingsProxy = createSettingsProxy(ctx, { catalog: this.registry })
+    this.reader = createSnapshot(ctx, { getConfig: options.getConfig, timeline: this.timeline, catalog: this.registry })
     this.customer = createCustomer({ ctx })
     this.actions = createActions(ctx, {
       snapshot: () => this.reader.snapshot(null),
@@ -70,6 +84,7 @@ export class AgentSoftwarePanel extends Service {
     })
     this.developer = createDev(ctx, {
       getConfig: options.getConfig,
+      catalog: this.registry,
       snapshot: () => this.reader.snapshot(null),
       describe: () => this.settingsProxy.describe(),
       audit: this.audit,
@@ -87,6 +102,21 @@ export class AgentSoftwarePanel extends Service {
    * @param {{ activityLimit?: number, activityCursor?: string }} [paging] activity page (PANEL-7)
    * @returns {Promise<object>} snapshot
    */
+  /**
+   * Register one panel entry for this context only (R4 self-registration).
+   *
+   * @param {object} entry descriptor
+   * @returns {{ ok: true, added: boolean, changed: boolean, entryId: string }} outcome
+   */
+  registerEntry(entry) {
+    return this.registry.register(entry)
+  }
+
+  /** @returns {object[]} effective panel entries (seed + registered) */
+  listEntries() {
+    return this.registry.list()
+  }
+
   snapshot(roleId, paging) {
     return this.reader.snapshot(
       typeof roleId === 'string' && roleId !== '' ? roleId : null,

@@ -37,7 +37,40 @@ export { Config }
  * @returns {void}
  * @throws {AgentSoftwareError} `E_CONFIG` for invalid settings, `E_SERVICE_EXISTS` for a duplicate service
  */
+/**
+ * Self-registration descriptor for the unified panel. Must match the panel
+ * seed exactly; registration is an idempotent no-op on a normal profile.
+ */
+export const PANEL_ENTRY = Object.freeze({
+  "entryId": "agent-software-clock",
+  "service": "companyClock",
+  "page": "clock",
+  "method": "panel",
+  "takesRole": false,
+  "packageName": "agent-software-clock",
+  "zh": "公司时钟",
+  "en": "Company clock"
+})
+
+/**
+ * Register this package's panel entry when the panel service appears.
+ *
+ * @param {any} ctx plugin context
+ * @returns {void}
+ */
+function registerPanelEntry(ctx) {
+  const bind = target => {
+    try {
+      const panel = target?.get?.('agentSoftwarePanel')
+      if (typeof panel?.registerEntry === 'function') panel.registerEntry(PANEL_ENTRY)
+    } catch {}
+  }
+  bind(ctx)
+  if (ctx?.get?.('agentSoftwarePanel') === undefined) ctx.inject?.(['agentSoftwarePanel'], bind)
+}
+
 export function apply(ctx, config) {
+  registerPanelEntry(ctx)
   ctx.inject?.(['settings'], child => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settings = readConfig(config)
 
