@@ -71,6 +71,9 @@ function makeHost(dataDir) {
   const tools = new Map()
   const calls = []
   const services = {
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'test-provider', model: 'test-model' }),
+    },
     tools: {
       register(tool) {
         if (tools.has(tool.name)) throw new Error(`工具重名：${tool.name}`)

@@ -239,10 +239,14 @@ export function createHarness(options = {}) {
   store.ensureLayout()
 
   const clock = fakeClock()
+  const defaultModel = options.defaultModel === null
+    ? null
+    : { provider: 'test-provider', model: 'test-model', ...(options.defaultModel ?? {}) }
   const ctx = fakeContext({
     services: {
       agentSoftwareStore: store,
       ...options.clock === false ? {} : { companyClock: clock },
+      ...defaultModel === null ? {} : { agentDefaultModel: { currentSelection: () => ({ ...defaultModel }) } },
     },
   })
 
@@ -264,6 +268,17 @@ export function createHarness(options = {}) {
     get: id => live.get(id),
     list: () => [...live.values()],
     currentInitiator: () => parent,
+    async create(createOptions) {
+      const agent = makeAgent(createOptions.sessionId)
+      live.set(createOptions.sessionId, agent)
+      created.push({ options: createOptions, agent })
+      return {
+        agent,
+        async dispose() {
+          live.delete(createOptions.sessionId)
+        },
+      }
+    },
     async resume({ resumeSessionId }) {
       const agent = makeAgent(resumeSessionId)
       live.set(resumeSessionId, agent)
@@ -280,6 +295,7 @@ export function createHarness(options = {}) {
   ctx.provided.set('agents', agents)
 
   const activations = []
+  const created = []
   const disposed = []
   const sentMessages = []
   const resultResolvers = new Map()
@@ -330,6 +346,7 @@ export function createHarness(options = {}) {
     agents,
     live,
     activations,
+    created,
     disposed,
     sentMessages,
     resultResolvers,

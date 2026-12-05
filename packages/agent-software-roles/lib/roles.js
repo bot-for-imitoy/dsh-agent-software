@@ -767,6 +767,39 @@ export function createRolesService(options) {
   }
 
   /**
+   * Resolve the provider/model pair for one role session.
+   *
+   * Explicit config wins. A blank pair falls back to DSH's
+   * `agentDefaultModel.currentSelection()` (the model the profile selected for
+   * normal root sessions). Never return a session with no route: the Agent loop
+   * throws `agent "…" has no provider/model` on the first turn.
+   *
+   * @param {{ provider?: string, model?: string, reasoningEffort?: string } | undefined} explicit profile/config route
+   * @returns {{ provider: string, model: string, reasoningEffort?: string } | undefined} route, or undefined when none is configured
+   * @throws {AgentSoftwareError} `E_CONFIG` when only one half is set
+   */
+  function resolveModelSelection(explicit) {
+    const provider = String(explicit?.provider ?? '').trim()
+    const model = String(explicit?.model ?? '').trim()
+    if ((provider === '') !== (model === '')) {
+      throw new AgentSoftwareError('E_CONFIG', '角色会话的 model 与 modelProvider 必须成对设置。')
+    }
+    if (provider !== '' && model !== '') {
+      return { provider, model, ...(explicit?.reasoningEffort === undefined ? {} : { reasoningEffort: String(explicit.reasoningEffort) }) }
+    }
+    let fallback
+    try {
+      fallback = ctx.get('agentDefaultModel')?.currentSelection?.()
+    } catch {
+      fallback = undefined
+    }
+    if (typeof fallback?.provider === 'string' && fallback.provider !== '' && typeof fallback?.model === 'string' && fallback.model !== '') {
+      return { provider: fallback.provider, model: fallback.model, ...(fallback.reasoningEffort === undefined ? {} : { reasoningEffort: String(fallback.reasoningEffort) }) }
+    }
+    return undefined
+  }
+
+  /**
    * Start the role's persistent subagent session.
    *
    * @param {object} input start input
@@ -809,9 +842,14 @@ export function createRolesService(options) {
       maxDepth: 1,
       delivery: 'caller',
     }
-    if (settings.model !== '') {
-      spec.agentOptions = { provider: settings.modelProvider, model: settings.model }
+    const selection = resolveModelSelection(role?.model)
+    if (selection === undefined) {
+      throw new AgentSoftwareError(
+        'E_CONFIG',
+        '没有可用的 provider/model：请在 agent-software-roles 配置 modelProvider/model，或让 DSH 提供 agentDefaultModel 默认模型。',
+      )
     }
+    spec.agentOptions = selection
 
     let activation
     try {
@@ -984,12 +1022,12 @@ export function createRolesService(options) {
     let warning
     try {
       const liveRole = reuseRoleId === '' ? { ...profile, sessionId: null, defaultTools: profile.defaultTools } : { ...get(roleId), sessionId: null }
-      const { sessionId, parentId } = await startSession({
+      const { sessionId, parentId, model: resolvedModel } = await startSession({
         role: liveRole,
         template,
         parent: hireOptions.parent,
       })
-      patchProfile(roleId, { hiringSessionId: parentId })
+      patchProfile(roleId, { hiringSessionId: parentId, ...(resolvedModel === undefined ? {} : { model: { provider: resolvedModel.provider, model: resolvedModel.model } }) })
       patchState(roleId, { sessionId, state: 'idle' })
       sessionToRole.set(sessionId, roleId)
       const current = get(roleId)
@@ -1793,9 +1831,15 @@ export function createRolesService(options) {
     if (typeof agents.create !== 'function') return undefined
     const sessionId = randomUUID()
     try {
+      const selection = resolveModelSelection({ provider: settings.modelProvider, model: settings.model })
+      if (selection === undefined) {
+        logger.warn?.('[agent-software-roles] 无法创建公司根会话：没有配置 modelProvider/model，也没有 agentDefaultModel 默认模型。')
+        return undefined
+      }
       companyRootHandle = await agents.create({
         sessionId,
         meta: { cwd: store.root },
+        agentOptions: selection,
       })
       store.writeJson('company-root.json', {
         sessionId,
@@ -1828,7 +1872,7 @@ export function createRolesService(options) {
       if (admitted.length === 0) return { created: [], skipped: [], root: null, reason: 'no-missing-sessions' }
       const root = await ensureCompanyRoot()
       if (root === undefined) {
-        return { created: [], skipped: admitted.map(role => role.id), root: null, reason: 'no-agent-factory' }
+        return { created: [], skipped: admitted.map(role => role.id), root: null, reason: 'no-model-selection' }
       }
       const created = []
       const skipped = []
