@@ -13,6 +13,7 @@
 import { loadShipped } from './lib/shipped.js'
 import { createTools } from './lib/tools.js'
 import { createClientInbox, migrateLegacyReadState } from './lib/client.js'
+import { createClientInitiation } from './lib/initiation.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
 const z = schemastery.default ?? schemastery
@@ -128,6 +129,7 @@ export function apply(ctx, config) {
   }
 
   const inbox = createClientInbox({ ctx, getConfig, logger: { info: (...a) => log('info', ...a), warn: (...a) => log('warn', ...a) } })
+  Object.assign(inbox, createClientInitiation({ ctx, getConfig, logger: { info: (...a) => log('info', ...a), warn: (...a) => log('warn', ...a) } }))
   // Converge the legacy read-state file into the records once, at load.
   if (store !== undefined && store !== null) {
     try {

@@ -488,6 +488,12 @@ export async function talkToClient(args, env) {
     role = undefined
   }
   const name = roleName(role, roleId)
+  // A live talk started by the client owns this thread: append the role's reply
+  // instead of creating a second request thread.
+  const liveInbox = env.ctx.get('agentSoftwareClientInbox')
+  if (typeof liveInbox?.isLiveFor === 'function' && liveInbox.isLiveFor(roleId) === true && typeof liveInbox.replyLive === 'function') {
+    return await liveInbox.replyLive(roleId, message)
+  }
   const requestId = `client-${randomUUID()}`
   const record = {
     id: requestId,

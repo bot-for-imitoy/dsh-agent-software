@@ -71,7 +71,7 @@ test('the P2 cards add no new Host method calls', async () => {
   const allowed = new Set([
     'snapshot', 'note.read', 'settings.describe', 'settings.mutate',
     'settings.update', 'settings.replace', 'settings.reset', 'action', 'dev',
-    'client.threads', 'client.thread', 'client.reply', 'roles.update', 'roles.membership',
+    'client.threads', 'client.thread', 'client.reply', 'client.targets', 'client.state', 'client.send', 'client.end', 'roles.update', 'roles.membership',
   ])
   for (const method of calls) {
     assert.ok(allowed.has(method), `unexpected Host method ${method}`)

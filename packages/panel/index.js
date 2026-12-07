@@ -144,6 +144,33 @@ export class AgentSoftwarePanel extends Service {
     return this.customer.threads()
   }
 
+  /** Client-initiated targets (admitted only). */
+  'client.targets'() {
+    return this.customer.targets()
+  }
+
+  /** Live-talk lock state + targets. */
+  'client.state'() {
+    return this.customer.state()
+  }
+
+  /**
+   * Send a client-initiated talk/email.
+   *
+   * @param {string} roleId employee id
+   * @param {string} mode talk/email
+   * @param {string} text message
+   * @returns {Promise<object>} result
+   */
+  'client.send'(roleId, mode, text) {
+    return this.customer.send({ roleId, mode, text })
+  }
+
+  /** End the current client live talk. */
+  'client.end'() {
+    return this.customer.end()
+  }
+
   /**
    * Messages in one employee thread.
    *

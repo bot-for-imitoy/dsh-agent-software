@@ -193,6 +193,14 @@ window.__ModuleLoader__.load({
         customerSend: '发送回复',
         customerNoOpen: '该员工当前没有等待回复的请求',
         customerLoadFailed: '加载客户消息失败',
+        customerTarget: '客户寻址',
+        customerTargetReply: '回复当前对话',
+        customerModeTalk: 'Talk（口头）',
+        customerModeEmail: 'Email（邮件）',
+        customerSendClient: '发送',
+        customerEnd: 'End chat',
+        customerBusy: '客户正在和另一位员工 live talk；先 End chat',
+        customerNoTargets: '没有可寻址的已进组员工',
         editRole: '编辑角色（开发者）',
         saveRole: '保存角色',
         roleName: '名字',
@@ -429,6 +437,14 @@ window.__ModuleLoader__.load({
         customerSend: 'Send reply',
         customerNoOpen: 'No open request for this employee',
         customerLoadFailed: 'Failed to load customer messages',
+        customerTarget: 'Client target',
+        customerTargetReply: 'Reply to current conversation',
+        customerModeTalk: 'Talk',
+        customerModeEmail: 'Email',
+        customerSendClient: 'Send',
+        customerEnd: 'End chat',
+        customerBusy: 'The client is in a live talk with another employee; End chat first',
+        customerNoTargets: 'No admitted employee to address',
         editRole: 'Edit role (dev)',
         saveRole: 'Save role',
         roleName: 'Name',
@@ -2678,11 +2694,24 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState('')
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
+      const [targets, setTargets] = useState([])
+      const [target, setTarget] = useState('')
+      const [mode, setMode] = useState('talk')
+      const [lock, setLock] = useState({ active: false, roleId: null })
 
       const loadThreads = async () => {
         const result = await call('client.threads')
         if (result.ok === true) setThreads(Array.isArray(result.value?.threads) ? result.value.threads : [])
         else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
+      }
+      const loadState = async () => {
+        const result = await call('client.state')
+        if (result.ok === true) {
+          const value = result.value ?? {}
+          setTargets(Array.isArray(value.targets) ? value.targets : [])
+          setLock(value.lock && value.lock.active === true ? value.lock : { active: false, roleId: null })
+          if (value.lock && value.lock.active === true && typeof value.lock.roleId === 'string') setTarget(value.lock.roleId)
+        }
       }
       const loadThread = async roleId => {
         setSelected(roleId)
@@ -2690,18 +2719,31 @@ window.__ModuleLoader__.load({
         if (result.ok === true) setMessages(Array.isArray(result.value?.messages) ? result.value.messages : [])
         else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
       }
-      useEffect(() => { void loadThreads() }, [])
+      useEffect(() => { void loadThreads(); void loadState() }, [])
       const openRequest = [...messages].reverse().find(message => message.direction === 'to_client' && message.status === 'open')
       const send = async () => {
-        if (openRequest === undefined || draft.trim() === '' || busy) return
+        if (draft.trim() === '' || busy) return
+        if (target === '' && openRequest === undefined) return
         setBusy(true)
-        const result = await call('client.reply', openRequest.requestId, draft.trim())
+        const result = target !== ''
+          ? await call('client.send', target, mode, draft.trim())
+          : await call('client.reply', openRequest.requestId, draft.trim())
         setBusy(false)
         if (result.ok === true) {
           setDraft('')
-          await loadThread(selected)
+          if (target !== '') setSelected(target)
+          await loadThread(target !== '' ? target : selected)
           await loadThreads()
+          await loadState()
         } else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
+      }
+      const endChat = async () => {
+        if (busy) return
+        setBusy(true)
+        const result = await call('client.end')
+        setBusy(false)
+        if (result.ok === true) { setTarget(''); await loadState(); await loadThreads() }
+        else setError(`${t.customerLoadFailed}: ${result.error?.message ?? result.error?.code ?? 'unknown'}`)
       }
       const list = threads.length === 0
         ? h('div', { className: 'asp-empty' }, t.customerEmpty)
@@ -2711,8 +2753,19 @@ window.__ModuleLoader__.load({
             variant: thread.roleId === selected ? 'primary' : 'ghost',
             onClick: () => { void loadThread(thread.roleId) },
           }, `${thread.roleName}${thread.awaiting ? ' · ●' : ''}${thread.unread > 0 ? ` (${thread.unread})` : ''}`)))
+      const targetOptions = targets.map(item => h('option', { key: item.roleId, value: item.roleId }, `${item.name} (${item.roleId}${item.group ? ` · ${item.group}` : ''})`))
       return h(PageFrame, { title: t.customer, t, onHide: props.onHide },
         error ? h(Banner, { tone: 'warn' }, error) : null,
+        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '10px' } },
+          h('span', { className: 'asp-label' }, t.customerTarget),
+          h('select', { className: 'asp-select', style: { width: 'auto' }, value: target, onChange: event => setTarget(event.target.value) },
+            h('option', { value: '' }, t.customerTargetReply),
+            targetOptions),
+          h('select', { className: 'asp-select', style: { width: 'auto' }, value: mode, onChange: event => setMode(event.target.value) },
+            h('option', { value: 'talk' }, t.customerModeTalk),
+            h('option', { value: 'email' }, t.customerModeEmail)),
+          h(Btn, { variant: 'ghost', onClick: () => { void endChat() } }, t.customerEnd),
+          lock.active ? h('span', { className: 'asp-muteditem' }, `${t.customerBusy}: ${lock.roleId}`) : null),
         h('div', { style: { display: 'grid', gridTemplateColumns: '260px 1fr', gap: '16px' } },
           h(Card, { title: t.customer }, list),
           h(Card, { title: selected ?? t.customerSelect },
@@ -2730,8 +2783,8 @@ window.__ModuleLoader__.load({
                     border: '1px solid var(--dsw-alias-border-l1)',
                   },
                 }, message.body))),
-            openRequest === undefined
-              ? h('div', { className: 'asp-hint' }, t.customerNoOpen)
+            (openRequest === undefined && target === '')
+              ? h('div', { className: 'asp-hint' }, targets.length === 0 ? t.customerNoTargets : t.customerNoOpen)
               : h('div', { style: { marginTop: '12px', display: 'flex', gap: '8px' } },
                 h('textarea', {
                   className: 'asp-input',
@@ -2741,7 +2794,7 @@ window.__ModuleLoader__.load({
                   value: draft,
                   onChange: event => setDraft(event.target.value),
                 }),
-                h(Btn, { variant: 'primary', onClick: () => { void send() } }, busy ? '…' : t.customerSend)))),
+                h(Btn, { variant: 'primary', onClick: () => { void send() } }, busy ? '…' : (target !== '' ? t.customerSendClient : t.customerSend))))),
       )
     }
 

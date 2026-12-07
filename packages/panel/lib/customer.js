@@ -119,14 +119,16 @@ export function createCustomer(options) {
     const replyRows = replies().filter(reply => ids.has(String(reply?.requestId ?? '')))
     const messages = []
     for (const record of all) {
+      const fromClient = record?.direction === 'to_role'
       messages.push({
         id: String(record?.id ?? ''),
-        direction: 'to_client',
-        body: String(record?.message ?? ''),
+        direction: fromClient ? 'from_client' : 'to_client',
+        mode: String(record?.mode ?? ''),
+        body: String(record?.message ?? record?.body ?? ''),
         at: record?.at ?? record?.ts ?? null,
         atVirtual: record?.atVirtual ?? null,
         requestId: String(record?.id ?? ''),
-        status: record?.status === 'answered' ? 'answered' : record?.askReply === true ? 'open' : 'sent',
+        status: fromClient ? 'sent' : record?.status === 'answered' ? 'answered' : record?.askReply === true ? 'open' : 'sent',
       })
     }
     for (const reply of replyRows) {
@@ -154,7 +156,7 @@ export function createCustomer(options) {
     const requestId = String(input?.requestId ?? '')
     const text = String(input?.text ?? '').trim()
     if (requestId === '' || text === '') return { ok: false, code: 'E_BAD_ARGS', error: 'requestId 和 text 不能为空' }
-    const record = records().find(item => String(item?.id ?? '') === requestId)
+    const record = records().find(item => String(item?.id ?? '') === requestId && item?.direction !== 'to_role')
     if (record === undefined) return { ok: false, code: 'E_NO_REQUEST', error: `没有客户请求 ${requestId}` }
     const roleId = String(record?.roleId ?? '')
     const service = roles()
@@ -169,5 +171,46 @@ export function createCustomer(options) {
     }
   }
 
-  return { threads, thread, reply }
+  /**
+   * Client-initiated targets (admitted only; readiness hook left true).
+   *
+   * @returns {{ ok: true, targets: object[] }} targets
+   */
+  function targets() {
+    const service = inbox()
+    if (service === undefined || typeof service.targets !== 'function') return { ok: true, targets: [] }
+    try { return { ok: true, targets: service.targets() } } catch { return { ok: true, targets: [] } }
+  }
+
+  /** Live-talk lock state. */
+  function state() {
+    const service = inbox()
+    if (service === undefined || typeof service.state !== 'function') return { ok: true, lock: { active: false }, targets: [] }
+    try { return service.state() } catch { return { ok: true, lock: { active: false }, targets: [] } }
+  }
+
+  /**
+   * Send a client-initiated talk/email.
+   *
+   * @param {{ roleId?: unknown, mode?: unknown, text?: unknown }} input fields
+   * @returns {Promise<object>} result
+   */
+  async function send(input) {
+    const service = inbox()
+    if (service === undefined || typeof service.sendToRole !== 'function') return { ok: false, code: 'E_NO_CLIENT', error: '客户服务不可用' }
+    try { return await service.sendToRole(input) } catch (error) {
+      return { ok: false, code: String(error?.code ?? 'E_CLIENT'), error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  /** End the current live talk. */
+  function end() {
+    const service = inbox()
+    if (service === undefined || typeof service.endChat !== 'function') return { ok: false, code: 'E_NO_CLIENT', error: '客户服务不可用' }
+    try { return service.endChat({ reason: 'client' }) } catch (error) {
+      return { ok: false, code: String(error?.code ?? 'E_CLIENT'), error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  return { threads, thread, reply, targets, state, send, end }
 }
