@@ -38,7 +38,7 @@ export const TOOL_PROVIDERS = [
   { service: 'agentSoftwareTalk', plugin: 'agent-software-tools-talk', tools: ['talk', 'talk_group', 'list_roles'] },
   { service: 'agentSoftwareClient', plugin: 'agent-software-tools-client', tools: ['talk_to_client'] },
   { service: 'agentSoftwareTodo', plugin: 'agent-software-tools-todo', tools: ['todo_add', 'todo_list', 'todo_update', 'todo_delete'] },
-  { service: 'agentSoftwareNote', plugin: 'agent-software-tools-note', tools: ['note_write', 'note_read', 'note_list', 'note_search'] },
+  { service: 'agentSoftwareNote', plugin: 'agent-software-tools-note', tools: ['note_write', 'note_read', 'note_list', 'note_search', 'note_edit', 'note_delete'] },
   { service: 'agentSoftwareTime', plugin: 'agent-software-tools-time', tools: ['get_time', 'take_rest', 'set_reminder'] },
   {
     service: 'agentSoftwareHr',

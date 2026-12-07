@@ -1,14 +1,16 @@
 {
   "meta": {
     "title": "公司笔记工具",
-    "description": "给模拟公司里的角色记 Markdown 笔记：note_write、note_read、note_list、note_search。笔记保存在 roles/<roleId>/notes/*.md，带 title/created/updated/tags frontmatter；标题生成文件名，搜索覆盖标题与正文。",
+    "description": "给模拟公司里的角色记 Markdown 笔记：note_write、note_read、note_list、note_search、note_edit、note_delete。笔记保存在 roles/<roleId>/notes/*.md，带 title/created/updated/tags frontmatter；标题生成文件名，搜索覆盖标题与正文。",
     "detail": "README.md"
   },
   "tools": {
     "note_write": "为当前角色写一条 Markdown 笔记。",
     "note_read": "按文件名或唯一标题读取一条笔记。",
     "note_list": "按更新时间倒序列出当前角色的笔记。",
-    "note_search": "不区分大小写地搜索笔记标题和正文。"
+    "note_search": "不区分大小写地搜索笔记标题和正文。",
+    "note_edit": "编辑一条笔记（标题/正文/标签），保留创建时间。",
+    "note_delete": "软删除一条笔记到 .trash，保留字节。"
   },
   "errors": {
     "E_NO_ROLE": "调用方没有对应的公司角色。",

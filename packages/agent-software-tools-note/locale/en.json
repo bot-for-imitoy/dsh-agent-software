@@ -8,7 +8,9 @@
     "note_write": "Write one Markdown note for the current role.",
     "note_read": "Read one note by file name or unique title.",
     "note_list": "List the current role's notes, newest first.",
-    "note_search": "Search note titles and bodies, case-insensitively."
+    "note_search": "Search note titles and bodies, case-insensitively.",
+    "note_edit": "Edit one note (title, body, tags), preserving created time.",
+    "note_delete": "Soft-delete one note into .trash, keeping its bytes."
   },
   "errors": {
     "E_NO_ROLE": "The caller has no company role.",

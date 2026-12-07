@@ -34,7 +34,7 @@
  * @module agent-software-tools-note/note
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 /** @typedef {{ ok: true } & Record<string, any>} OkResult */
@@ -48,6 +48,7 @@ export const CODES = Object.freeze({
   TOO_LARGE: 'E_TOO_LARGE',
   NOTE_LIMIT: 'E_NOTE_LIMIT',
   NO_NOTE: 'E_NO_NOTE',
+  NOTE_EXISTS: 'E_NOTE_EXISTS',
   AMBIGUOUS: 'E_AMBIGUOUS',
   STORE: 'E_STORE',
   PATH: 'E_PATH',
@@ -559,6 +560,73 @@ export function noteDetail(store, roleId, name) {
 }
 
 /**
+ * Resolve one note by explicit file name, or by a unique title.
+ *
+ * @param {any} store store
+ * @param {string} roleId role id
+ * @param {string} rawName explicit name (may be empty)
+ * @param {string} rawTitle title (may be empty)
+ * @returns {{ name: string, source: { text: string, mtime: string }, parsed: object }} note
+ * @throws {NoteError} `E_BAD_ARGS`/`E_PATH`/`E_NO_NOTE`/`E_AMBIGUOUS`
+ */
+export function findNoteForWrite(store, roleId, rawName, rawTitle) {
+  const name = typeof rawName === 'string' ? rawName.trim() : ''
+  const title = normalizeTitle(rawTitle)
+  if (name !== '') {
+    const normalized = normalizeNoteName(name)
+    let source
+    try {
+      source = readNoteSource(store, roleId, normalized)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw new NoteError(CODES.NO_NOTE, `笔记不存在：${normalized}`)
+      throw error
+    }
+    const parsed = parseNoteText(source.text)
+    if (parsed.ok !== true) throw new NoteError(CODES.STORE, `笔记 ${normalized} 的 frontmatter 无效：${parsed.reason}`)
+    return { name: normalized, source, parsed }
+  }
+  if (title === '') throw new NoteError(CODES.BAD_ARGS, 'name 和 title 至少给一个')
+  const wanted = title.toLowerCase()
+  const matches = []
+  for (const candidate of listNoteNames(store, roleId)) {
+    let source
+    try {
+      source = readNoteSource(store, roleId, candidate)
+    } catch {
+      continue
+    }
+    const parsed = parseNoteText(source.text)
+    if (parsed.ok !== true || parsed.title.toLowerCase() !== wanted) continue
+    matches.push({ name: candidate, source, parsed })
+  }
+  if (matches.length > 1) {
+    throw new NoteError(CODES.AMBIGUOUS, `标题 "${title}" 匹配到 ${matches.length} 条笔记`, {
+      candidates: matches.map(match => match.name),
+    })
+  }
+  if (matches.length === 0) throw new NoteError(CODES.NO_NOTE, `找不到标题为 "${title}" 的笔记`)
+  return matches[0]
+}
+
+/**
+ * Append one note audit line (best-effort; never fail the mutation).
+ *
+ * @param {any} store store
+ * @param {string} roleId role id
+ * @param {object} record audit record
+ * @returns {void}
+ */
+function appendNoteAudit(store, roleId, record) {
+  try {
+    const directory = noteDirectory(store, roleId)
+    mkdirSync(directory, { recursive: true })
+    appendFileSync(path.join(directory, '.audit.jsonl'), `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 })
+  } catch {
+    // Audit is best-effort; the note mutation is the source of truth.
+  }
+}
+
+/**
  * Resolve the two optional services plus the caller identity, in the same
  * order as the `talk` plugin: store first, then roles.
  *
@@ -926,5 +994,126 @@ export async function noteSearch(args, env) {
     return { ok: true, matches: page, count: page.length }
   } catch (error) {
     return fail(CODES.STORE, `搜索笔记失败：${messageOf(error)}`)
+  }
+}
+
+
+/**
+ * `note_edit({ name?|title?, title?, content?, tags? })` — edit one note in place.
+ *
+ * Keeps `created`; updates `updated`; if the title changes, the file is renamed
+ * to the new slug unless another note already owns it.
+ *
+ * @param {{ name?: unknown, title?: unknown, content?: unknown, tags?: unknown }} args tool arguments
+ * @param {{ ctx: any, agent?: any, getConfig?: () => any, now?: () => Date }} env plugin environment
+ * @returns {Promise<OkResult | FailResult>} edit result
+ */
+export async function noteEdit(args, env) {
+  if (args?.name !== undefined && typeof args.name !== 'string') return fail(CODES.BAD_ARGS, 'name 必须是字符串')
+  if (args?.title !== undefined && typeof args.title !== 'string') return fail(CODES.BAD_ARGS, 'title 必须是字符串')
+  if (args?.content !== undefined && typeof args.content !== 'string') return fail(CODES.BAD_ARGS, 'content 必须是字符串')
+  const sourceName = typeof args?.name === 'string' ? args.name.trim() : ''
+  const sourceTitle = normalizeTitle(args?.fromTitle ?? args?.title)
+  if (sourceName === '' && sourceTitle === '') return fail(CODES.BAD_ARGS, 'name 和 title 至少给一个')
+
+  const hasContent = args?.content !== undefined
+  const hasTitle = args?.newTitle !== undefined
+  const hasTags = args?.tags !== undefined
+  if (!hasContent && !hasTitle && !hasTags) return fail(CODES.BAD_ARGS, '至少给 content / title / tags 之一')
+
+  const { store, roleId, failure } = resolveServices(env)
+  if (failure !== undefined) return failure
+
+  try {
+    const current = findNoteForWrite(store, roleId, sourceName, sourceTitle)
+    const nextTitle = hasTitle ? normalizeTitle(args.newTitle) : current.parsed.title
+    if (nextTitle === '') return fail(CODES.BAD_ARGS, 'title 不能为空')
+    if ([...nextTitle].length > MAX_TITLE_CHARS) return fail(CODES.BAD_ARGS, `title 最多 ${MAX_TITLE_CHARS} 个字符`)
+    const nextContent = hasContent ? args.content : current.parsed.content
+    if (typeof nextContent !== 'string') return fail(CODES.BAD_ARGS, 'content 必须是字符串')
+    const limits = configOf(env)
+    const bytes = Buffer.byteLength(nextContent, 'utf8')
+    if (bytes > limits.maxNoteBytes) {
+      return fail(CODES.TOO_LARGE, `正文 ${bytes} 字节，超过上限 ${limits.maxNoteBytes} 字节`, { bytes, max: limits.maxNoteBytes })
+    }
+    let nextTags = current.parsed.tags
+    if (hasTags) {
+      const tags = normalizeTags(args.tags)
+      if (tags === undefined) return fail(CODES.BAD_ARGS, 'tags 必须是字符串数组')
+      nextTags = tags
+    }
+    const created = isoOr(current.parsed.created, current.source.mtime)
+    const updated = nowIso(env)
+    const changedTitle = nextTitle !== current.parsed.title
+    const targetName = changedTitle ? `${slugForTitle(nextTitle)}.md` : current.name
+    if (targetName !== current.name) {
+      const directory = noteDirectory(store, roleId)
+      if (existsSync(path.join(directory, targetName))) {
+        return fail(CODES.NOTE_EXISTS, `目标笔记 ${targetName} 已存在，未覆盖`)
+      }
+    }
+    writeNoteFile(store, roleId, targetName, formatNote({ title: nextTitle, content: nextContent, tags: nextTags, created, updated }))
+    if (targetName !== current.name) rmSync(noteFilePath(store, roleId, current.name), { force: true })
+    appendNoteAudit(store, roleId, {
+      action: 'edit', from: current.name, name: targetName, by: roleId, at: updated, bytes,
+    })
+    return {
+      ok: true,
+      name: targetName,
+      title: nextTitle,
+      path: `roles/${roleId}/notes/${targetName}`,
+      created,
+      updated,
+      bytes,
+      renamed: targetName !== current.name,
+    }
+  } catch (error) {
+    if (error instanceof NoteError) return fail(error.code, error.message, error.extra)
+    return fail(CODES.STORE, `编辑笔记失败：${messageOf(error)}`)
+  }
+}
+
+/**
+ * `note_delete({ name?|title?, confirm? })` — soft-delete one note into `.trash/`.
+ *
+ * The note disappears from list/read/search, but the Markdown bytes remain
+ * under `roles/<roleId>/notes/.trash/` for recovery. An audit line is written.
+ *
+ * @param {{ name?: unknown, title?: unknown, confirm?: unknown }} args tool arguments
+ * @param {{ ctx: any, agent?: any, now?: () => Date }} env plugin environment
+ * @returns {Promise<OkResult | FailResult>} delete result
+ */
+export async function noteDelete(args, env) {
+  if (args?.name !== undefined && typeof args.name !== 'string') return fail(CODES.BAD_ARGS, 'name 必须是字符串')
+  if (args?.title !== undefined && typeof args.title !== 'string') return fail(CODES.BAD_ARGS, 'title 必须是字符串')
+  const rawName = typeof args?.name === 'string' ? args.name.trim() : ''
+  const title = normalizeTitle(args?.title)
+  if (rawName === '' && title === '') return fail(CODES.BAD_ARGS, 'name 和 title 至少给一个')
+  if (args?.confirm === false) return fail(CODES.BAD_ARGS, '删除未确认')
+
+  const { store, roleId, failure } = resolveServices(env)
+  if (failure !== undefined) return failure
+
+  try {
+    const current = findNoteForWrite(store, roleId, rawName, title)
+    const directory = noteDirectory(store, roleId)
+    const trash = path.join(directory, '.trash')
+    mkdirSync(trash, { recursive: true })
+    const stamp = nowIso(env).replace(/[-:.TZ]/g, '')
+    const destination = path.join(trash, `${stamp}-${current.name}`)
+    renameSync(noteFilePath(store, roleId, current.name), destination)
+    appendNoteAudit(store, roleId, {
+      action: 'delete', name: current.name, trash: path.relative(directory, destination), by: roleId, at: nowIso(env),
+    })
+    return {
+      ok: true,
+      name: current.name,
+      title: current.parsed.title,
+      trash: `roles/${roleId}/notes/${path.relative(directory, destination)}`,
+      deletedAt: nowIso(env),
+    }
+  } catch (error) {
+    if (error instanceof NoteError) return fail(error.code, error.message, error.extra)
+    return fail(CODES.STORE, `删除笔记失败：${messageOf(error)}`)
   }
 }

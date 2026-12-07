@@ -51,7 +51,9 @@ export const TOOL_PROVIDER = Object.freeze({
     "note_write",
     "note_read",
     "note_list",
-    "note_search"
+    "note_search",
+    "note_edit",
+    "note_delete"
   ]
 })
 
@@ -132,7 +134,7 @@ export function apply(ctx, config) {
   // only when the user expands one note.
   const provider = {
     plugin: name,
-    tools: ['note_write', 'note_read', 'note_list', 'note_search'],
+    tools: ['note_write', 'note_read', 'note_list', 'note_search', 'note_edit', 'note_delete'],
     panel(roleId) {
       if (typeof roleId !== 'string' || roleId === '') {
         return { ok: false, code: 'E_BAD_ARGS', error: 'roleId 不能为空', notes: [] }

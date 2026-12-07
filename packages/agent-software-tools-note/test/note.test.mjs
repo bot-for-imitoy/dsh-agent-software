@@ -544,7 +544,7 @@ describe('helpers', () => {
 })
 
 describe('tool schemas', () => {
-  it('exposes four registry-ready definitions with non-throwing renders', async (t) => {
+  it('exposes six registry-ready definitions with non-throwing renders', async (t) => {
     let mod
     try {
       mod = await import('../lib/tools.js')
@@ -554,7 +554,7 @@ describe('tool schemas', () => {
     }
 
     const tools = mod.createTools({ ctx: createCtx({}), getConfig: () => ({}), log: () => {} })
-    assert.deepEqual(tools.map(tool => tool.name), ['note_write', 'note_read', 'note_list', 'note_search'])
+    assert.deepEqual(tools.map(tool => tool.name), ['note_write', 'note_read', 'note_list', 'note_search', 'note_edit', 'note_delete'])
 
     const write = tools.find(tool => tool.name === 'note_write')
     assert.deepEqual([...write.parameters.required].sort(), ['content', 'title'])

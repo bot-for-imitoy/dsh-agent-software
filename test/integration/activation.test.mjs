@@ -46,7 +46,7 @@ const EXPECTED_TOOLS = {
   'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
   'agent-software-tools-client': ['talk_to_client'],
   'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],
-  'agent-software-tools-note': ['note_write', 'note_read', 'note_list', 'note_search'],
+  'agent-software-tools-note': ['note_write', 'note_read', 'note_list', 'note_search', 'note_edit', 'note_delete'],
   'agent-software-tools-time': ['get_time', 'take_rest', 'set_reminder', 'set_clock'],
 }
 

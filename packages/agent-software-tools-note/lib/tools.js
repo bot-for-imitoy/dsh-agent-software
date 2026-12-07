@@ -1,6 +1,6 @@
 /**
- * tools.js — the four model-facing tools: `note_write`, `note_read`,
- * `note_list`, `note_search`.
+ * tools.js — the six model-facing tools: `note_write`, `note_read`,
+ * `note_list`, `note_search`, `note_edit`, `note_delete`.
  *
  * The behaviour lives in `note.js`; this module only declares schemas and
  * renders results. It is the only module that needs a DSH-shipped package
@@ -11,7 +11,7 @@
  *
  * @module agent-software-tools-note/tools
  */
-import { noteList, noteRead, noteSearch, noteWrite } from './note.js'
+import { noteDelete, noteEdit, noteList, noteRead, noteSearch, noteWrite } from './note.js'
 import { loadShipped } from './shipped.js'
 
 const toolsModule = await loadShipped('@deepseek-ai/dsh-tools')
@@ -156,6 +156,46 @@ export function createTools(env) {
       timeoutMs: 30_000,
       async execute(args, exec) {
         return run(noteSearch)(args, exec)
+      },
+    }),
+    defineTool({
+      name: 'note_edit',
+      description: '编辑当前角色的一条笔记（按文件名或标题定位）：可改标题、正文、标签；created 保留、updated 刷新；改标题会重命名文件，目标重名则拒绝。',
+      parameters: {
+        name: { type: 'string', description: '笔记文件名（可省略 .md）。' },
+        title: { type: 'string', description: '按当前标题定位；与 name 至少给一个。若同时要改标题，请用 name 定位。' },
+        content: { type: 'string', description: '新正文 Markdown（可选）。' },
+        tags: { type: 'array', items: { type: 'string' }, description: '新标签列表（可选；整体替换）。' },
+        newTitle: { type: 'string', description: '新标题（可选；用于改名，避免与定位用的 title 冲突）。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value?.ok !== true) return errorRender(value)
+        return [{ type: 'text', text: `✓ 已更新笔记 ${value.name}
+  标题: ${value.title}
+  路径: ${value.path}
+  更新: ${value.updated}${value.renamed ? '\n  （已重命名）' : ''}` }]
+      } },
+      timeoutMs: 30_000,
+      async execute(args, exec) {
+        const mapped = { ...args }
+        if (args?.title !== undefined) { mapped.fromTitle = args.title; delete mapped.title }
+        return run(noteEdit)(mapped, exec)
+      },
+    }),
+    defineTool({
+      name: 'note_delete',
+      description: '软删除当前角色的一条笔记：移入 notes/.trash/，可从列表/读取/搜索中消失，但文件保留；写审计。按文件名或唯一标题定位。',
+      parameters: {
+        name: { type: 'string', description: '笔记文件名（可省略 .md）。' },
+        title: { type: 'string', description: '按唯一标题定位；与 name 至少给一个。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value?.ok !== true) return errorRender(value)
+        return [{ type: 'text', text: `✓ 已删除笔记 ${value.name}（软删除）\n  标题: ${value.title}\n  回收站: ${value.trash}` }]
+      } },
+      timeoutMs: 30_000,
+      async execute(args, exec) {
+        return run(noteDelete)(args, exec)
       },
     }),
   ]
