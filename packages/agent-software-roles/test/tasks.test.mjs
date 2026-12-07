@@ -34,7 +34,7 @@ test('a fresh task is in_progress with a virtual stamp', () => {
   assert.equal(task.status, 'in_progress')
   assert.equal(task.startedVirtual, '2026-12-01T08:05:00')
   assert.equal(task.completedAt, null)
-  assert.deepEqual(TASK_STATUSES, ['in_progress', 'done', 'stale', 'failed'])
+  assert.deepEqual(TASK_STATUSES, ['scheduled', 'in_progress', 'done', 'stale', 'failed', 'cancelled'])
   assert.equal(isOpenStatus('queued'), true, 'legacy queued tasks are still open')
   assert.equal(isOpenStatus('stale'), false)
 })

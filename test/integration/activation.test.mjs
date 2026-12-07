@@ -42,7 +42,7 @@ const PACKAGES = [
 
 /** Tools the P1 packages must register, by owning package. */
 const EXPECTED_TOOLS = {
-  'agent-software-roles': ['approve_recruitment', 'assign_task', 'complete_task', 'hire_role', 'list_templates', 'reject_recruitment', 'reply_to_role', 'request_recruitment', 'seed_default_roles', 'start_episode'],
+  'agent-software-roles': ['approve_recruitment', 'assign_task', 'complete_task', 'create_task', 'delete_task', 'hire_role', 'list_tasks', 'list_templates', 'my_tasks', 'reject_recruitment', 'reply_to_role', 'request_recruitment', 'seed_default_roles', 'start_episode', 'update_task'],
   'agent-software-tools-talk': ['talk', 'talk_group', 'list_roles'],
   'agent-software-tools-client': ['talk_to_client'],
   'agent-software-tools-todo': ['todo_add', 'todo_list', 'todo_update', 'todo_delete'],

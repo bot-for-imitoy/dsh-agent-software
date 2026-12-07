@@ -117,6 +117,8 @@ export function fakeClock() {
   const probes = []
   const wrapNotifications = []
   const workArrivals = []
+  const timers = new Map()
+  let timerSeq = 0
   let occupancyProbe
   let taskQueueProbe
   return {
@@ -155,6 +157,18 @@ export function fakeClock() {
     },
     fire(event, payload) {
       for (const handler of [...(handlers.get(event) ?? [])]) handler(payload)
+    },
+    timers,
+    scheduleTimer(atIso, callback) {
+      const id = `timer-${++timerSeq}`
+      timers.set(id, { id, at: Date.parse(atIso), callback })
+      return id
+    },
+    cancelTimer(id) { return timers.delete(id) },
+    fireTimers(upTo = Number.POSITIVE_INFINITY) {
+      const due = [...timers.values()].filter(timer => timer.at <= upTo).sort((a, b) => a.at - b.at)
+      for (const timer of due) { timers.delete(timer.id); timer.callback() }
+      return due.length
     },
     setOccupancyProbe(probe) {
       occupancyProbe = probe

@@ -551,6 +551,16 @@ export function completeAsHuman(service, taskId, options = {}) {
  */
 export function createRoleTools(env) {
   const timeoutMs = Number.isFinite(env.hireTimeoutMs) ? env.hireTimeoutMs + 30_000 : 90_000
+  const callerOf = exec => {
+    try { return env.service.resolveCaller(exec?.agent) } catch { return undefined }
+  }
+  const isManager = roleId => roleId !== undefined && typeof env.service.isManagement === 'function' && env.service.isManagement(roleId)
+  const allowedFor = (caller, target) => {
+    if (caller === undefined || caller === target) return true
+    if (isManager(caller)) return true
+    const a = env.service.get(caller); const b = env.service.get(target)
+    return a !== undefined && b !== undefined && a.group === b.group
+  }
   return [
     defineTool({
       name: 'hire_role',
@@ -755,6 +765,150 @@ export function createRoleTools(env) {
       timeoutMs: 20_000,
       async execute(args, exec) {
         return completeTaskTool(args, exec, env)
+      },
+    }),
+    defineTool({
+      name: 'my_tasks',
+      description: '查看我自己的任务：队列中未完成、已排期未到期、以及最近完成/失败历史。',
+      parameters: {
+        scope: { type: 'string', description: 'all（默认）/ scheduled / open / done / failed。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        const lines = [`我的任务（scheduled ${value.counts.scheduled} / open ${value.counts.open} / done ${value.counts.done} / failed ${value.counts.failed}）`]
+        for (const task of value.tasks) lines.push(`  [${task.id}] ${task.status} ${task.title}${task.dueAt ? ` @ ${task.dueAt}` : ''}`)
+        return [{ type: 'text', text: lines.join('\n') }]
+      } },
+      timeoutMs: 20_000,
+      execute(args, exec) {
+        const roleId = callerOf(exec)
+        if (roleId === undefined) return failure('E_NO_ROLE', '当前调用方没有公司角色。')
+        const scope = String(args?.scope ?? 'all')
+        const tasks = env.service.roleTasks(roleId)
+        const wanted = scope === 'scheduled' ? t => t.status === 'scheduled'
+          : scope === 'open' ? t => t.status === 'in_progress' || t.status === 'queued'
+            : scope === 'done' ? t => t.status === 'done'
+              : scope === 'failed' ? t => t.status === 'failed'
+                : () => true
+        const rows = tasks.filter(t => t && wanted(t))
+        const counts = {
+          scheduled: tasks.filter(t => t.status === 'scheduled').length,
+          open: tasks.filter(t => t.status === 'in_progress' || t.status === 'queued').length,
+          done: tasks.filter(t => t.status === 'done').length,
+          failed: tasks.filter(t => t.status === 'failed').length,
+        }
+        return { ok: true, roleId, counts, tasks: rows.map(t => ({ id: t.id, title: t.title, status: t.status, dueAt: t.dueAt ?? null, result: t.result ?? null })) }
+      },
+    }),
+    defineTool({
+      name: 'create_task',
+      description: '给自己或同组同事排一个未来任务：到点后自动唤醒对方并进入任务板。用 inMinutes（从现在起多少分钟）或 dueAt（ISO 时间）。不要用 take_rest 空转等时间。',
+      parameters: {
+        title: { type: 'string', required: true, description: '任务标题。' },
+        body: { type: 'string', description: '详细要求（可选）。' },
+        inMinutes: { type: 'integer', description: '从现在起多少模拟分钟（>0）。' },
+        dueAt: { type: 'string', description: '绝对 ISO 时间；与 inMinutes 二选一。' },
+        roleId: { type: 'string', description: '目标角色；省略为自己。' },
+        priority: { type: 'string', description: 'low/normal/high/emergency（默认 normal）。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: `✓ 已排期 ${value.id} → ${value.roleId}\n  ${value.title}\n  到点：${value.dueAt}` }]
+      } },
+      timeoutMs: 20_000,
+      execute(args, exec) {
+        const caller = callerOf(exec)
+        const target = String(args?.roleId ?? caller ?? '').trim()
+        if (target === '') return failure('E_NO_ROLE', '没有调用角色，也没有 roleId。')
+        if (!allowedFor(caller, target)) return failure('E_FORBIDDEN', '只能给自己或同组同事排任务；跨组需管理组。')
+        try {
+          const task = env.service.createScheduledTask({
+            roleId: target,
+            title: args?.title,
+            body: args?.body,
+            inMinutes: args?.inMinutes,
+            dueAt: args?.dueAt,
+            priority: args?.priority,
+            createdBy: caller ?? 'human',
+          })
+          return { ok: true, id: task.id, roleId: task.roleId, title: task.title, dueAt: task.dueAt }
+        } catch (error) {
+          return failure(String(error?.code ?? 'E_TASK'), messageOf(error))
+        }
+      },
+    }),
+    defineTool({
+      name: 'list_tasks',
+      description: '列出一个角色的任务板（含 scheduled 未到期）；默认自己，管理组可看别人。',
+      parameters: {
+        roleId: { type: 'string', description: '目标角色；省略为自己。' },
+        status: { type: 'string', description: 'scheduled / in_progress / done / failed / cancelled / all（默认 all）。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: `任务板 ${value.roleId}（${value.tasks.length}）\n${value.tasks.map(t => `  [${t.id}] ${t.status} ${t.title}${t.dueAt ? ` @ ${t.dueAt}` : ''}`).join('\n')}` }]
+      } },
+      timeoutMs: 20_000,
+      execute(args, exec) {
+        const caller = callerOf(exec)
+        const target = String(args?.roleId ?? caller ?? '').trim()
+        if (target === '') return failure('E_NO_ROLE', '没有调用角色，也没有 roleId。')
+        if (!allowedFor(caller, target)) return failure('E_FORBIDDEN', '只能看自己或同组同事；跨组需管理组。')
+        const status = String(args?.status ?? 'all')
+        const tasks = env.service.roleTasks(target).filter(t => status === 'all' || t.status === status)
+        return { ok: true, roleId: target, tasks: tasks.map(t => ({ id: t.id, title: t.title, status: t.status, dueAt: t.dueAt ?? null })) }
+      },
+    }),
+    defineTool({
+      name: 'update_task',
+      description: '修改一个还没到期的 scheduled 任务（标题/正文/时间/优先级）；只有创建者、承接者或管理组可以改。',
+      parameters: {
+        taskId: { type: 'string', required: true, description: '任务 id。' },
+        roleId: { type: 'string', description: '任务所属角色；省略为自己。' },
+        title: { type: 'string' }, body: { type: 'string' },
+        inMinutes: { type: 'integer' }, dueAt: { type: 'string' }, priority: { type: 'string' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: `✓ 已改期/更新 ${value.id} → ${value.dueAt}` }]
+      } },
+      timeoutMs: 20_000,
+      execute(args, exec) {
+        const caller = callerOf(exec)
+        const target = String(args?.roleId ?? caller ?? '').trim()
+        if (target === '') return failure('E_NO_ROLE', '没有调用角色，也没有 roleId。')
+        const task = env.service.roleTasks(target).find(t => t.id === args?.taskId)
+        if (task === undefined) return failure('E_TASK_NOT_FOUND', '任务不存在。')
+        if (caller !== undefined && caller !== target && task.createdBy !== caller && !isManager(caller)) return failure('E_FORBIDDEN', '只有创建者、承接者或管理组可以改。')
+        try {
+          const next = env.service.updateScheduledTask(target, args.taskId, { title: args?.title, body: args?.body, inMinutes: args?.inMinutes, dueAt: args?.dueAt, priority: args?.priority })
+          return { ok: true, id: next.id, dueAt: next.dueAt }
+        } catch (error) { return failure(String(error?.code ?? 'E_TASK'), messageOf(error)) }
+      },
+    }),
+    defineTool({
+      name: 'delete_task',
+      description: '取消一个还没到期的 scheduled 任务；只有创建者、承接者或管理组可以取消。',
+      parameters: {
+        taskId: { type: 'string', required: true, description: '任务 id。' },
+        roleId: { type: 'string', description: '任务所属角色；省略为自己。' },
+      },
+      output: { schema: { type: 'json' }, render: (_args, value) => {
+        if (value.ok !== true) return [{ type: 'text', text: `✗ ${value.code ?? 'E_TASK'}: ${value.error ?? '未知错误'}` }]
+        return [{ type: 'text', text: `✓ 已取消 ${value.id}` }]
+      } },
+      timeoutMs: 20_000,
+      execute(args, exec) {
+        const caller = callerOf(exec)
+        const target = String(args?.roleId ?? caller ?? '').trim()
+        if (target === '') return failure('E_NO_ROLE', '没有调用角色，也没有 roleId。')
+        const task = env.service.roleTasks(target).find(t => t.id === args?.taskId)
+        if (task === undefined) return failure('E_TASK_NOT_FOUND', '任务不存在。')
+        if (caller !== undefined && caller !== target && task.createdBy !== caller && !isManager(caller)) return failure('E_FORBIDDEN', '只有创建者、承接者或管理组可以取消。')
+        try {
+          const next = env.service.cancelScheduledTask(target, args.taskId, { reason: 'cancelled by tool' })
+          return { ok: true, id: next.id }
+        } catch (error) { return failure(String(error?.code ?? 'E_TASK'), messageOf(error)) }
       },
     }),
     defineTool({

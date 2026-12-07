@@ -27,7 +27,7 @@
  */
 
 /** Task statuses written by this module. */
-export const TASK_STATUSES = Object.freeze(['in_progress', 'done', 'stale', 'failed'])
+export const TASK_STATUSES = Object.freeze(['scheduled', 'in_progress', 'done', 'stale', 'failed', 'cancelled'])
 
 /** Default virtual hours before an open task is declared stale. */
 export const DEFAULT_STALE_HOURS = 2
@@ -43,6 +43,16 @@ const OPEN_STATUSES = new Set(['in_progress', 'queued'])
  */
 export function isOpenStatus(status) {
   return OPEN_STATUSES.has(String(status))
+}
+
+/**
+ * Whether a task is scheduled but not due yet.
+ *
+ * @param {string} status task status
+ * @returns {boolean} scheduled
+ */
+export function isScheduledStatus(status) {
+  return String(status) === 'scheduled'
 }
 
 /**
@@ -78,6 +88,38 @@ export function createTaskRecord({ id, roleId, title, body = '', nowIso, clockIs
     // Same convention as inbox records: wall clock for forensics, virtual for humans.
     atVirtual: typeof clockIso === 'string' ? clockIso : null,
     startedVirtual: typeof clockIso === 'string' ? clockIso : null,
+    completedAt: null,
+    completedVirtual: null,
+    staleAt: null,
+    result: null,
+    artifacts: [],
+  }
+}
+
+/**
+ * Build one scheduled (not yet due) task record.
+ *
+ * @param {{ id: string, roleId: string, title: string, body?: string, dueAt: string, dueVirtual?: string|null, nowIso: string, clockIso?: string|null, priority?: string, createdBy?: string, episode?: string|null }} input fields
+ * @returns {object} scheduled task
+ */
+export function createScheduledTaskRecord({ id, roleId, title, body = '', dueAt, dueVirtual = null, nowIso, clockIso = null, priority = 'normal', createdBy = '', episode = null }) {
+  return {
+    id,
+    roleId,
+    title,
+    body,
+    kind: 'scheduled',
+    status: 'scheduled',
+    priority,
+    createdBy,
+    episode,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    atVirtual: typeof clockIso === 'string' ? clockIso : null,
+    dueAt,
+    dueVirtual,
+    startedAt: null,
+    startedVirtual: null,
     completedAt: null,
     completedVirtual: null,
     staleAt: null,

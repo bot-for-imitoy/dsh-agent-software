@@ -81,7 +81,7 @@ test('apply registers hire_role and list_templates when tools is present', () =>
   const ctx = fakeContext({ services: { agentSoftwareStore: fakeStore(), tools } })
   apply(ctx, {})
   assert.ok(ctx.provided.get('agentSoftwareRoles'))
-  assert.deepEqual([...registered.keys()].sort(), ['approve_recruitment', 'assign_task', 'complete_task', 'hire_role', 'list_templates', 'reject_recruitment', 'reply_to_role', 'request_recruitment', 'seed_default_roles', 'start_episode'])
+  assert.deepEqual([...registered.keys()].sort(), ['approve_recruitment', 'assign_task', 'complete_task', 'create_task', 'delete_task', 'hire_role', 'list_tasks', 'list_templates', 'my_tasks', 'reject_recruitment', 'reply_to_role', 'request_recruitment', 'seed_default_roles', 'start_episode', 'update_task'])
   assert.equal(typeof registered.get('hire_role').execute, 'function')
   const schema = registered.get('hire_role').parameters
   assert.equal(schema.type, 'object')

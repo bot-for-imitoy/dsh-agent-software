@@ -20,7 +20,7 @@ import { uniqueRoleId, taskId, ROLE_ID_PATTERN } from './ids.js'
 import { buildRolePrompt, buildWakePrompt } from './prompt.js'
 import { createDelivery } from './delivery.js'
 import { applyRoleToolRestriction, createToolProviderRegistry, resolveRoleTools } from './toolset.js'
-import { DEFAULT_STALE_HOURS, completeTaskRecord, createTaskRecord, findDuplicateOpenTask, findTask, isOpenStatus, summarizeTasks, sweepTaskList } from './tasks.js'
+import { DEFAULT_STALE_HOURS, completeTaskRecord, createScheduledTaskRecord, createTaskRecord, findDuplicateOpenTask, findTask, isOpenStatus, isScheduledStatus, summarizeTasks, sweepTaskList } from './tasks.js'
 import { createEpisode, dayLabel, projectDayOf, readEpisode, sameEpisode } from './episode.js'
 import { dedupeInbox } from './inbox.js'
 import {
@@ -71,6 +71,8 @@ export function createRolesService(options) {
   let bootstrapPromise = null
   /** Per-service tool-provider registry (seed + self-registered descriptors). */
   const toolProviders = createToolProviderRegistry()
+  /** Scheduled task timers: `${roleId}|${taskId}` → clock timer id. */
+  const scheduledTimers = new Map()
   /** @type {Map<string, Set<Function>>} */
   const handlers = new Map()
   const delivery = createDelivery({ ctx, settings, logger })
@@ -326,6 +328,7 @@ export function createRolesService(options) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     setMembership(roleId, 'out', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'removed' })
+    cancelScheduledFor(roleId, 'membership-out')
     await deactivate(roleId)
     return get(roleId)
   }
@@ -686,6 +689,7 @@ export function createRolesService(options) {
       for (const task of readTasks(role.id)) {
         if (task === null || typeof task !== 'object') continue
         total += 1
+        if (isScheduledStatus(task.status)) { pending += 1; continue }
         if (!isOpenStatus(task.status)) continue
         pending += 1
         open.push({ id: String(task.id ?? ''), roleId: role.id, title: String(task.title ?? '') })
@@ -1199,6 +1203,16 @@ export function createRolesService(options) {
    * @param {object[]} tasks tasks
    * @returns {boolean} whether the write succeeded
    */
+  /**
+   * One role's task records (assignments + scheduled), newest last.
+   *
+   * @param {string} roleId role id
+   * @returns {object[]} tasks
+   */
+  function roleTasks(roleId) {
+    return readTasks(roleId)
+  }
+
   function writeTasks(roleId, tasks) {
     try {
       store.writeJson(pathsOf(roleId).tasks, tasks)
@@ -1429,6 +1443,201 @@ export function createRolesService(options) {
   }
 
   /**
+   * Schedule one future task and arm its clock timer.
+   *
+   * @param {{ roleId?: string, title?: string, body?: string, dueAt?: string, inMinutes?: number, priority?: string, createdBy?: string }} input fields
+   * @returns {object} scheduled task
+   */
+  function createScheduledTask(input = {}) {
+    const roleId = String(input.roleId ?? '').trim()
+    const role = get(roleId)
+    if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
+    if (role.retired) throw new AgentSoftwareError('E_ROLE_RETIRED', `角色 ${roleId} 已退休。`)
+    if (!isAdmitted(role)) throw new AgentSoftwareError('E_NOT_ADMITTED', `角色 ${roleId} 未进组，不能排任务。`)
+    const title = String(input.title ?? '').trim()
+    if (title === '') throw new AgentSoftwareError('E_TASK', 'createScheduledTask() 需要非空 title。')
+    const clock = ctx.get('companyClock')
+    const nowMs = Date.parse(String(clock?.now?.()?.iso ?? new Date().toISOString()))
+    let dueMs
+    if (Number.isFinite(Number(input.inMinutes)) && Number(input.inMinutes) > 0) {
+      dueMs = nowMs + Number(input.inMinutes) * 60_000
+    } else {
+      dueMs = Date.parse(String(input.dueAt ?? ''))
+    }
+    if (!Number.isFinite(dueMs)) throw new AgentSoftwareError('E_BAD_ARGS', '需要合法的 dueAt 或 inMinutes。')
+    if (dueMs <= nowMs) throw new AgentSoftwareError('E_BAD_ARGS', '排期时间必须在未来。')
+    const tasks = readTasks(roleId)
+    const record = createScheduledTaskRecord({
+      id: taskId(),
+      roleId,
+      title,
+      body: String(input.body ?? '').trim(),
+      dueAt: new Date(dueMs).toISOString(),
+      dueVirtual: clock?.now?.()?.iso ?? null,
+      nowIso: new Date().toISOString(),
+      clockIso: clockSnapshot() === null ? null : `${clockSnapshot().date}T${clockSnapshot().time}:00`,
+      priority: String(input.priority ?? 'normal').toLowerCase(),
+      createdBy: String(input.createdBy ?? 'system'),
+      episode: episodeOf().id,
+    })
+    tasks.push(record)
+    if (writeTasks(roleId, tasks) !== true) throw new AgentSoftwareError('E_STORE', `写角色 ${roleId} 的任务失败。`)
+    armScheduledTask(record)
+    return record
+  }
+
+  /**
+   * Arm one scheduled task's timer.
+   *
+   * @param {object} task scheduled task
+   * @returns {void}
+   */
+  function armScheduledTask(task) {
+    const clock = ctx.get('companyClock')
+    if (clock === undefined || typeof clock.scheduleTimer !== 'function') return
+    const key = `${task.roleId}|${task.id}`
+    const previous = scheduledTimers.get(key)
+    if (previous !== undefined) { try { clock.cancelTimer?.(previous) } catch {} }
+    try {
+      const timerId = clock.scheduleTimer(task.dueAt, () => { void triggerScheduledTask(task.roleId, task.id) })
+      scheduledTimers.set(key, timerId)
+      const tasks = readTasks(task.roleId)
+      const found = findTask(tasks, task.id)
+      if (found !== undefined) { found.timerId = timerId; writeTasks(task.roleId, tasks) }
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 排期任务 ${task.id} 定时失败：${messageOf(error)}`, error)
+    }
+  }
+
+  /**
+   * Fire one scheduled task: transition to in_progress and wake its role.
+   *
+   * @param {string} roleId role id
+   * @param {string} taskIdValue task id
+   * @returns {Promise<void>} resolves after wake attempt
+   */
+  async function triggerScheduledTask(roleId, taskIdValue) {
+    const role = get(roleId)
+    const tasks = readTasks(roleId)
+    const task = findTask(tasks, taskIdValue)
+    if (task === undefined || task.status !== 'scheduled') return
+    if (role === undefined || role.retired || !isAdmitted(role)) {
+      task.status = 'cancelled'
+      task.cancelReason = 'role not admitted'
+      task.updatedAt = new Date().toISOString()
+      writeTasks(roleId, tasks)
+      return
+    }
+    const clock = ctx.get('companyClock')
+    const phase = clock?.now?.()?.phase
+    if (phase !== undefined && phase !== 'working') {
+      const next = clock?.now?.()?.nextShiftStart
+      if (typeof next === 'string' && Number.isFinite(Date.parse(next))) {
+        task.dueAt = new Date(next).toISOString()
+        task.updatedAt = new Date().toISOString()
+        writeTasks(roleId, tasks)
+        armScheduledTask(task)
+      }
+      return
+    }
+    const current = stamp()
+    task.status = 'in_progress'
+    task.startedAt = new Date().toISOString()
+    task.startedVirtual = `${current.date}T${current.time}:00`
+    task.updatedAt = task.startedAt
+    task.timerId = null
+    if (writeTasks(roleId, tasks) !== true) return
+    try {
+      await wake(roleId, { title: task.title, body: withCompletionHint(task.body === '' ? task.title : task.body, task.id) })
+    } catch (error) {
+      task.status = 'failed'
+      task.error = messageOf(error)
+      task.updatedAt = new Date().toISOString()
+      writeTasks(roleId, tasks)
+    }
+  }
+
+  /**
+   * Update a not-yet-due scheduled task.
+   *
+   * @param {string} roleId role id
+   * @param {string} id task id
+   * @param {{ title?: string, body?: string, dueAt?: string, inMinutes?: number, priority?: string }} patch fields
+   * @returns {object} updated task
+   */
+  function updateScheduledTask(roleId, id, patch = {}) {
+    const tasks = readTasks(roleId)
+    const task = findTask(tasks, id)
+    if (task === undefined) throw new AgentSoftwareError('E_TASK_NOT_FOUND', `角色 ${roleId} 没有任务 ${id}。`)
+    if (task.status !== 'scheduled') throw new AgentSoftwareError('E_TASK', '只能修改未到期的 scheduled 任务。')
+    if (patch.title !== undefined) {
+      const title = String(patch.title).trim()
+      if (title === '') throw new AgentSoftwareError('E_BAD_ARGS', 'title 不能为空。')
+      task.title = title
+    }
+    if (patch.body !== undefined) task.body = String(patch.body ?? '')
+    if (patch.priority !== undefined) task.priority = String(patch.priority).toLowerCase()
+    if (patch.inMinutes !== undefined || patch.dueAt !== undefined) {
+      const clock = ctx.get('companyClock')
+      const nowMs = Date.parse(String(clock?.now?.()?.iso ?? new Date().toISOString()))
+      const dueMs = Number.isFinite(Number(patch.inMinutes)) ? nowMs + Number(patch.inMinutes) * 60_000 : Date.parse(String(patch.dueAt ?? ''))
+      if (!Number.isFinite(dueMs) || dueMs <= nowMs) throw new AgentSoftwareError('E_BAD_ARGS', '排期时间必须是未来。')
+      task.dueAt = new Date(dueMs).toISOString()
+    }
+    task.updatedAt = new Date().toISOString()
+    if (writeTasks(roleId, tasks) !== true) throw new AgentSoftwareError('E_STORE', '写任务失败。')
+    armScheduledTask(task)
+    return task
+  }
+
+  /**
+   * Cancel a scheduled task.
+   *
+   * @param {string} roleId role id
+   * @param {string} id task id
+   * @param {{ reason?: string }} [options] reason
+   * @returns {object} cancelled task
+   */
+  function cancelScheduledTask(roleId, id, options = {}) {
+    const tasks = readTasks(roleId)
+    const task = findTask(tasks, id)
+    if (task === undefined) throw new AgentSoftwareError('E_TASK_NOT_FOUND', `角色 ${roleId} 没有任务 ${id}。`)
+    if (task.status !== 'scheduled') throw new AgentSoftwareError('E_TASK', '只能取消未到期的 scheduled 任务。')
+    task.status = 'cancelled'
+    task.cancelReason = String(options.reason ?? 'cancelled')
+    task.updatedAt = new Date().toISOString()
+    const key = `${roleId}|${id}`
+    const timer = scheduledTimers.get(key)
+    if (timer !== undefined) { try { ctx.get('companyClock')?.cancelTimer?.(timer) } catch {} scheduledTimers.delete(key) }
+    if (writeTasks(roleId, tasks) !== true) throw new AgentSoftwareError('E_STORE', '写任务失败。')
+    return task
+  }
+
+  /** Cancel every scheduled task of one role (membership removal). @param {string} roleId role id @param {string} reason reason @returns {number} count */
+  function cancelScheduledFor(roleId, reason = 'membership-out') {
+    let count = 0
+    for (const task of readTasks(roleId)) {
+      if (!isScheduledStatus(task?.status)) continue
+      try { cancelScheduledTask(roleId, task.id, { reason }); count += 1 } catch {}
+    }
+    return count
+  }
+
+  /** Re-arm all persisted scheduled tasks after restart/clock bind. @returns {number} armed */
+  function rearmScheduledTasks() {
+    let armed = 0
+    for (const role of list()) {
+      if (!isAdmitted(role)) continue
+      for (const task of readTasks(role.id)) {
+        if (!isScheduledStatus(task?.status)) continue
+        armScheduledTask(task)
+        armed += 1
+      }
+    }
+    return armed
+  }
+
+  /**
    * Explicitly close one task as done.
    *
    * This is the only writer of `done`: completion is reported by the role (or
@@ -1448,6 +1657,9 @@ export function createRolesService(options) {
       throw new AgentSoftwareError('E_TASK_NOT_FOUND', `角色 ${roleId} 没有任务 ${JSON.stringify(taskId)}。`, {
         details: { roleId, taskId, openTasks: tasks.filter(item => isOpenStatus(item?.status)).map(item => item.id) },
       })
+    }
+    if (task.status === 'scheduled') {
+      throw new AgentSoftwareError('E_TASK', `任务 ${taskId} 还没到期；用取消或改期，不要 complete。`)
     }
     const current = stamp()
     const outcome = completeTaskRecord(task, {
@@ -2583,6 +2795,7 @@ export function createRolesService(options) {
     // queue empty?" without looking up `agentSoftwareRoles`.
     const offProbe = clock.setOccupancyProbe?.(() => occupancy())
     const offQueueProbe = clock.setTaskQueueProbe?.(() => taskQueue())
+    try { rearmScheduledTasks() } catch (error) { logger.warn?.(`[agent-software-roles] 重建排期任务失败：${messageOf(error)}`, error) }
     return () => {
       offEndShift?.()
       offStartShift?.()
@@ -2633,6 +2846,11 @@ export function createRolesService(options) {
     startEpisode,
     episode: episodeView,
     completeTask,
+    createScheduledTask,
+    roleTasks,
+    updateScheduledTask,
+    cancelScheduledTask,
+    rearmScheduledTasks,
     tasks: tasksView,
     sweepStaleTasks,
     suspend,
