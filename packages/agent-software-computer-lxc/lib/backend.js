@@ -532,6 +532,16 @@ export function createLxcBackend(options) {
       state = await waitState(cfg, driver, name, true, cfg.startTimeoutMs)
     }
 
+    if (ctx.drive !== undefined && ctx.drive !== null) {
+      if (driver === 'lxd') {
+        const target = lxdTarget(cfg, name)
+        const added = await command(cfg, [cfg.binary, 'config', 'device', 'add', target, 'drive', 'disk',
+          `source=${ctx.drive.hostPath}`, `path=${ctx.drive.guestPath}`], { timeoutMs: 30_000 })
+        if (added.code !== 0) logger.warn?.(`[agent-software-computer-lxc] 云盘挂载失败（可能已存在）：${commandFailure(added)}`)
+      } else {
+        logger.warn?.('[agent-software-computer-lxc] classic LXC 云盘挂载暂未实现；identity 已创建')
+      }
+    }
     mkdirSync(ctx.dir, { recursive: true })
     writeState(ctx, {
       backend: 'lxc',

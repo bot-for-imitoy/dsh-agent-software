@@ -109,6 +109,7 @@ export function apply(ctx, config) {
   const identity = createIdentityService({
     getStore: () => ctx.get('agentSoftwareStore'),
     getRoles: () => ctx.get('agentSoftwareRoles'),
+    getIdentity: () => ctx.get('agentSoftwareIdentity'),
     logger: ctx.logger,
   })
 
@@ -124,6 +125,7 @@ export function apply(ctx, config) {
     getStore: () => ctx.get('agentSoftwareStore'),
     getSettings: () => config,
     getRoles: () => ctx.get('agentSoftwareRoles'),
+    getIdentity: () => ctx.get('agentSoftwareIdentity'),
     logger: ctx.logger,
   })
 

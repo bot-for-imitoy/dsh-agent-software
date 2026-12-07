@@ -25,6 +25,7 @@
  *
  * @module agent-software-computers/manager
  */
+import { chmodSync, mkdirSync } from 'node:fs'
 import { CODES, ComputerError, messageOf } from './errors.js'
 import { createLocalBackend } from './local.js'
 
@@ -154,6 +155,7 @@ export function createComputerManager(options) {
   const getStore = options.getStore
   const getSettings = options.getSettings
   const getRoles = options.getRoles
+  const getIdentity = options.getIdentity
   const logger = options.logger ?? console
 
   const settings = () => getSettings() ?? {}
@@ -181,6 +183,34 @@ export function createComputerManager(options) {
     if (roles.isAdmitted(roleId) !== true) {
       throw new ComputerError('E_NOT_ADMITTED', `角色 ${roleId} 未进组（或已禁用），不能使用电脑。`)
     }
+  }
+
+  /**
+   * Ensure the company drive directories and return this role's drive mount.
+   *
+   * @param {string} roleId role id
+   * @param {any} store store
+   * @param {string} backend backend id
+   * @returns {{ hostPath: string, guestPath: string, username: string } | undefined} drive
+   */
+  function driveFor(roleId, store, backend) {
+    if (!['docker', 'podman', 'lxc'].includes(backend)) return undefined
+    const identity = typeof getIdentity === 'function' ? getIdentity() : undefined
+    let row
+    try { row = identity?.ensure?.(roleId) } catch { row = undefined }
+    if (row?.ok !== true) return undefined
+    const root = store.path('drive')
+    const username = String(row.identity.username ?? roleId)
+    try {
+      mkdirSync(root, { recursive: true })
+      mkdirSync(store.path('drive', 'Public'), { recursive: true })
+      mkdirSync(store.path('drive', username), { recursive: true })
+      try { chmodSync(store.path('drive', 'Public'), 0o777) } catch {}
+      try { chmodSync(store.path('drive', username), 0o755) } catch {}
+    } catch (error) {
+      logger.warn?.(`[agent-software-computers] 创建云盘目录失败：${messageOf(error)}`, error)
+    }
+    return { hostPath: root, guestPath: '/mnt/drive', username }
   }
 
   function storeOrThrow() {
@@ -463,7 +493,7 @@ export function createComputerManager(options) {
       requireAdmitted(id)
       const picked = choose(options?.backend)
       const dir = store.path('roles', id, 'computer')
-      const ctx = { roleId: id, dir, store }
+      const ctx = { roleId: id, dir, store, drive: driveFor(id, store, picked.backend.id) }
 
       let detail
       let unsandboxed = false

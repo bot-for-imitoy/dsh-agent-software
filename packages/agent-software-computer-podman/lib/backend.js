@@ -316,6 +316,9 @@ export function createPodmanBackend(options) {
       mkdirSync(ctx.dir, { recursive: true })
       args.push('--mount', `type=bind,source=${ctx.dir},target=${cfg.workdir}`)
     }
+    if (ctx.drive !== undefined && ctx.drive !== null) {
+      args.push('--mount', `type=bind,source=${ctx.drive.hostPath},target=${ctx.drive.guestPath}`)
+    }
     args.push('--entrypoint', '/bin/sh', cfg.image, '-c', 'while :; do sleep 3600; done')
     return args
   }
