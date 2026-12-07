@@ -525,3 +525,31 @@ A1 service ──► A2 panel ──► A3 tests
 5. **C 的移出策略**：移出时 scheduled 任务 cancel（本计划建议），还是保留 paused 等 re-admit？
 
 > 以上 5 点确认后，可按 §6 排期；未确认前不动代码。
+
+---
+
+## 8. 实施状态（执行中，2026-12-07）
+
+### 已完成
+
+| 组 | 内容 | 提交 | 测试 |
+|---|---|---|---|
+| D | note_edit / note_delete（`.trash` 软删除 + `.audit.jsonl`），6 个 note tools | `6f1eacc` | 1094 |
+| B1 | `agentSoftwareIdentity`：`company-identity.json` + `identity-log.jsonl`，roster 位置稳定 uid、唯一 username、admitted 门禁、admission/hire 挂钩、reconcile/panel | `49b9ba6` | 1097 |
+| C | scheduled task 记录/状态、clock timer、create/update/cancel/rearm、`my_tasks/create_task/list_tasks/update_task/delete_task`、移出取消、taskQueue 计入 pending（防 idle day-skip 吞任务） | `6b038b6` | 1103 |
+| A | 单客户窗口内 target picker / Talk-Email / End chat、`client.send/state/end/targets`、live-talk lock + audit、角色回复走 live thread；shift-end 和 admission-out 释放锁 | `41fe1aa` + `a3cab55` | 1108 |
+| B2 | `data/drive` 共享云盘 + Public/私有目录；Docker/Podman bind mount `/mnt/drive`；LXD 加 disk device；QEMU 明确 unsupported（按批准计划）；classic LXC 记录限制 | `dc6a3b5` | 1108 |
+
+### 尚未完成（需要下一轮）
+
+- **B3 in-container MCP**：未实现。现有 `tools-mcp` 是 Host 端 stdio 客户端；要真正在容器/VM 内部运行 MCP server，需要给 `computerManager` 增加长期 stdio/exec 通道（不是一次 `exec` 能完成）。按计划不能假装实现；保留管理员 allowlist，不恢复角色自助扩边界。
+- **B4 migration/panel**：未做。包括旧 identity/drive/computer 记录 reconcile、QEMU/LXC capability 展示、面板 identity/drive 展示、完整迁移文档。
+- **D 面板按钮**：工具已可用，NotesBrowser 的 edit/delete 按钮仍在面板轮。
+- **C 面板 scheduled 视图**：工具/服务已可用，角色详情和 taskview 的 scheduled 展示仍待面板轮。
+- **A 的 feature flag**：当前行为直接启用（老板已批准）；未加配置开关。readiness hook 字段已留（`ready:true`），员工模式未接。
+
+### 说明
+
+- 本轮没有触碰 3912/3913/3915；所有测试用临时 store。
+- 当前全量：**1108 pass / 0 fail**。
+- 下一步优先 B3 的 backend stdio 通道，还是先 B4 面板/迁移，请老板/lead 排。
