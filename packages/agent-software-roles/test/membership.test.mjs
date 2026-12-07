@@ -75,9 +75,12 @@ test('out members are rejected by wake/assign and filtered from groups', async (
 
 test('admit creates a session, remove deactivates it, re-admit reuses the profile', async () => {
   const h = createHarness({ templates: T })
+  const ensured = []
+  h.ctx.provided.set('agentSoftwareIdentity', { ensure: id => { ensured.push(id); return { ok: true } } })
   try {
     h.service.registerDefaultRoles()
     const admitted = await h.service.admit('frontend_dev_1', { parent: h.parent, by: 'HR' })
+    assert.deepEqual(ensured, [admitted.id], 'admission creates the stable identity')
     assert.equal(admitted.membership, 'in')
     assert.match(admitted.sessionId, /^session-child-/)
     const removed = await h.service.remove(admitted.id, { by: 'HR', reason: 'test' })

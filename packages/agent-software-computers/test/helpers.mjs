@@ -35,6 +35,17 @@ export function createTempStore() {
     writeJson(rel, value) {
       files.set(rel, JSON.stringify(value))
     },
+    readJsonl(rel, options = {}) {
+      const text = files.get(rel)
+      if (text === undefined) return []
+      const rows = text.split('\n').filter(Boolean).map(line => JSON.parse(line))
+      const limit = Number(options.limit)
+      return Number.isInteger(limit) && limit > 0 ? rows.slice(-limit) : rows
+    },
+    appendJsonl(rel, value) {
+      const previous = files.get(rel)
+      files.set(rel, `${previous === undefined ? '' : `${previous}\n`}${JSON.stringify(value)}`)
+    },
     cleanup() {
       rmSync(root, { recursive: true, force: true })
     },

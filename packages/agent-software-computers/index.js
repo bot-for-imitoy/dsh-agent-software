@@ -14,6 +14,7 @@
  */
 import { loadShipped } from './lib/shipped.js'
 import { createComputerManager } from './lib/manager.js'
+import { createIdentityService } from './lib/identity.js'
 
 const schemastery = await loadShipped('@deepseek-ai/schemastery')
 const z = schemastery.default ?? schemastery
@@ -103,6 +104,20 @@ export function apply(ctx, config) {
   if (ctx.get('computerManager') !== undefined) {
     log('error', 'computerManager 已被另一个插件注册；跳过本次注册（请只启用一个 computers 插件）')
     return
+  }
+
+  const identity = createIdentityService({
+    getStore: () => ctx.get('agentSoftwareStore'),
+    getRoles: () => ctx.get('agentSoftwareRoles'),
+    logger: ctx.logger,
+  })
+
+  if (ctx.get('agentSoftwareIdentity') === undefined) {
+    try {
+      ctx.provide('agentSoftwareIdentity', identity)
+    } catch (error) {
+      log('warn', '注册 agentSoftwareIdentity 失败（不影响电脑后端）', error)
+    }
   }
 
   const manager = createComputerManager({

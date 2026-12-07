@@ -310,7 +310,9 @@ export function createRolesService(options) {
       if (template === undefined) throw new AgentSoftwareError('E_TEMPLATE_NOT_FOUND', `角色 ${roleId} 没有模板。`)
       await hire(template.id, { parent: meta.parent, reuseRoleId: role.id, strictSession: true })
     }
-    return setMembership(role.id, 'in', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'admitted' })
+    const admitted = setMembership(role.id, 'in', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'admitted' })
+    ensureIdentityFor(admitted.id)
+    return admitted
   }
 
   /**
@@ -326,6 +328,26 @@ export function createRolesService(options) {
     setMembership(roleId, 'out', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'removed' })
     await deactivate(roleId)
     return get(roleId)
+  }
+
+  /**
+   * Best-effort stable OS identity creation (B1). Missing computers plugin is
+   * normal: roles still work, identity is created when it becomes available.
+   *
+   * @param {string} roleId role id
+   * @returns {void}
+   */
+  function ensureIdentityFor(roleId) {
+    const identity = ctx.get('agentSoftwareIdentity')
+    if (identity === undefined || typeof identity.ensure !== 'function') return
+    try {
+      const result = identity.ensure(roleId)
+      if (result?.ok !== true && result?.code !== 'E_NOT_ADMITTED') {
+        logger.warn?.(`[agent-software-roles] 角色 ${roleId} 身份创建失败：${result?.error ?? 'unknown'}`)
+      }
+    } catch (error) {
+      logger.warn?.(`[agent-software-roles] 角色 ${roleId} 身份创建异常：${messageOf(error)}`, error)
+    }
   }
 
   /**
@@ -1030,6 +1052,7 @@ export function createRolesService(options) {
       patchProfile(roleId, { hiringSessionId: parentId, ...(resolvedModel === undefined ? {} : { model: { provider: resolvedModel.provider, model: resolvedModel.model } }) })
       patchState(roleId, { sessionId, state: 'idle' })
       sessionToRole.set(sessionId, roleId)
+      ensureIdentityFor(roleId)
       const current = get(roleId)
       if (current !== undefined) refreshRestriction(current)
       logger.info?.(`[agent-software-roles] 已招聘 ${roleId}（${name}），会话 ${sessionId}`)
