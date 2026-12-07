@@ -396,18 +396,27 @@ export function createMcpManager(options = {}) {
           error: 'mcpManager 服务不可用（未安装或未启用）',
         }
       }
+      let wrapped
       if (entry.transport === 'stdio') {
-        const started = startStdio(roleId, server, entry, options.hostEnv ?? process.env)
-        if (started.ok !== true) {
-          refused.push({ server, code: started.code, error: started.error })
-          continue
+        // B3: when the role has a computer, hand the host-spawned command a
+        // docker/podman/lxc exec prefix so the MCP server runs inside it.
+        const computerManager = ctx?.get?.('computerManager')
+        if (typeof computerManager?.wrapCommand === 'function') {
+          try { wrapped = computerManager.wrapCommand(roleId, entry.argv) } catch { wrapped = undefined }
+        }
+        if (wrapped === undefined) {
+          const started = startStdio(roleId, server, entry, options.hostEnv ?? process.env)
+          if (started.ok !== true) {
+            refused.push({ server, code: started.code, error: started.error })
+            continue
+          }
         }
       }
       try {
         const dispose = manager.register(server, entry.transport === 'stdio'
           // `command`/`args` are separate fields: the manager never sees a
           // command line, so it cannot be tempted to shell it out.
-          ? { transport: 'stdio', command: entry.argv[0], args: entry.argv.slice(1), env: {}, cwd: entry.cwd }
+          ? { transport: 'stdio', command: wrapped?.command ?? entry.argv[0], args: wrapped?.args ?? entry.argv.slice(1), env: {}, cwd: wrapped === undefined ? entry.cwd : undefined }
           : { transport: 'streamable-http', url: entry.url })
         registrations.set(server, typeof dispose === 'function' ? dispose : () => {})
         attached.push(server)

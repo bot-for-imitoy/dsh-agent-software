@@ -79,6 +79,7 @@ function normalizeBackend(spec) {
     ...(typeof spec.logs === 'function' ? { logs: spec.logs } : {}),
     copyIn: typeof spec.copyIn === 'function' ? spec.copyIn : unsupported('copyIn'),
     copyOut: typeof spec.copyOut === 'function' ? spec.copyOut : unsupported('copyOut'),
+    ...(typeof spec.wrapCommand === 'function' ? { wrapCommand: spec.wrapCommand } : {}),
   }
 }
 
@@ -539,6 +540,33 @@ export function createComputerManager(options) {
         ...(picked.fallback ? { fallback: true, warning: picked.warning } : {}),
         ...(unsandboxed ? { unsandboxed: true } : {}),
       }
+    },
+
+    /**
+     * Prefix one host-spawned argv so it executes inside the role's computer.
+     *
+     * This is the B3 enabler: an MCP manager that spawns a command on the Host
+     * can be handed `docker exec -i … <server>` / `lxc exec … <server>` and the
+     * server runs inside the container while stdio still flows over the Host
+     * process. Returns undefined when no backend/instance supports it.
+     *
+     * @param {string} roleId role id
+     * @param {string[]} argv command and args
+     * @returns {{ command: string, args: string[] } | undefined} wrapped argv
+     */
+    wrapCommand(roleId, argv) {
+      const id = requireRoleId(roleId)
+      requireAdmitted(id)
+      const store = storeOrThrow()
+      const instance = readInstances(store)[id]
+      if (instance === undefined) return undefined
+      const backend = registry.get(instance.backend)
+      if (backend === undefined || typeof backend.wrapCommand !== 'function') return undefined
+      const ctx = { roleId: id, dir: store.path('roles', id, 'computer'), store }
+      const wrapped = backend.wrapCommand(ctx, Array.isArray(argv) ? argv.map(String) : [])
+      if (wrapped === null || wrapped === undefined) return undefined
+      if (typeof wrapped.command !== 'string' || !Array.isArray(wrapped.args)) return undefined
+      return { command: wrapped.command, args: wrapped.args.map(String) }
     },
 
     /**

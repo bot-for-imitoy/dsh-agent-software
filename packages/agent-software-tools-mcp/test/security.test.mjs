@@ -361,3 +361,34 @@ describe('config validation fails closed', () => {
     assert.equal(roleAllowed(settings, ''), false)
   })
 })
+
+
+describe('B3 in-container stdio prefix', () => {
+  it('registers the wrapped container command and does not spawn a host child', () => {
+    const seen = []
+    const { manager, mcpManager, calls } = harness({
+      config: configWith(),
+      services: {
+        computerManager: {
+          wrapCommand(roleId, argv) {
+            seen.push({ roleId, argv })
+            return { command: 'docker', args: ['exec', '-i', 'agentsoftware-role-a', ...argv] }
+          },
+        },
+      },
+    })
+    manager.attach('role-a', ['github'])
+    assert.deepEqual(seen[0].argv, ['node', 'github-server.js'])
+    const entry = mcpManager.registrations.get('github')
+    assert.equal(entry.command, 'docker')
+    assert.deepEqual(entry.args, ['exec', '-i', 'agentsoftware-role-a', 'node', 'github-server.js'])
+    assert.equal(calls.length, 0, 'host spawn must be skipped when wrapCommand succeeded')
+  })
+
+  it('falls back to host spawn when no computer is available', () => {
+    const { manager, mcpManager, calls } = harness({ config: configWith() })
+    manager.attach('role-a', ['github'])
+    assert.equal(calls.length, 1)
+    assert.equal(mcpManager.registrations.get('github').command, 'node')
+  })
+})
