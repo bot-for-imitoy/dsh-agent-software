@@ -153,6 +153,9 @@ export function createClientInitiation(options) {
     const store = storeOf()
     if (store === undefined) return fail('E_NO_STORE', 'agentSoftwareStore 不可用')
     const current = readLock(store)
+    if (typeof input?.roleId === 'string' && input.roleId !== '' && current.roleId !== input.roleId) {
+      return { ok: true, previous: current, skipped: true }
+    }
     const now = new Date().toISOString()
     writeLock(store, { active: false, roleId: null, threadId: null, mode: null, startedAt: null, atVirtual: null, closedAt: now })
     appendAudit(store, { at: now, action: 'client_end', roleId: current.roleId, reason: String(input?.reason ?? 'client') })
@@ -195,6 +198,17 @@ export function createClientInitiation(options) {
     return { ok: true, live: true, record, roleId, roleName: String(role?.name ?? roleId), at: record.at, atVirtual: record.atVirtual, session: { delivered: true }, email: { sent: false, code: 'E_LIVE' } }
   }
 
+  /**
+   * End the live talk only if it belongs to this role (admission-out hook).
+   *
+   * @param {string} roleId role id
+   * @param {string} reason reason
+   * @returns {object} result
+   */
+  function endFor(roleId, reason = 'membership-out') {
+    return endChat({ roleId, reason })
+  }
+
   /** Lock/state payload for the customer page. */
   function state() {
     const store = storeOf()
@@ -202,5 +216,9 @@ export function createClientInitiation(options) {
     return { ok: true, lock, targets: targets() }
   }
 
-  return { targets, sendToRole, endChat, state, isLiveFor, replyLive }
+  try {
+    const clock = ctx.get('companyClock')
+    if (clock && typeof clock.on === 'function') clock.on('shift-end', () => endChat({ reason: 'shift-end' }))
+  } catch {}
+  return { targets, sendToRole, endChat, endFor, state, isLiveFor, replyLive }
 }

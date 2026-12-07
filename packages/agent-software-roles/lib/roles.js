@@ -328,6 +328,7 @@ export function createRolesService(options) {
     const role = get(roleId)
     if (role === undefined) throw new AgentSoftwareError('E_ROLE_NOT_FOUND', `没有角色 ${JSON.stringify(roleId)}。`)
     setMembership(roleId, 'out', { by: meta.by ?? 'HR', via: 'tool', reason: meta.reason ?? 'removed' })
+    try { ctx.get('agentSoftwareClientInbox')?.endFor?.(roleId, 'membership-out') } catch {}
     cancelScheduledFor(roleId, 'membership-out')
     await deactivate(roleId)
     return get(roleId)
