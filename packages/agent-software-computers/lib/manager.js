@@ -831,7 +831,9 @@ export function createComputerManager(options) {
           live: await liveStateOf(backend, ctx, backendId),
         }
       }))
-      return { ok: true, ...base, instances }
+      let identities = []
+      try { identities = getIdentity?.()?.list?.() ?? [] } catch { identities = [] }
+      return { ok: true, ...base, identities, instances }
     },
   }
 

@@ -116,6 +116,9 @@ export function apply(ctx, config) {
   if (ctx.get('agentSoftwareIdentity') === undefined) {
     try {
       ctx.provide('agentSoftwareIdentity', identity)
+      ctx.inject?.(['agentSoftwareRoles'], () => {
+        try { identity.reconcile() } catch (error) { log('warn', '身份 reconcile 失败（不影响启动）', error) }
+      })
     } catch (error) {
       log('warn', '注册 agentSoftwareIdentity 失败（不影响电脑后端）', error)
     }

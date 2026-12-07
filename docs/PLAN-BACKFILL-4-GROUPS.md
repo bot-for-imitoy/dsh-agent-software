@@ -542,8 +542,8 @@ A1 service ──► A2 panel ──► A3 tests
 
 ### 尚未完成（需要下一轮）
 
-- **B3 in-container MCP**：未实现。现有 `tools-mcp` 是 Host 端 stdio 客户端；要真正在容器/VM 内部运行 MCP server，需要给 `computerManager` 增加长期 stdio/exec 通道（不是一次 `exec` 能完成）。按计划不能假装实现；保留管理员 allowlist，不恢复角色自助扩边界。
-- **B4 migration/panel**：未做。包括旧 identity/drive/computer 记录 reconcile、QEMU/LXC capability 展示、面板 identity/drive 展示、完整迁移文档。
+- **B3 in-container MCP**：已完成基础通道。`computerManager.wrapCommand()` 给 Host 端 `mcpManager` 一个 Docker/Podman/LXD exec 前缀，allowlisted MCP server 实际在角色电脑内运行，stdio 仍由 Host 进程持有；QEMU/classic LXC 保持 unsupported。真实 MCP server 的端到端（真实容器内）仍需一次集成验证。
+- **B4 migration/panel**：部分完成。identity 服务已在 `agentSoftwareRoles` 可用时 reconcile，`manager.panel()` 带 identities；D 的 note 按钮、C 的 scheduled 面板视图、旧 identity/drive 记录迁移、QEMU/classic LXC capability 展示仍待面板轮。
 - **D 面板按钮**：工具已可用，NotesBrowser 的 edit/delete 按钮仍在面板轮。
 - **C 面板 scheduled 视图**：工具/服务已可用，角色详情和 taskview 的 scheduled 展示仍待面板轮。
 - **A 的 feature flag**：当前行为直接启用（老板已批准）；未加配置开关。readiness hook 字段已留（`ready:true`），员工模式未接。
