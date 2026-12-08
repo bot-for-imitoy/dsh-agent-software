@@ -1,0 +1,177 @@
+# RAW interface extraction from code (generated 2026-12-08, evidence for architecture diagram)
+
+## agent-software-app
+provides : agentSoftwareApp
+injects  : -
+tools    : -
+ctx.get  : agentSoftwarePanel, tools
+datafile : package.json
+events   : -
+
+## agent-software-clock
+provides : companyClock
+injects  : agentSoftwareStore
+tools    : -
+ctx.get  : agentSoftwarePanel, agentSoftwareStore
+datafile : clock.json, events/${record.date}.jsonl, package.json
+events   : day-advance, day-change, hour, shift-end, shift-start, timer
+
+## agent-software-computer-docker
+provides : -
+injects  : computerManager
+tools    : -
+ctx.get  : computerManager
+datafile : docker.json, package.json
+events   : close, data, error
+
+## agent-software-computer-lxc
+provides : -
+injects  : computerManager
+tools    : -
+ctx.get  : computerManager
+datafile : lxc.json, package.json, state.json
+events   : close, data, error
+
+## agent-software-computer-podman
+provides : -
+injects  : computerManager
+tools    : -
+ctx.get  : computerManager
+datafile : package.json, podman.json
+events   : close, data, error
+
+## agent-software-computer-qemu
+provides : -
+injects  : computerManager
+tools    : -
+ctx.get  : computerManager
+datafile : package.json, qemu.json, state.json
+events   : close, data, error
+
+## agent-software-computers
+provides : agentSoftwareIdentity, computerManager
+injects  : -
+tools    : -
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore
+datafile : company-identity.json, computers.json, identity-log.jsonl, package.json
+events   : close, data, error
+
+## agent-software-core
+provides : agentSoftwareStore
+injects  : -
+tools    : -
+ctx.get  : agentSoftwarePanel, companyClock
+datafile : clock.json, company.json, data/TEMPLATES.md, journals/${current.date}/${roleId}.md, journals/${date}/${roleId}.md, package.json
+events   : -
+
+## agent-software-panel
+provides : -
+injects  : -
+tools    : -
+ctx.get  : agentSoftwareClient, agentSoftwareClientInbox, agentSoftwareNote, agentSoftwareRoles, agentSoftwareStore, agentSoftwareTodo, companyClock, computerManager, configEditor, settings
+datafile : agent-software-config-${stamp}.json, client/inbox.jsonl, client/replies.jsonl, clock.json, company.json, groups.json, locale/en.json, locale/zh-CN.json, package.json, panel/audit.jsonl, roles/${roleId}/inbox.jsonl, roles/${roleId}/wakes.jsonl
+events   : -
+
+## agent-software-roles
+provides : agentSoftwareRoles
+injects  : agentSoftwareStore
+tools    : -
+ctx.get  : agentDefaultModel, agentSoftwareClient, agentSoftwareClientInbox, agentSoftwareHr, agentSoftwareIdentity, agentSoftwareMcp, agentSoftwarePanel, agentSoftwareStore, agents, companyClock, computerManager, subagents, tools
+datafile : ${base}/inbox.jsonl, ${base}/profile.json, ${base}/state.json, ${base}/tasks.json, ${base}/wakes.jsonl, ${target}/failure.json, client/replies.jsonl, clock.json, company-root.json, episode.json, hr/staffing-log.jsonl, membership/log.jsonl, package.json, profile.json
+events   : shift-end, shift-start
+
+## agent-software-tools-client
+provides : -
+injects  : tools
+tools    : talk_to_client
+ctx.get  : agentSoftwareClientInbox, agentSoftwareEmail, agentSoftwareMail, agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, agents, companyClock, sessions
+datafile : client/audit.jsonl, client/inbox.jsonl, client/lock.json, client/replies.jsonl, client/state.json, client/state.migrated.json, package.json
+events   : shift-end
+
+## agent-software-tools-email
+provides : agentSoftwareEmail
+injects  : tools
+tools    : fetch_email, list_email, read_email, send_email
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : mail/inbound.jsonl, mail/outbox.jsonl, mail/read.json, package.json, roles/${roleId}/inbox.jsonl
+events   : close, data, error
+
+## agent-software-tools-hr
+provides : agentSoftwareHr
+injects  : tools
+tools    : fire_role, hire_role, list_job_templates, list_roster
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : hr/retired/${roleId}-${epochMs}.json, hr/roster.jsonl, membership/log.jsonl, package.json, roles/${roleId}/profile.json, roles/${roleId}/state.json, roles/${roleId}/tasks.json
+events   : -
+
+## agent-software-tools-mcp
+provides : agentSoftwareMcp
+injects  : tools
+tools    : mcp_attach, mcp_call, mcp_list
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, computerManager, mcpManager
+datafile : docs/P3-NOTES.md, mcp_group_rules.json, package.json, roles/${roleId}/mcp-audit.jsonl, roles/${roleId}/mcp.json
+events   : -
+
+## agent-software-tools-memory
+provides : agentSoftwareMemory
+injects  : tools
+tools    : forget, memory_export, memory_list, recall, remember
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : company.json, exports/custom/ada.jsonl, package.json, roles/${roleId}/memory.jsonl, roles/ada/memory.jsonl
+events   : -
+
+## agent-software-tools-note
+provides : agentSoftwareNote
+injects  : tools
+tools    : note_delete, note_edit, note_list, note_read, note_search, note_write
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore
+datafile : ${candidate}.md, ${raw}.md, ${slug}.md, .audit.jsonl, package.json
+events   : -
+
+## agent-software-tools-pc
+provides : agentSoftwarePc
+injects  : tools
+tools    : -
+ctx.get  : agentSoftwareRoles, agentSoftwareStore, computerManager, tools
+datafile : package.json, roles/${roleId}/pc-audit.jsonl
+events   : -
+
+## agent-software-tools-skill
+provides : agentSoftwareSkill
+injects  : tools
+tools    : skill_attach, skill_detach, skill_list, skill_read, skill_search, skill_write
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore
+datafile : SKILL.md, package.json, profile.json, roles/${roleId}/profile.json, skills/${id}/SKILL.md, skills/${result.id}/SKILL.md
+events   : -
+
+## agent-software-tools-talk
+provides : agentSoftwareTalk
+injects  : tools
+tools    : list_roles, talk, talk_group
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : groups.json, package.json, roles/${delivery.to}/inbox.jsonl, roles/${memberId}/inbox.jsonl, roles/${toId}/inbox.jsonl
+events   : -
+
+## agent-software-tools-taskview
+provides : agentSoftwareTaskview
+injects  : tools
+tools    : company_overview, company_roster, company_tasks, company_todos
+ctx.get  : agentSoftwareClient, agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : episode.json, package.json, roles/${id}/profile.json, roles/${id}/state.json, roles/${roleId}/tasks.json, roles/${roleId}/todos.json, state.json, tasks.json
+events   : -
+
+## agent-software-tools-time
+provides : agentSoftwareTime
+injects  : tools
+tools    : get_time, set_reminder, take_rest
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : package.json, reminders.json, roles/${roleId}/inbox.jsonl, roles/${roleId}/reminders.json, roles/${roleId}/rest.json
+events   : -
+
+## agent-software-tools-todo
+provides : agentSoftwareTodo
+injects  : tools
+tools    : todo_add, todo_delete, todo_list, todo_update
+ctx.get  : agentSoftwarePanel, agentSoftwareRoles, agentSoftwareStore, companyClock
+datafile : package.json, roles/${roleId}/inbox.jsonl, roles/${roleId}/todos.json, todos.json
+events   : -
