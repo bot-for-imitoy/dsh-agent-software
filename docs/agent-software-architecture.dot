@@ -1,17 +1,17 @@
-// agent-software 插件架构总览（可再生源码）
+// agent-software 插件架构总览（可再生源码）——修订版：每盒功能详述 + 压低连线交叉
 // 生成 SVG： dot -Tsvg agent-software-architecture.dot -o agent-software-architecture.svg
 // 依据： architecture-interfaces.md（每个盒子/连线都对应其中一条记录）
 digraph agentSoftwareArchitecture {
   rankdir=TB;
   compound=true;
   splines=spline;
-  nodesep=0.42;
-  ranksep=0.72;
+  nodesep=0.55;
+  ranksep=0.85;
   bgcolor="white";
   fontname="sans-serif";
   labelloc="t";
   label=<<B>AgentSoftware 虚拟公司插件架构总览（22 个插件）</B><BR/><FONT POINT-SIZE="13">中文职责为主 · 英文插件名为对照 · 连线只标主要流向（依据 docs/architecture-interfaces.md）</FONT>>;
-  node [shape=box, style="rounded,filled", fontname="sans-serif", fontsize=13, margin="0.24,0.13"];
+  node [shape=box, style="rounded,filled", fontname="sans-serif", fontsize=12, margin="0.28,0.16"];
   edge [fontname="sans-serif", fontsize=11, color="#5b6b7c", penwidth=1.5, arrowsize=0.85];
 
   // ================= 一、核心运转 =================
@@ -19,10 +19,11 @@ digraph agentSoftwareArchitecture {
     label="一、核心运转（公司底座）";
     fontsize=16; style="rounded,filled"; fillcolor="#f4f8fc"; color="#8fb3d9"; penwidth=1.6;
 
-    app [fillcolor="#dce9f7", label=<<B>公司总装</B>：声明部件组合，启动自检缺什么能力<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-app</FONT>>];
-    core [fillcolor="#dce9f7", label=<<B>公司档案库</B>：全家桶唯一数据入口（原子读写/日志/55 岗位模板）<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-core</FONT>>];
-    clock [fillcolor="#dce9f7", label=<<B>公司时钟</B>：管上班/下班/整点/换日/跳日/定时器<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-clock</FONT><BR/><FONT POINT-SIZE="10" COLOR="#b03030">※ 预览配置：时钟不自启</FONT>>];
-    roles [fillcolor="#dce9f7", label=<<B>人事与员工生命周期</B>：招聘/辞退/唤醒，会话↔员工身份<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-roles</FONT><BR/><FONT POINT-SIZE="10" COLOR="#b03030">※ 预览配置：不自动播种员工</FONT>>];
+    clock [fillcolor="#dce9f7", label=<<B>公司时钟</B><BR ALIGN="LEFT"/>管虚拟公司时间：默认与真实时间 1:1，可配置上下班时段，<BR ALIGN="LEFT"/>到点触发上班/下班/整点/换日等事件；支持手动跳班、定时提醒、<BR ALIGN="LEFT"/>没任务自动快进空转日。时钟状态与事件时间线都存档。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-clock</FONT> <FONT POINT-SIZE="9" COLOR="#b03030">※ 预览配置：时钟不自启</FONT>>];
+    app [fillcolor="#dce9f7", label=<<B>公司总装</B><BR ALIGN="LEFT"/>把整个虚拟公司拼起来跑的总入口。声明核心部件组合<BR ALIGN="LEFT"/>（存储/时钟/角色/通讯/任务/笔记/时间/电脑），<BR ALIGN="LEFT"/>启动自检缺什么部件、缺了会失去什么能力。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-app</FONT>>];
+    roles [fillcolor="#dce9f7", label=<<B>人事与员工生命周期</B><BR ALIGN="LEFT"/>管“员工”人设：招聘＝创建角色并配一个常驻 AI 会话，按任务摘要<BR ALIGN="LEFT"/>唤醒干活，辞退归档。负责会话↔员工身份对应、工具注册下发、<BR ALIGN="LEFT"/>每日日志与上下文压缩。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-roles</FONT> <FONT POINT-SIZE="9" COLOR="#b03030">※ 预览配置：不自动播种员工</FONT>>];
+    core [fillcolor="#dce9f7", label=<<B>公司档案库</B><BR ALIGN="LEFT"/>管公司全部数据：公司档案、员工档案、日志、事件，全以文件落盘、<BR ALIGN="LEFT"/>原子写入不怕写坏。内置 55 个岗位模板（CEO/CFO/HR/开发/测试…），<BR ALIGN="LEFT"/>招聘直接套用。所有插件读写数据都经过它。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-core</FONT>>];
+    { rank=same; app; roles; }
   }
 
   // ================= 二、员工工具 =================
@@ -30,28 +31,28 @@ digraph agentSoftwareArchitecture {
     label="二、员工工具（员工唤醒后可调用的工具箱；均经 agentSoftwareRoles 注册下发）";
     fontsize=16; style="rounded,filled"; fillcolor="#f5faf2"; color="#93c47d"; penwidth=1.6;
 
-    t_hr    [fillcolor="#e2f0d9", label=<<B>HR 招聘</B>：招聘/辞退/花名册/岗位模板<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-hr</FONT>>];
-    t_talk  [fillcolor="#e2f0d9", label=<<B>员工间对话</B>：私聊/群聊/查同事<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-talk</FONT>>];
-    t_todo  [fillcolor="#e2f0d9", label=<<B>待办清单</B>：增查改删 + 到点提醒<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-todo</FONT>>];
-    t_time  [fillcolor="#e2f0d9", label=<<B>时间与作息</B>：查公司时间/休息/设提醒<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-time</FONT>>];
-    t_note  [fillcolor="#e2f0d9", label=<<B>笔记本</B>：Markdown 笔记写读列搜<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-note</FONT>>];
-    t_mem   [fillcolor="#e2f0d9", label=<<B>长期记忆</B>：记/忆/看/删 + 关键词检索<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-memory</FONT>>];
-    t_skill [fillcolor="#e2f0d9", label=<<B>技能库</B>：公司共享 SKILL.md 手册<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-skill</FONT>>];
-    t_email [fillcolor="#e2f0d9", label=<<B>公司邮箱</B>：员工收发件箱（默认本地存档）<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-email</FONT>>];
-    t_client [fillcolor="#e2f0d9", label=<<B>客户窗口</B>：给人类客户留言/等回复<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-client</FONT>>];
-    t_view  [fillcolor="#e2f0d9", label=<<B>全局视图（只读）</B>：总览/花名册/任务板/待办汇总<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-taskview</FONT>>];
-    t_mcp   [fillcolor="#e2f0d9", label=<<B>外部工具接入</B>：管理员预批准的 MCP 服务器<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-mcp</FONT>>];
-    t_pc    [fillcolor="#e2f0d9", label=<<B>员工电脑命令</B>：执行/状态/开关机/日志<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-tools-pc</FONT>>];
+    t_hr [fillcolor="#e2f0d9", label=<<B>HR 招聘</B><BR ALIGN="LEFT"/>HR 的人事工具：hire_role 招人、fire_role 辞退、<BR ALIGN="LEFT"/>list_roster 看花名册、list_job_templates 看岗位模板。<BR ALIGN="LEFT"/>每次操作留审计，辞退员工的档案归档留存。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-hr</FONT>>];
+    t_talk [fillcolor="#e2f0d9", label=<<B>员工间对话</B><BR ALIGN="LEFT"/>员工互相说话：talk 私聊、talk_group 群聊、list_roles 查同事。<BR ALIGN="LEFT"/>消息投递对方收件箱并能唤醒对方；群组关系存档，<BR ALIGN="LEFT"/>短时间重复消息自动去重。跨部门协作全靠它。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-talk</FONT>>];
+    t_todo [fillcolor="#e2f0d9", label=<<B>待办清单</B><BR ALIGN="LEFT"/>每个员工自己的待办事项：todo_add / todo_list /<BR ALIGN="LEFT"/>todo_update / todo_delete 四件套。可设提醒，到点由<BR ALIGN="LEFT"/>时钟触发、投递收件箱并唤醒员工。员工靠它安排自己的活。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-todo</FONT>>];
+    t_time [fillcolor="#e2f0d9", label=<<B>时间与作息</B><BR ALIGN="LEFT"/>让员工感知和安排时间：get_time 查公司时间、take_rest 休息、<BR ALIGN="LEFT"/>set_reminder 设提醒。提醒落盘存档、到点进收件箱、可唤醒员工，<BR ALIGN="LEFT"/>还能配合时钟跳班。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-time</FONT>>];
+    t_note [fillcolor="#e2f0d9", label=<<B>笔记本</B><BR ALIGN="LEFT"/>员工的 Markdown 笔记本：note_write/read/list/search/edit/delete<BR ALIGN="LEFT"/>六件套，按员工分目录存放，带标题文件名和全文搜索，容量有限制。<BR ALIGN="LEFT"/>方案、报告、台账等文档产出都放这里。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-note</FONT>>];
+    t_mem [fillcolor="#e2f0d9", label=<<B>长期记忆</B><BR ALIGN="LEFT"/>员工的长期记忆库：remember 记、recall 忆、memory_list 看、<BR ALIGN="LEFT"/>forget 删、memory_export 导出，按关键词索引快速检索。<BR ALIGN="LEFT"/>记忆落盘持久。员工跨天干活靠它记住重要结论。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-memory</FONT>>];
+    t_skill [fillcolor="#e2f0d9", label=<<B>技能库</B><BR ALIGN="LEFT"/>公司共享技能库：技能写成 SKILL.md 存于数据根，员工可<BR ALIGN="LEFT"/>skill_write/read/list/search，还能 skill_attach 把技能挂到自己岗位上。<BR ALIGN="LEFT"/>相当于公司沉淀的操作手册，新员工直接用老员工的经验。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-skill</FONT>>];
+    t_email [fillcolor="#e2f0d9", label=<<B>公司邮箱</B><BR ALIGN="LEFT"/>每员工一个收发件箱：send_email 发信、list_email 列信、<BR ALIGN="LEFT"/>read_email 读信、fetch_email 取信。默认只存本地（持久保存）；<BR ALIGN="LEFT"/>管理员显式配置 SMTP/IMAP 后才连真实邮件，不会误发外网。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-email</FONT>>];
+    t_pc [fillcolor="#e2f0d9", label=<<B>员工电脑命令</B><BR ALIGN="LEFT"/>员工操作自己电脑的入口：pc_exec 执行、pc_status 状态、<BR ALIGN="LEFT"/>pc_start/pc_stop 开关机、pc_logs 日志、pc_destroy 销毁。<BR ALIGN="LEFT"/>身份按角色隔离，带超时/输出上限和允许/禁止/危险命令策略，留审计。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-pc</FONT>>];
+    t_view [fillcolor="#e2f0d9", label=<<B>全局视图（只读）</B><BR ALIGN="LEFT"/>只读的全公司视图：company_overview 总览、company_roster 花名册、<BR ALIGN="LEFT"/>company_tasks 任务板、company_todos 待办汇总。<BR ALIGN="LEFT"/>人类主会话和任何员工都能调用；只看不改，谁用都不会弄坏数据。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-taskview</FONT>>];
+    t_mcp [fillcolor="#e2f0d9", label=<<B>外部工具接入</B><BR ALIGN="LEFT"/>把外部 MCP 工具服务器受控接到员工身上：mcp_list 看已批准服务器、<BR ALIGN="LEFT"/>mcp_attach 接入、mcp_call 调用。管理员预批准清单＋环境变量白名单，<BR ALIGN="LEFT"/>次数/输出有上限，写操作要审批并留审计。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-mcp</FONT>>];
+    t_client [fillcolor="#e2f0d9", label=<<B>客户窗口</B><BR ALIGN="LEFT"/>员工与人类客户的沟通通道：talk_to_client 给客户留言（落盘存档），<BR ALIGN="LEFT"/>尽力投递进客户会话，可选发邮件，也可等客户回复。<BR ALIGN="LEFT"/>公司向你汇报走这条线。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-client</FONT>>];
 
-    // 3 行 × 4 列的网格排布（不可见脚手架，仅为布局）
+    // 3 行 × 4 列网格：列序按连线目标手工固定（左列靠核心/电脑，右列靠人类客户）
     { rank=same; t_hr; t_talk; t_todo; t_time; }
     { rank=same; t_note; t_mem; t_skill; t_email; }
-    { rank=same; t_client; t_view; t_mcp; t_pc; }
-    t_hr -> t_note [style=invis, weight=30];
-    t_note -> t_client [style=invis, weight=30];
-    t_talk -> t_mem [style=invis, weight=10];
-    t_todo -> t_skill [style=invis, weight=10];
-    t_time -> t_email [style=invis, weight=10];
+    { rank=same; t_pc; t_view; t_mcp; t_client; }
+    t_hr -> t_talk [style=invis, weight=20]; t_talk -> t_todo [style=invis, weight=20]; t_todo -> t_time [style=invis, weight=20];
+    t_note -> t_mem [style=invis, weight=20]; t_mem -> t_skill [style=invis, weight=20]; t_skill -> t_email [style=invis, weight=20];
+    t_pc -> t_view [style=invis, weight=20]; t_view -> t_mcp [style=invis, weight=20]; t_mcp -> t_client [style=invis, weight=20];
+    t_hr -> t_note [style=invis, weight=20]; t_note -> t_pc [style=invis, weight=20];
+    t_time -> t_email [style=invis, weight=20]; t_email -> t_client [style=invis, weight=20];
   }
 
   // ================= 三、电脑与容器 =================
@@ -59,22 +60,24 @@ digraph agentSoftwareArchitecture {
     label="三、电脑与容器（给每名员工一台隔离“电脑”）";
     fontsize=16; style="rounded,filled"; fillcolor="#fdf6f0"; color="#e0a878"; penwidth=1.6;
 
-    computers [fillcolor="#fce4d6", label=<<B>电脑管理器</B>：后端注册口 + 员工系统身份，内置本地后端<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-computers</FONT>>];
-    c_docker [fillcolor="#fce4d6", label=<<B>Docker 后端</B>：每员工一容器<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-computer-docker</FONT>>];
-    c_podman [fillcolor="#fce4d6", label=<<B>Podman 后端</B>：每员工一容器<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-computer-podman</FONT>>];
-    c_lxc [fillcolor="#fce4d6", label=<<B>LXC 后端</B>：每员工一容器<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-computer-lxc</FONT>>];
-    c_qemu [fillcolor="#f8d7ce", label=<<B>QEMU 后端</B>：每员工一台虚机<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-computer-qemu</FONT><BR/><FONT POINT-SIZE="10" COLOR="#b03030">※ 预览配置：已注册但关闭（enabled=false）</FONT>>];
+    c_docker [fillcolor="#fce4d6", label=<<B>Docker 后端</B><BR ALIGN="LEFT"/>用 Docker 容器给每名员工配一台“电脑”：每角色一容器，<BR ALIGN="LEFT"/>镜像/磁盘/内存/CPU 可配；启动、停止、执行命令、看日志、<BR ALIGN="LEFT"/>销毁和文件互相拷贝全套。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-docker</FONT>>];
+    c_podman [fillcolor="#fce4d6", label=<<B>Podman 后端</B><BR ALIGN="LEFT"/>与 Docker 后端同款的 Podman 版：每角色一容器，<BR ALIGN="LEFT"/>同样的资源配置和全套生命周期、文件互拷能力。<BR ALIGN="LEFT"/>适合偏好 Podman 的宿主机。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-podman</FONT>>];
+    c_lxc [fillcolor="#fce4d6", label=<<B>LXC 后端</B><BR ALIGN="LEFT"/>用 LXC/LXD 容器给员工配“电脑”：每角色一容器，支持经典 lxc-*<BR ALIGN="LEFT"/>或 LXD 命令行，本机或远程都行；资源可配、全套生命周期管理。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-lxc</FONT>>];
+    c_qemu [fillcolor="#f8d7ce", label=<<B>QEMU 后端</B><BR ALIGN="LEFT"/>用 QEMU/libvirt 虚拟机给员工配“电脑”：每角色一台虚机，<BR ALIGN="LEFT"/>支持本机/远程、客户机代理执行、控制台日志。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-qemu</FONT> <FONT POINT-SIZE="9" COLOR="#b03030">※ 预览配置：已注册但关闭（enabled=false）</FONT>>];
+    { rank=same; c_docker; c_podman; c_lxc; c_qemu; }
+    c_docker -> c_podman [style=invis, weight=20]; c_podman -> c_lxc [style=invis, weight=20]; c_lxc -> c_qemu [style=invis, weight=20];
+    computers [fillcolor="#fce4d6", label=<<B>电脑管理器</B><BR ALIGN="LEFT"/>“员工电脑”的总管：注册各家后端，统一管分配/开机/执行/状态/<BR ALIGN="LEFT"/>销毁/文件拷入拷出；内置本地后端（直接在员工目录下跑命令）。<BR ALIGN="LEFT"/>另发员工系统身份（账号/家目录）。台账存 computers.json。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computers</FONT>>];
   }
 
   // ================= 四、管理面板 =================
   subgraph cluster_panel {
     label="四、管理面板";
     fontsize=16; style="rounded,filled"; fillcolor="#f7f4fb"; color="#b39ddb"; penwidth=1.6;
-    panel [fillcolor="#e8e2f3", label=<<B>虚拟公司管理面板</B>：总览/时钟/角色/电脑/工具/设置/开发者七页<BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">agent-software-panel</FONT>>];
+    panel [fillcolor="#e8e2f3", label=<<B>虚拟公司管理面板</B><BR ALIGN="LEFT"/>管理员侧的一体化面板：总览/时钟/角色/电脑/工具/设置/开发者七页。<BR ALIGN="LEFT"/>读写全家桶各插件配置（含配置备份与审计），展示公司快照、<BR ALIGN="LEFT"/>员工动态与电脑状态。是你看公司运转的主窗口。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-panel</FONT>>];
   }
 
   // ================= 外部：人类客户 =================
-  human [shape=box, style="rounded,filled", fillcolor="#eeeeee", color="#777777", label=<<B>人类客户（你）</B><BR/><FONT POINT-SIZE="10" COLOR="#4a4a4a">DSH 会话 / 邮件</FONT>>];
+  human [shape=box, style="rounded,filled", fillcolor="#eeeeee", color="#777777", label=<<B>人类客户（你）</B><BR/><FONT POINT-SIZE="9" COLOR="#4a4a4a">DSH 会话 / 邮件</FONT>>];
 
   // ================= 插图：一个员工被唤醒干活（循环） =================
   subgraph cluster_loop {
@@ -90,37 +93,37 @@ digraph agentSoftwareArchitecture {
     loop1 -> loop2 -> loop3 -> loop4 -> loop5;
   }
 
-  computers -> loop1 [style=invis, weight=2];
   // ================= 图例 =================
   subgraph cluster_legend {
     label="图例（连线含义）"; fontsize=14; style="rounded,dashed"; color="#999999";
     lg1 [shape=plaintext, style="", label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="3"><TR><TD ALIGN="LEFT"><FONT COLOR="#1f6fb4">━━ 粗蓝：数据读写（落盘/读档）</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#c4661d">━━ 橙：触发/唤醒（控制流）</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#777777">╌╌ 灰虚线：注册/装配关系</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#6a3fb5">━━ 紫：面板读写</FONT></TD></TR></TABLE>>];
   }
 
+  // ================= 布局脚手架（不可见，仅定层） =================
   roles -> t_hr [style=invis, weight=40];
+  computers -> loop1 [style=invis, weight=2];
   lg1 -> loop1 [style=invis, weight=2];
-  // ================= 连线（全部对应 architecture-interfaces.md 的核对表） =================
-  // 员工工具 ↔ 核心
-  t_note -> core [constraint=false, ltail=cluster_tools, lhead=cluster_core, label="员工工具读写公司数据（agentSoftwareStore）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
-  t_hr -> roles  [constraint=false, ltail=cluster_tools, lhead=cluster_core, label="注册工具 · 查询员工身份", color="#777777", style=dashed, fontcolor="#555555"];
-  t_talk -> roles [constraint=false, label="投递收件箱 · 唤醒员工", color="#c4661d", fontcolor="#c4661d"];
+
+  // ================= 连线（全部对应 architecture-interfaces.md 核对表；端口指向目标方向） =================
+  // 员工工具 ↔ 核心（两条并行：数据读写 + 注册）
+  t_note -> core [ltail=cluster_tools, lhead=cluster_core, label="员工工具读写公司数据（agentSoftwareStore）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4", weight=5];
+  t_hr -> roles [ltail=cluster_tools, lhead=cluster_core, label="注册工具 · 查询员工身份", color="#777777", style=dashed, fontcolor="#555555", weight=5];
+  // 收件箱/唤醒（合并主流程：对话/待办提醒/邮件/客户回复都投递收件箱并唤醒）
+  t_talk -> roles [label="投递收件箱 · 唤醒员工（对话/提醒/邮件/客户回复）", color="#c4661d", fontcolor="#c4661d"];
   // 核心内部
   clock -> roles [weight=15, label="触发上班/下班/提醒（唤醒员工）", color="#c4661d", fontcolor="#c4661d"];
-  clock -> core  [label="落事件时间线（events/ · clock.json）", color="#1f6fb4", fontcolor="#1f6fb4"];
-  roles -> core  [label="员工档案读写 · 每日日志", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
-  app  -> core   [label="启动自检 · 装配全家桶", color="#777777", style=dashed, fontcolor="#555555"];
+  clock -> core [label="落事件时间线（events/ · clock.json）", color="#1f6fb4", fontcolor="#1f6fb4"];
+  roles -> core [label="员工档案读写 · 每日日志", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
+  app -> core [label="启动自检 · 装配全家桶", color="#777777", style=dashed, fontcolor="#555555"];
   // 电脑与容器
-  t_pc -> computers [label="执行命令 · 开关机（员工电脑）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
+  t_pc -> computers [weight=12, label="执行命令 · 开关机（员工电脑）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
   c_docker -> computers [label="注册电脑后端", color="#777777", style=dashed, fontcolor="#555555"];
   c_podman -> computers [color="#777777", style=dashed];
   c_lxc -> computers [color="#777777", style=dashed];
   c_qemu -> computers [label="注册（本配置已关闭）", color="#b03030", style=dashed, fontcolor="#b03030"];
-  // 面板
-  panel -> core      [weight=20, label="读写配置 · 看公司快照", color="#6a3fb5", penwidth=2, fontcolor="#6a3fb5"];
-  panel -> roles     [label="看花名册 · 员工动态", color="#6a3fb5", fontcolor="#6a3fb5"];
-  panel -> clock     [label="看时钟 · 手动跳班", color="#6a3fb5", fontcolor="#6a3fb5"];
-  panel -> computers [label="看员工电脑状态", color="#6a3fb5", fontcolor="#6a3fb5"];
-  // 客户窗口 ↔ 人类客户
-  t_client -> human [weight=8, label="talk_to_client 汇报/留言", color="#c4661d", fontcolor="#c4661d"];
-  human -> t_client [constraint=false, label="客户回复 → 收件箱", color="#1f6fb4", fontcolor="#1f6fb4"];
+  // 面板（合并为两条：配置读写 + 电脑页）
+  panel -> core [lhead=cluster_core, weight=20, label="读写各插件配置（含备份/审计）· 看公司快照（七页）", color="#6a3fb5", penwidth=2, fontcolor="#6a3fb5"];
+  panel -> computers [lhead=cluster_computers, label="看员工电脑状态与配置", color="#6a3fb5", fontcolor="#6a3fb5"];
+  // 客户窗口 ↔ 人类客户（并行双通道）
+  t_client -> human [dir=both, penwidth=1.8, label="talk_to_client 汇报/留言 ↺ 客户回复（进收件箱）", color="#c4661d", fontcolor="#c4661d"];
 }

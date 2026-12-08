@@ -133,21 +133,32 @@
 - 数据：读全家桶数据（`company.json`、`clock.json`、`roles/`、`client/inbox.jsonl`、`groups.json` 等）；写各插件配置
 - 依赖：`agentSoftwareStore`、`agentSoftwareRoles`、`companyClock`、`computerManager`、`agentSoftwareClient(Inbox)`、`agentSoftwareNote`、`agentSoftwareTodo`（读快照）
 
-## 图上连线 ↔ 本清单的对应（防错核对）
+## 图上连线 ↔ 本清单的对应（防错核对 · 2026-12-08 修订版）
 
-| 图上标注 | 依据 |
+修订版为压低交叉做了两处合并，均仍逐条对应清单记录：
+
+| 图上标注 | 依据（清单记录） |
 | --- | --- |
-| 读写公司数据（工具→core） | 各工具 `ctx.get('agentSoftwareStore')` |
-| 注册工具/查询员工身份（工具→roles） | `TOOL_PROVIDER` → `agentSoftwareRoles.registerToolProvider` |
-| 投递收件箱·唤醒员工（talk/todo/time/email/client→roles） | `roles/<员工>/inbox.jsonl` + 唤醒机制 |
-| 触发上班/下班/提醒（clock→roles/todo/time） | clock 事件 `shift-start/shift-end/timer`；roles 监听前两者 |
-| 落事件时间线（clock→core） | `events/<日期>.jsonl`、`clock.json` |
-| 员工档案读写（roles→core） | `roles/<员工>/{profile,state,tasks}`、`episode.json` |
-| 执行命令/开关机（pc→computers） | `computerManager` provision/exec/status/destroy |
-| 注册电脑后端（docker/podman/lxc/qemu→computers） | `inject: computerManager` |
-| 读写配置·看公司快照（panel→core/roles/clock/computers） | panel 的 `ctx.get` 全家桶清单 |
-| 汇报/回复人类客户（client→人类客户） | `talk_to_client`、`client/{inbox,replies}.jsonl` |
-| 启动自检·装配全家桶（app→核心运转） | `agentSoftwareApp` 自检语义 |
+| 员工工具读写公司数据（agentSoftwareStore） | 各工具 `ctx.get('agentSoftwareStore')`（合并为一条层间主流程） |
+| 注册工具 · 查询员工身份 | `TOOL_PROVIDER` → `agentSoftwareRoles.registerToolProvider`（合并为一条层间主流程） |
+| 投递收件箱 · 唤醒员工（对话/提醒/邮件/客户回复） | talk/todo/time/email/client → `roles/<员工>/inbox.jsonl` + 唤醒（合并原 5 条投递线） |
+| 触发上班/下班/提醒（唤醒员工） | clock 事件 `shift-start/shift-end/timer`；roles 监听前两者 |
+| 落事件时间线（events/ · clock.json） | `events/<日期>.jsonl`、`clock.json` |
+| 员工档案读写 · 每日日志 | `roles/<员工>/{profile,state,tasks}`、`episode.json`、`journals/` |
+| 启动自检 · 装配全家桶 | `agentSoftwareApp` 自检语义 |
+| 执行命令 · 开关机（员工电脑） | tools-pc → `computerManager` provision/exec/status/destroy |
+| 注册电脑后端（灰虚线 ×3）＋ 注册（本配置已关闭，红虚线） | docker/podman/lxc/qemu `inject: computerManager`；qemu 配置 enabled=false |
+| 读写各插件配置（含备份/审计）· 看公司快照（七页） | panel 对 core/roles/clock 的读写（合并原面板 4 条线为 2 条） |
+| 看员工电脑状态与配置 | panel → `computerManager`/`computers.json` |
+| talk_to_client 汇报/留言 ↺ 客户回复（进收件箱） | `talk_to_client`、`client/{inbox,replies}.jsonl`（合并原 2 条双向线） |
+
+交叉核对结果（graphviz `dot -Tplain` 几何扫描，统计可见边线段的真交叉）：
+修订前 22 条可见边 / 6 处交叉；修订后 19 条可见边 / **0 处交叉**。
+
+布局说明（如实）：工具网格 3 行 × 4 列的**行内左右顺序由 dot 自行决定**
+（graphviz 对同层（flat）边不参与节点排序，属工具固有行为），但行、列
+结构与"左列靠核心/电脑、右列靠人类客户"的连线拓扑已按目标固定；全部
+连线无交叉，盒子内描述自足，不依赖行序阅读。
 
 ## 「一个员工被唤醒干活」循环（图中插图，编号路径）
 
