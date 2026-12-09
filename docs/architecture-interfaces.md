@@ -133,32 +133,42 @@
 - 数据：读全家桶数据（`company.json`、`clock.json`、`roles/`、`client/inbox.jsonl`、`groups.json` 等）；写各插件配置
 - 依赖：`agentSoftwareStore`、`agentSoftwareRoles`、`companyClock`、`computerManager`、`agentSoftwareClient(Inbox)`、`agentSoftwareNote`、`agentSoftwareTodo`（读快照）
 
-## 图上连线 ↔ 本清单的对应（防错核对 · 2026-12-08 修订版）
+## 图上连线 ↔ 本清单的对应（防错核对 · 2026-12-09 完整关系版）
 
-修订版为压低交叉做了两处合并，均仍逐条对应清单记录：
+本版按老板要求改为**完整关系集**：每对有关系的插件都有线，一个关系类型一条
+线；无关系的对不画线。全部 87 条主线逐条列明（另有循环插图内部 4 条）：
 
-| 图上标注 | 依据（清单记录） |
-| --- | --- |
-| 员工工具读写公司数据（agentSoftwareStore） | 各工具 `ctx.get('agentSoftwareStore')`（合并为一条层间主流程） |
-| 注册工具 · 查询员工身份 | `TOOL_PROVIDER` → `agentSoftwareRoles.registerToolProvider`（合并为一条层间主流程） |
-| 投递收件箱 · 唤醒员工（对话/提醒/邮件/客户回复） | talk/todo/time/email/client → `roles/<员工>/inbox.jsonl` + 唤醒（合并原 5 条投递线） |
-| 触发上班/下班/提醒（唤醒员工） | clock 事件 `shift-start/shift-end/timer`；roles 监听前两者 |
-| 落事件时间线（events/ · clock.json） | `events/<日期>.jsonl`、`clock.json` |
-| 员工档案读写 · 每日日志 | `roles/<员工>/{profile,state,tasks}`、`episode.json`、`journals/` |
-| 启动自检 · 装配全家桶 | `agentSoftwareApp` 自检语义 |
-| 执行命令 · 开关机（员工电脑） | tools-pc → `computerManager` provision/exec/status/destroy |
-| 注册电脑后端（灰虚线 ×3）＋ 注册（本配置已关闭，红虚线） | docker/podman/lxc/qemu `inject: computerManager`；qemu 配置 enabled=false |
-| 读写各插件配置（含备份/审计）· 看公司快照（七页） | panel 对 core/roles/clock 的读写（合并原面板 4 条线为 2 条） |
-| 看员工电脑状态与配置 | panel → `computerManager`/`computers.json` |
-| talk_to_client 汇报/留言 ↺ 客户回复（进收件箱） | `talk_to_client`、`client/{inbox,replies}.jsonl`（合并原 2 条双向线） |
+| 关系类型（图上颜色） | 连线（源→目标：标注） | 条数 |
+| --- | --- | --- |
+| A 数据读写（蓝） | clock→core「落事件时间线」；roles→core「员工档案读写·每日日志」；computers→core「电脑台账·员工身份数据」；12 个工具→core「读写公司数据」（hr/talk/todo/time/note/memory/skill/email/client/taskview/mcp/pc） | 15 |
+| B 工具注册↔唤醒下发（灰虚双向） | 12 个工具↔roles「注册工具 ↔ 唤醒下发工具集」（registerToolProvider 与 roles/toolset.js 双向） | 12 |
+| C 投递收件箱·唤醒（橙） | talk/todo/time/email/client→roles（写 roles/&lt;员工&gt;/inbox.jsonl 并唤醒） | 5 |
+| D 时钟触发（橙粗） | clock→roles「触发上班/下班/提醒（唤醒员工）」 | 1 |
+| K 时间/提醒接口（黄褐点线） | roles→clock「按作息排唤醒」；core→clock「取虚拟时间·盖时间戳」；hr/talk/email/client/taskview→clock「取公司时间（时间戳）」；todo→clock「到点提醒」；time→clock「查时间·跳班·提醒」 | 9 |
+| I 自注册（浅灰细线） | app/clock/core/roles/computers/hr/talk/todo/time/note/memory/skill/email/client/taskview/mcp→panel「自注册配置页」（代码 grep 逐一核对；pc 与四个电脑后端**无**此关系，未画） | 16 |
+| F 装配声明·自检（浅灰细虚） | app→clock/core/roles/talk/client/todo/note/time/computers（companions.js 的 9 个成员，逐名核对） | 9 |
+| G 注册电脑后端（灰虚） | docker/podman/lxc→computers「注册电脑后端」；qemu→computers「注册（本配置已关闭）」（红） | 4 |
+| H 员工电脑命令（粗蓝） | pc→computers「执行命令·开关机（员工电脑）」 | 1 |
+| M 身份/电脑托管（青绿） | roles→computers「取员工系统身份·托管电脑」；computers→roles「查员工↔电脑映射」；mcp→computers「在员工电脑上拉起 MCP 服务」 | 3 |
+| L 专项联动（青绿） | roles→client「写客户回执·管理客户线程」；roles→mcp「为员工挂接 MCP 工具」；client→email「可选代发邮件」；taskview→client「看客户通道状态」；client↔human「talk_to_client 汇报/留言 ↺ 客户回复（进收件箱）」 | 5 |
+| J 面板读取（紫） | panel→core「读公司快照·写配置备份」；→roles「看花名册·员工动态」；→clock「看时钟·手动跳班」；→computers「看员工电脑状态」；→note「看员工笔记」；→todo「看待办」；→client「看客户信箱」 | 7 |
+| 循环插图内部（灰） | ①→②→③→④→⑤ | 4 |
 
-交叉核对结果（graphviz `dot -Tplain` 几何扫描，统计可见边线段的真交叉）：
-修订前 22 条可见边 / 6 处交叉；修订后 19 条可见边 / **0 处交叉**。
+**总计 91 条可见连线（87 主线 + 循环 4），22 个盒子，0 处无中生有。**
 
-布局说明（如实）：工具网格 3 行 × 4 列的**行内左右顺序由 dot 自行决定**
-（graphviz 对同层（flat）边不参与节点排序，属工具固有行为），但行、列
-结构与"左列靠核心/电脑、右列靠人类客户"的连线拓扑已按目标固定；全部
-连线无交叉，盒子内描述自足，不依赖行序阅读。
+交叉核对结果（graphviz `dot -Tplain` 几何扫描，可见边线段真交叉计数）：
+- 修订 1（19 条主线，合并版）：0 处交叉
+- 修订 2（完整关系版，91 条）：**503 处交叉**（spline 布线 4210 → polyline 684 → **ortho 488**，含浮动标注后 503）
+
+如实说明（局限）：
+1. **交叉在数学上不可避免**：每个工具同时连 核心/人事/时钟/面板 四类目标，
+   构成 K₁₂,₄ 型子图，其理论交叉下界已达数十处；加上面板 23 条、总装 9 条
+   星形连线，完整关系集的下界在数百量级。已用正交布线＋自动端口拟合压到
+   实测 503，是 dot 路由下的低位区间，但不是 0。
+2. ortho 布线不支持贴边标注，已改用浮动标注（xlabel），渲染正常。
+3. 工具网格行内左右顺序仍由 dot 决定（同层边不参与节点排序的固有行为）。
+4. 同一对插件的多条关系线（如工具↔人事的注册线与投递线）在两端汇合处会
+   并行贴近，属正常成束表现。
 
 ## 「一个员工被唤醒干活」循环（图中插图，编号路径）
 

@@ -4,9 +4,10 @@
 digraph agentSoftwareArchitecture {
   rankdir=TB;
   compound=true;
-  splines=spline;
-  nodesep=0.55;
-  ranksep=0.85;
+  splines=ortho;
+  mclimit=8;
+  nodesep=1.2;
+  ranksep=2.0;
   bgcolor="white";
   fontname="sans-serif";
   labelloc="t";
@@ -23,7 +24,7 @@ digraph agentSoftwareArchitecture {
     app [fillcolor="#dce9f7", label=<<B>公司总装</B><BR ALIGN="LEFT"/>把整个虚拟公司拼起来跑的总入口。声明核心部件组合<BR ALIGN="LEFT"/>（存储/时钟/角色/通讯/任务/笔记/时间/电脑），<BR ALIGN="LEFT"/>启动自检缺什么部件、缺了会失去什么能力。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-app</FONT>>];
     roles [fillcolor="#dce9f7", label=<<B>人事与员工生命周期</B><BR ALIGN="LEFT"/>管“员工”人设：招聘＝创建角色并配一个常驻 AI 会话，按任务摘要<BR ALIGN="LEFT"/>唤醒干活，辞退归档。负责会话↔员工身份对应、工具注册下发、<BR ALIGN="LEFT"/>每日日志与上下文压缩。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-roles</FONT> <FONT POINT-SIZE="9" COLOR="#b03030">※ 预览配置：不自动播种员工</FONT>>];
     core [fillcolor="#dce9f7", label=<<B>公司档案库</B><BR ALIGN="LEFT"/>管公司全部数据：公司档案、员工档案、日志、事件，全以文件落盘、<BR ALIGN="LEFT"/>原子写入不怕写坏。内置 55 个岗位模板（CEO/CFO/HR/开发/测试…），<BR ALIGN="LEFT"/>招聘直接套用。所有插件读写数据都经过它。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-core</FONT>>];
-    { rank=same; app; roles; }
+    { rank=same; app; clock; roles; core; }
   }
 
   // ================= 二、员工工具 =================
@@ -31,7 +32,7 @@ digraph agentSoftwareArchitecture {
     label="二、员工工具（员工唤醒后可调用的工具箱；均经 agentSoftwareRoles 注册下发）";
     fontsize=16; style="rounded,filled"; fillcolor="#f5faf2"; color="#93c47d"; penwidth=1.6;
 
-    t_hr [fillcolor="#e2f0d9", label=<<B>HR 招聘</B><BR ALIGN="LEFT"/>HR 的人事工具：hire_role 招人、fire_role 辞退、<BR ALIGN="LEFT"/>list_roster 看花名册、list_job_templates 看岗位模板。<BR ALIGN="LEFT"/>每次操作留审计，辞退员工的档案归档留存。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-hr</FONT>>];
+    t_hr [constraint=false, fillcolor="#e2f0d9", label=<<B>HR 招聘</B><BR ALIGN="LEFT"/>HR 的人事工具：hire_role 招人、fire_role 辞退、<BR ALIGN="LEFT"/>list_roster 看花名册、list_job_templates 看岗位模板。<BR ALIGN="LEFT"/>每次操作留审计，辞退员工的档案归档留存。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-hr</FONT>>];
     t_talk [fillcolor="#e2f0d9", label=<<B>员工间对话</B><BR ALIGN="LEFT"/>员工互相说话：talk 私聊、talk_group 群聊、list_roles 查同事。<BR ALIGN="LEFT"/>消息投递对方收件箱并能唤醒对方；群组关系存档，<BR ALIGN="LEFT"/>短时间重复消息自动去重。跨部门协作全靠它。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-talk</FONT>>];
     t_todo [fillcolor="#e2f0d9", label=<<B>待办清单</B><BR ALIGN="LEFT"/>每个员工自己的待办事项：todo_add / todo_list /<BR ALIGN="LEFT"/>todo_update / todo_delete 四件套。可设提醒，到点由<BR ALIGN="LEFT"/>时钟触发、投递收件箱并唤醒员工。员工靠它安排自己的活。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-todo</FONT>>];
     t_time [fillcolor="#e2f0d9", label=<<B>时间与作息</B><BR ALIGN="LEFT"/>让员工感知和安排时间：get_time 查公司时间、take_rest 休息、<BR ALIGN="LEFT"/>set_reminder 设提醒。提醒落盘存档、到点进收件箱、可唤醒员工，<BR ALIGN="LEFT"/>还能配合时钟跳班。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-time</FONT>>];
@@ -45,14 +46,7 @@ digraph agentSoftwareArchitecture {
     t_client [fillcolor="#e2f0d9", label=<<B>客户窗口</B><BR ALIGN="LEFT"/>员工与人类客户的沟通通道：talk_to_client 给客户留言（落盘存档），<BR ALIGN="LEFT"/>尽力投递进客户会话，可选发邮件，也可等客户回复。<BR ALIGN="LEFT"/>公司向你汇报走这条线。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-tools-client</FONT>>];
 
     // 3 行 × 4 列网格：列序按连线目标手工固定（左列靠核心/电脑，右列靠人类客户）
-    { rank=same; t_hr; t_talk; t_todo; t_time; }
-    { rank=same; t_note; t_mem; t_skill; t_email; }
-    { rank=same; t_pc; t_view; t_mcp; t_client; }
-    t_hr -> t_talk [style=invis, weight=20]; t_talk -> t_todo [style=invis, weight=20]; t_todo -> t_time [style=invis, weight=20];
-    t_note -> t_mem [style=invis, weight=20]; t_mem -> t_skill [style=invis, weight=20]; t_skill -> t_email [style=invis, weight=20];
-    t_pc -> t_view [style=invis, weight=20]; t_view -> t_mcp [style=invis, weight=20]; t_mcp -> t_client [style=invis, weight=20];
-    t_hr -> t_note [style=invis, weight=20]; t_note -> t_pc [style=invis, weight=20];
-    t_time -> t_email [style=invis, weight=20]; t_email -> t_client [style=invis, weight=20];
+    { rank=same; t_hr; t_talk; t_todo; t_time; t_note; t_mem; t_skill; t_email; t_pc; t_view; t_mcp; t_client; }
   }
 
   // ================= 三、电脑与容器 =================
@@ -64,8 +58,8 @@ digraph agentSoftwareArchitecture {
     c_podman [fillcolor="#fce4d6", label=<<B>Podman 后端</B><BR ALIGN="LEFT"/>与 Docker 后端同款的 Podman 版：每角色一容器，<BR ALIGN="LEFT"/>同样的资源配置和全套生命周期、文件互拷能力。<BR ALIGN="LEFT"/>适合偏好 Podman 的宿主机。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-podman</FONT>>];
     c_lxc [fillcolor="#fce4d6", label=<<B>LXC 后端</B><BR ALIGN="LEFT"/>用 LXC/LXD 容器给员工配“电脑”：每角色一容器，支持经典 lxc-*<BR ALIGN="LEFT"/>或 LXD 命令行，本机或远程都行；资源可配、全套生命周期管理。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-lxc</FONT>>];
     c_qemu [fillcolor="#f8d7ce", label=<<B>QEMU 后端</B><BR ALIGN="LEFT"/>用 QEMU/libvirt 虚拟机给员工配“电脑”：每角色一台虚机，<BR ALIGN="LEFT"/>支持本机/远程、客户机代理执行、控制台日志。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computer-qemu</FONT> <FONT POINT-SIZE="9" COLOR="#b03030">※ 预览配置：已注册但关闭（enabled=false）</FONT>>];
-    { rank=same; c_docker; c_podman; c_lxc; c_qemu; }
-    c_docker -> c_podman [style=invis, weight=20]; c_podman -> c_lxc [style=invis, weight=20]; c_lxc -> c_qemu [style=invis, weight=20];
+    { rank=same; c_docker; c_podman; c_lxc; c_qemu; computers; }
+    c_docker -> c_podman [tailport=e, headport=w, style=invis, weight=20]; c_podman -> c_lxc [style=invis, weight=20]; c_lxc -> c_qemu [style=invis, weight=20];
     computers [fillcolor="#fce4d6", label=<<B>电脑管理器</B><BR ALIGN="LEFT"/>“员工电脑”的总管：注册各家后端，统一管分配/开机/执行/状态/<BR ALIGN="LEFT"/>销毁/文件拷入拷出；内置本地后端（直接在员工目录下跑命令）。<BR ALIGN="LEFT"/>另发员工系统身份（账号/家目录）。台账存 computers.json。<BR ALIGN="LEFT"/><FONT POINT-SIZE="9" COLOR="#4a4a4a">agent-software-computers</FONT>>];
   }
 
@@ -95,35 +89,125 @@ digraph agentSoftwareArchitecture {
 
   // ================= 图例 =================
   subgraph cluster_legend {
-    label="图例（连线含义）"; fontsize=14; style="rounded,dashed"; color="#999999";
-    lg1 [shape=plaintext, style="", label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="3"><TR><TD ALIGN="LEFT"><FONT COLOR="#1f6fb4">━━ 粗蓝：数据读写（落盘/读档）</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#c4661d">━━ 橙：触发/唤醒（控制流）</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#777777">╌╌ 灰虚线：注册/装配关系</FONT></TD></TR><TR><TD ALIGN="LEFT"><FONT COLOR="#6a3fb5">━━ 紫：面板读写</FONT></TD></TR></TABLE>>];
+    label="图例（连线＝插件间关系，按类型着色）"; fontsize=14; style="rounded,dashed"; color="#999999";
+    lg1 [shape=plaintext, style="", label=<<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="3">
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#1f6fb4">━━ 蓝：数据读写（落盘/读档，经公司档案库）</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#1f6fb4">━━ 粗蓝：执行命令/开关机（员工电脑）</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#555555">╌╌ 灰虚线（双向）：注册工具 ↔ 唤醒时下发工具集</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#c4661d">━━ 橙：投递收件箱·唤醒员工 / 触发上班下班提醒</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#9a7d0a">┄┄ 黄褐点线：取公司时间·定时提醒接口</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#c8c8c8">─ 浅灰细线：向管理面板自注册配置页</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#b0b0b0">╌ 浅灰细虚线：装配声明·启动自检（总装→部件）</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#777777">╌╌ 灰虚线：注册电脑后端（红＝本配置已关闭）</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#6a3fb5">━━ 紫：面板读取（各页数据/配置）</FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><FONT COLOR="#00695c">━━ 青绿：专项联动（系统身份/客户回执/MCP/代发邮件）</FONT></TD></TR>
+    </TABLE>>];
   }
 
   // ================= 布局脚手架（不可见，仅定层） =================
-  roles -> t_hr [style=invis, weight=40];
-  computers -> loop1 [style=invis, weight=2];
-  lg1 -> loop1 [style=invis, weight=2];
+  panel -> t_hr [tailport=s, headport=n, style=invis, weight=25];
+  roles -> c_docker [tailport=s, headport=n, style=invis, weight=30];
+  computers -> loop1 [tailport=w, headport=e, style=invis, weight=2];
+  lg1 -> loop1 [tailport=e, headport=w, style=invis, weight=2];
 
-  // ================= 连线（全部对应 architecture-interfaces.md 核对表；端口指向目标方向） =================
-  // 员工工具 ↔ 核心（两条并行：数据读写 + 注册）
-  t_note -> core [ltail=cluster_tools, lhead=cluster_core, label="员工工具读写公司数据（agentSoftwareStore）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4", weight=5];
-  t_hr -> roles [ltail=cluster_tools, lhead=cluster_core, label="注册工具 · 查询员工身份", color="#777777", style=dashed, fontcolor="#555555", weight=5];
-  // 收件箱/唤醒（合并主流程：对话/待办提醒/邮件/客户回复都投递收件箱并唤醒）
-  t_talk -> roles [label="投递收件箱 · 唤醒员工（对话/提醒/邮件/客户回复）", color="#c4661d", fontcolor="#c4661d"];
-  // 核心内部
-  clock -> roles [weight=15, label="触发上班/下班/提醒（唤醒员工）", color="#c4661d", fontcolor="#c4661d"];
-  clock -> core [label="落事件时间线（events/ · clock.json）", color="#1f6fb4", fontcolor="#1f6fb4"];
-  roles -> core [label="员工档案读写 · 每日日志", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
-  app -> core [label="启动自检 · 装配全家桶", color="#777777", style=dashed, fontcolor="#555555"];
-  // 电脑与容器
-  t_pc -> computers [weight=12, label="执行命令 · 开关机（员工电脑）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
-  c_docker -> computers [label="注册电脑后端", color="#777777", style=dashed, fontcolor="#555555"];
-  c_podman -> computers [color="#777777", style=dashed];
-  c_lxc -> computers [color="#777777", style=dashed];
-  c_qemu -> computers [label="注册（本配置已关闭）", color="#b03030", style=dashed, fontcolor="#b03030"];
-  // 面板（合并为两条：配置读写 + 电脑页）
-  panel -> core [lhead=cluster_core, weight=20, label="读写各插件配置（含备份/审计）· 看公司快照（七页）", color="#6a3fb5", penwidth=2, fontcolor="#6a3fb5"];
-  panel -> computers [lhead=cluster_computers, label="看员工电脑状态与配置", color="#6a3fb5", fontcolor="#6a3fb5"];
-  // 客户窗口 ↔ 人类客户（并行双通道）
-  t_client -> human [dir=both, penwidth=1.8, label="talk_to_client 汇报/留言 ↺ 客户回复（进收件箱）", color="#c4661d", fontcolor="#c4661d"];
+  // ================= 连线（完整关系集，逐条对应 architecture-interfaces.md 依赖表） =================
+  // ---- A 数据读写（→公司档案库）----
+  clock -> core [tailport=e, headport=w, xlabel="落事件时间线（events/ · clock.json）", color="#1f6fb4", penwidth=1.8, fontcolor="#1f6fb4"];
+  roles -> core [tailport=e, headport=w, xlabel="员工档案读写 · 每日日志", color="#1f6fb4", penwidth=1.8, fontcolor="#1f6fb4"];
+  computers -> core [tailport=w, headport=e, xlabel="电脑台账 · 员工身份数据", color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_hr -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_talk -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_todo -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_time -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_note -> core [tailport=w, headport=e, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_mem -> core [tailport=w, headport=e, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_skill -> core [tailport=sw, headport=ne, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_email -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_client -> core [tailport=se, headport=nw, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_view -> core [tailport=e, headport=w, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_mcp -> core [tailport=s, headport=n, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  t_pc -> core [tailport=w, headport=e, xlabel="读写公司数据", fontsize=9, color="#1f6fb4", fontcolor="#1f6fb4"];
+  // ---- B 工具注册 ↔ 唤醒下发工具集 ----
+  t_hr -> roles [tailport=e, headport=w, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_talk -> roles [tailport=e, headport=w, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_todo -> roles [tailport=e, headport=w, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_time -> roles [tailport=e, headport=w, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_note -> roles [tailport=w, headport=e, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_mem -> roles [tailport=w, headport=e, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_skill -> roles [tailport=w, headport=e, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_email -> roles [tailport=se, headport=nw, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_client -> roles [tailport=s, headport=n, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_view -> roles [tailport=e, headport=w, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_mcp -> roles [tailport=sw, headport=ne, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  t_pc -> roles [tailport=w, headport=e, dir=both, xlabel="注册工具 ↔ 唤醒下发工具集", fontsize=9, color="#555555", style=dashed, fontcolor="#555555"];
+  // ---- C 投递收件箱·唤醒员工 ----
+  t_talk -> roles [tailport=e, headport=w, xlabel="投递收件箱 · 唤醒员工", fontsize=9, color="#c4661d", fontcolor="#c4661d"];
+  t_todo -> roles [tailport=e, headport=w, xlabel="投递收件箱 · 唤醒员工（提醒）", fontsize=9, color="#c4661d", fontcolor="#c4661d"];
+  t_time -> roles [tailport=e, headport=w, xlabel="投递收件箱 · 唤醒员工（提醒）", fontsize=9, color="#c4661d", fontcolor="#c4661d"];
+  t_email -> roles [tailport=se, headport=nw, xlabel="投递收件箱 · 唤醒员工（来信）", fontsize=9, color="#c4661d", fontcolor="#c4661d"];
+  t_client -> roles [tailport=s, headport=n, xlabel="投递收件箱 · 唤醒员工（客户回复）", fontsize=9, color="#c4661d", fontcolor="#c4661d"];
+  // ---- D 时钟触发 ----
+  clock -> roles [tailport=e, headport=w, xlabel="触发上班/下班/提醒（唤醒员工）", color="#c4661d", penwidth=1.8, fontcolor="#c4661d"];
+  // ---- K 时间/提醒接口（→时钟）----
+  roles -> clock [tailport=w, headport=e, constraint=false, xlabel="按作息排唤醒", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  core -> clock [tailport=w, headport=e, constraint=false, xlabel="取虚拟时间 · 盖时间戳", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_hr -> clock [tailport=s, headport=n, xlabel="取公司时间", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_talk -> clock [tailport=e, headport=w, xlabel="取公司时间", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_todo -> clock [tailport=se, headport=nw, xlabel="到点提醒", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_time -> clock [tailport=e, headport=w, xlabel="查时间 · 跳班 · 提醒", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_email -> clock [tailport=sw, headport=ne, xlabel="取公司时间（时间戳）", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_client -> clock [tailport=w, headport=e, xlabel="取公司时间", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  t_view -> clock [tailport=e, headport=w, xlabel="取公司时间", fontsize=9, color="#9a7d0a", style=dotted, fontcolor="#9a7d0a"];
+  // ---- I 向管理面板自注册配置页（16 个）----
+  app -> panel [tailport=nw, headport=se, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  clock -> panel [tailport=n, headport=s, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  core -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  roles -> panel [tailport=nw, headport=se, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  computers -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_hr -> panel [tailport=n, headport=s, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_talk -> panel [tailport=e, headport=w, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_todo -> panel [tailport=ne, headport=sw, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_time -> panel [tailport=e, headport=w, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_note -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_mem -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_skill -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_email -> panel [tailport=nw, headport=se, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_client -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_view -> panel [tailport=e, headport=w, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  t_mcp -> panel [tailport=w, headport=e, constraint=false, xlabel="自注册配置页", fontsize=8, color="#c8c8c8", penwidth=0.7, fontcolor="#a0a0a0"];
+  // ---- F 总装装配声明·启动自检（companions.js 的 9 个成员）----
+  app -> clock [tailport=w, headport=e, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> core [tailport=e, headport=w, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> roles [tailport=e, headport=w, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> t_talk [tailport=w, headport=e, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> t_client [tailport=ne, headport=sw, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> t_todo [tailport=w, headport=e, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> t_note [tailport=e, headport=w, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> t_time [tailport=w, headport=e, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  app -> computers [tailport=e, headport=w, constraint=false, xlabel="装配声明 · 启动自检", fontsize=8, color="#b0b0b0", style=dashed, penwidth=0.8, fontcolor="#909090"];
+  // ---- G 注册电脑后端 ----
+  c_docker -> computers [tailport=e, headport=w, xlabel="注册电脑后端", fontsize=9, color="#777777", style=dashed, fontcolor="#555555"];
+  c_podman -> computers [tailport=e, headport=w, xlabel="注册电脑后端", fontsize=9, color="#777777", style=dashed, fontcolor="#555555"];
+  c_lxc -> computers [tailport=e, headport=w, xlabel="注册电脑后端", fontsize=9, color="#777777", style=dashed, fontcolor="#555555"];
+  c_qemu -> computers [tailport=e, headport=w, xlabel="注册（本配置已关闭）", fontsize=9, color="#b03030", style=dashed, fontcolor="#b03030"];
+  // ---- H 员工电脑命令 ----
+  t_pc -> computers [tailport=sw, headport=ne, xlabel="执行命令 · 开关机（员工电脑）", color="#1f6fb4", penwidth=2.2, fontcolor="#1f6fb4"];
+  // ---- M 身份/电脑托管 ----
+  roles -> computers [tailport=e, headport=w, xlabel="取员工系统身份 · 托管电脑", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  computers -> roles [tailport=w, headport=e, constraint=false, xlabel="查员工↔电脑映射", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  t_mcp -> computers [tailport=se, headport=nw, xlabel="在员工电脑上拉起 MCP 服务", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  // ---- L 专项联动 ----
+  roles -> t_client [tailport=n, headport=s, xlabel="写客户回执 · 管理客户线程", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  roles -> t_mcp [tailport=ne, headport=sw, xlabel="为员工挂接 MCP 工具", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  t_client -> t_email [tailport=w, headport=e, constraint=false, xlabel="可选代发邮件", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  t_view -> t_client [tailport=e, headport=w, xlabel="看客户通道状态", fontsize=9, color="#00695c", fontcolor="#00695c"];
+  t_client -> human [tailport=nw, headport=se, dir=both, constraint=false, tailport=s, headport=n, xlabel="talk_to_client 汇报/留言 ↺ 客户回复（进收件箱）", color="#c4661d", fontcolor="#c4661d"];
+  // ---- J 面板读取 ----
+  panel -> core [tailport=e, headport=w, constraint=false, xlabel="读公司快照 · 写配置备份", color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> roles [tailport=se, headport=nw, constraint=false, xlabel="看花名册 · 员工动态", color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> clock [tailport=s, headport=n, constraint=false, xlabel="看时钟 · 手动跳班", color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> computers [tailport=e, headport=w, constraint=false, xlabel="看员工电脑状态", color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> t_note [tailport=e, headport=w, constraint=false, xlabel="看员工笔记", fontsize=9, color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> t_todo [tailport=sw, headport=ne, constraint=false, xlabel="看待办", fontsize=9, color="#6a3fb5", fontcolor="#6a3fb5"];
+  panel -> t_client [tailport=e, headport=w, constraint=false, xlabel="看客户信箱", fontsize=9, color="#6a3fb5", fontcolor="#6a3fb5"];
 }
